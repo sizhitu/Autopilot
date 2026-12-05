@@ -12,7 +12,6 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
-import numpy as np
 
 
 def _local_extrema(y: np.ndarray, order: int = 2) -> tuple:
@@ -64,107 +63,114 @@ def _angle_deg(slope_u: float, slope_l: float) -> float:
 
 def analyze_volume_series(volumes: List[float], timeframe: str = "D", lookback: int = 40) -> Dict[str, Any]:
     """
-    分析单周期成交量收敛。
-    返回结构可供前端绘制金边阴影三角形。
+    对成交量包络做几何分类。注意：成交量形态不推断股价看涨/看跌。
+    只有上下轨均有足够真实摆动点、边界不交叉且宽度持续收窄时才确认收敛。
     """
+    label = {"D": "日线", "W": "周线", "M": "月线"}.get(timeframe, timeframe)
     empty = {
-        "timeframe": timeframe,
-        "label": {"D": "日线", "W": "周线", "M": "月线"}.get(timeframe, timeframe),
-        "status": "数据不足",
-        "converging": False,
-        "upper_slope": 0.0,
-        "lower_slope": 0.0,
-        "angle_deg": 0.0,
-        "amplitude_ratio": 1.0,
-        "amplitude_shrink_pct": 0.0,
-        "score": 0,
-        "summary": "成交量样本不足，无法判断收敛。",
-        "vols": [],
-        "upper_line": [],
-        "lower_line": [],
+        "timeframe": timeframe, "label": label, "status": "数据不足",
+        "converging": False, "geometry_valid": False, "pattern": "insufficient",
+        "pattern_label": "形态不足", "direction_bias": "not_inferable_from_volume",
+        "upper_slope": 0.0, "lower_slope": 0.0, "angle_deg": 0.0,
+        "amplitude_ratio": 1.0, "amplitude_shrink_pct": 0.0, "score": 0,
+        "summary": "成交量样本或有效摆动点不足，暂不绘制收敛形态。",
+        "vols": [], "upper_line": [], "lower_line": [],
     }
-    if not volumes or len(volumes) < 8:
+    if volumes is None:
+        return empty
+    raw = np.asarray(volumes, dtype=float)
+    raw = raw[np.isfinite(raw) & (raw >= 0)]
+    if len(raw) < 12:
         return empty
 
-    lookback = min(lookback, len(volumes))
-    raw = np.array(volumes[-lookback:], dtype=float)
-    # 归一化到 0~1，便于斜率/示意比较
-    vmax = float(raw.max()) if raw.max() > 0 else 1.0
-    y = raw / vmax
+    raw = raw[-max(12, int(lookback)):]
+    # 成交量跨周期常呈偏态分布；log1p 降低极端放量柱对拟合的支配。
+    logged = np.log1p(raw)
+    lo, hi = float(np.min(logged)), float(np.max(logged))
+    if hi - lo < 1e-8:
+        return {**empty, "status": "中性", "summary": "成交量几乎没有波动，不构成可识别的收敛包络。"}
+    y = (logged - lo) / (hi - lo)
     n = len(y)
-    xs = list(range(n))
-
-    order = 2 if n >= 20 else 1
+    order = max(2, min(3, n // 12))
     peaks, troughs = _local_extrema(y, order=order)
-    if len(peaks) < 2:
-        peaks = [0, n - 1] if y[0] >= y[-1] else [int(np.argmax(y[: n // 2])), int(n // 2 + np.argmax(y[n // 2 :]))]
-    if len(troughs) < 2:
-        troughs = [0, n - 1] if y[0] <= y[-1] else [int(np.argmin(y[: n // 2])), int(n // 2 + np.argmin(y[n // 2 :]))]
 
-    a_u, b_u = _fit_line(peaks, y)
-    a_l, b_l = _fit_line(troughs, y)
+    # 端点不算独立的摆动确认；避免用首尾极值硬凑出两条趋势线。
+    min_separation = max(2, int(n * 0.08))
+    peaks = [i for i in peaks if i not in (0, n - 1)]
+    troughs = [i for i in troughs if i not in (0, n - 1)]
+    peaks = [i for j, i in enumerate(peaks) if j == 0 or i - peaks[j - 1] >= min_separation]
+    troughs = [i for j, i in enumerate(troughs) if j == 0 or i - troughs[j - 1] >= min_separation]
+    if len(peaks) < 2 or len(troughs) < 2:
+        return {**empty, "status": "形态不足", "summary": "上下沿至少需要各两个独立摆动高点/低点；当前样本不满足，不强行拟合。"}
 
-    upper_line = [max(0.0, a_u + b_u * i) for i in xs]
-    lower_line = [max(0.0, a_l + b_l * i) for i in xs]
-    # 保证上沿不低于下沿（示意用）
-    for i in range(n):
-        if upper_line[i] < lower_line[i]:
-            mid = (upper_line[i] + lower_line[i]) / 2
-            upper_line[i], lower_line[i] = mid + 0.02, mid - 0.02
+    # 用摆动点估计斜率，再平移截距形成真实包络；不人为扭曲或拉开交叉线。
+    _, b_u = _fit_line(peaks, y)
+    _, b_l = _fit_line(troughs, y)
+    x = np.arange(n, dtype=float)
+    a_u = float(np.max(y - b_u * x))
+    a_l = float(np.min(y - b_l * x))
+    upper = a_u + b_u * x
+    lower = a_l + b_l * x
+    width = upper - lower
 
+    # 包络须覆盖合理的价格区间，且不能在观测区间内交叉/塌陷。
+    if np.any(width <= 1e-6):
+        return {**empty, "status": "形态无效", "summary": "拟合上下沿在观察区间内交叉或塌陷，已拒绝绘图。"}
+    # 以首尾 20% 区间平均宽度衡量收缩，降低单根异常成交量的影响。
+    band = max(2, n // 5)
+    width_start = float(np.median(width[:band]))
+    width_end = float(np.median(width[-band:]))
+    ratio = width_end / max(width_start, 1e-9)
+    shrink_pct = (1.0 - ratio) * 100.0
     angle = _angle_deg(b_u, b_l)
-    # 振幅：前半 vs 后半 的 (max-min)
-    mid = n // 2
-    amp_early = float(y[:mid].max() - y[:mid].min()) if mid > 1 else 1.0
-    amp_late = float(y[mid:].max() - y[mid:].min()) if n - mid > 1 else amp_early
-    ratio = amp_late / (amp_early + 1e-12)
-    shrink_pct = max(0.0, (1.0 - ratio) * 100.0)
 
-    # 收敛判定：上沿下行 + 下沿上行，或振幅明显收缩且夹角收窄
-    converging = (b_u < -1e-4 and b_l > 1e-4) or (ratio < 0.72 and angle < 25)
-    expanding = b_u > 1e-4 and b_l < -1e-4
+    # 斜率均在归一化 log-volume / bar 空间；eps 仅用于区分近水平线。
+    eps = 0.002
+    if b_u < -eps and b_l > eps:
+        pattern, pattern_label = "symmetrical_triangle", "对称收敛"
+    elif abs(b_u) <= eps and b_l > eps:
+        pattern, pattern_label = "ascending_triangle", "上沿近水平、下沿抬高"
+    elif b_u < -eps and abs(b_l) <= eps:
+        pattern, pattern_label = "descending_triangle", "上沿下压、下沿近水平"
+    elif b_u > eps and b_l > b_u + eps:
+        pattern, pattern_label = "rising_wedge", "量能上移收敛"
+    elif b_u < -eps and b_l < -eps and b_l > b_u + eps:
+        pattern, pattern_label = "falling_wedge", "量能下移收敛"
+    else:
+        pattern, pattern_label = "non_convergent_channel", "通道/形态不明确"
 
+    converging = pattern != "non_convergent_channel" and ratio <= 0.78
+    expanding = ratio >= 1.20
     if converging:
         status = "收敛中"
-        score = int(min(100, 40 + shrink_pct * 0.5 + max(0, 20 - angle)))
+        score = int(max(0, min(100, 50 + shrink_pct * 0.5)))
         summary = (
-            f"{empty['label']}成交量呈收敛三角形倾向：上沿斜率 {b_u:.4f}、下沿斜率 {b_l:.4f}，"
-            f"夹角约 {angle:.1f}°，近端振幅较前期收缩 {shrink_pct:.0f}%。"
-            f"量能波动收窄，常对应方向选择前的整理阶段（需结合价格结构，非操作建议）。"
+            f"{label}成交量包络呈{pattern_label}：上沿斜率 {b_u:+.4f}、下沿斜率 {b_l:+.4f}，"
+            f"两轨夹角 {angle:.1f}°，末端包络宽度较起始收缩 {shrink_pct:.0f}%。"
+            "这是量能结构描述，不代表股价方向；需结合价格突破及相对成交量确认。"
         )
     elif expanding:
-        status = "扩张中"
-        score = int(max(0, 30 - shrink_pct * 0.3))
-        summary = (
-            f"{empty['label']}成交量包络扩张：上下沿张开，夹角约 {angle:.1f}°，"
-            f"振幅比 {ratio:.2f}。量能波动放大，整理收敛特征较弱。"
-        )
+        status, score = "扩张中", 20
+        summary = f"{label}成交量包络宽度扩大约 {(ratio - 1) * 100:.0f}%，当前不属于收敛结构。"
     else:
-        status = "中性"
-        score = 35
-        summary = (
-            f"{empty['label']}成交量未形成清晰收敛三角：上沿斜率 {b_u:.4f}、下沿 {b_l:.4f}，"
-            f"夹角 {angle:.1f}°，振幅比 {ratio:.2f}。"
-        )
+        status, score = "中性", 35
+        summary = f"{label}成交量上下沿未形成可靠收敛：{pattern_label}，包络宽度比 {ratio:.2f}。"
 
     return {
-        "timeframe": timeframe,
-        "label": empty["label"],
-        "status": status,
-        "converging": bool(converging),
-        "upper_slope": round(b_u, 5),
-        "lower_slope": round(b_l, 5),
-        "angle_deg": round(angle, 2),
-        "amplitude_ratio": round(ratio, 3),
-        "amplitude_shrink_pct": round(shrink_pct, 1),
-        "score": score,
-        "summary": summary,
+        "timeframe": timeframe, "label": label, "status": status,
+        "converging": bool(converging), "geometry_valid": True,
+        "pattern": pattern, "pattern_label": pattern_label,
+        "direction_bias": "not_inferable_from_volume",
+        "upper_slope": round(float(b_u), 5), "lower_slope": round(float(b_l), 5),
+        "angle_deg": round(float(angle), 2),
+        "amplitude_ratio": round(float(ratio), 3),
+        "amplitude_shrink_pct": round(float(shrink_pct), 1),
+        "score": score, "summary": summary,
         "vols": [round(float(v), 4) for v in y.tolist()],
-        "upper_line": [round(float(v), 4) for v in upper_line],
-        "lower_line": [round(float(v), 4) for v in lower_line],
+        "upper_line": [round(float(v), 4) for v in upper.tolist()],
+        "lower_line": [round(float(v), 4) for v in lower.tolist()],
         "lookback": n,
     }
-
 
 def _resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
     if df is None or len(df) == 0 or "volume" not in df.columns:
@@ -174,7 +180,7 @@ def _resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
     # 避免无谓整表 copy：只取需要的列
     cols = [c for c in ("date", "open", "high", "low", "close", "volume") if c in df.columns]
     x = df.loc[:, cols]
-    if not np.issubdtype(x["date"].dtype, np.datetime64):
+    if not pd.api.types.is_datetime64_any_dtype(x["date"].dtype):
         x = x.copy()
         x["date"] = pd.to_datetime(x["date"])
     else:
@@ -211,6 +217,36 @@ def _resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
     except Exception:
         return pd.DataFrame()
     return out.reset_index()
+
+
+def _drop_incomplete_period(df: pd.DataFrame, timeframe: str, last_observed_date=None) -> pd.DataFrame:
+    """Drop the trailing partial week/month using the original daily-bar date, not resample labels."""
+    if df is None or df.empty or "date" not in df.columns:
+        return pd.DataFrame() if df is None else df
+    out = df.copy()
+    dates = pd.to_datetime(out["date"], errors="coerce")
+    out = out.loc[dates.notna()].copy()
+    if out.empty or last_observed_date is None:
+        return out
+    last = pd.Timestamp(last_observed_date)
+    if pd.isna(last):
+        return out
+    if timeframe == "W":
+        complete = last.weekday() == 4  # W-FRI closes only after Friday's session/bar
+        freq = "W-FRI"
+    elif timeframe == "M":
+        month_end = last.to_period("M").end_time.normalize()
+        last_session_candidate = month_end
+        while last_session_candidate.weekday() >= 5:
+            last_session_candidate -= pd.Timedelta(days=1)
+        complete = last.normalize() == last_session_candidate
+        freq = "M"
+    else:
+        return out
+    if not complete:
+        labels = pd.to_datetime(out["date"], errors="coerce")
+        out = out.loc[labels.dt.to_period(freq) != last.to_period(freq)].copy()
+    return out.reset_index(drop=True)
 
 
 def _classify_weekly_tape(wdf: pd.DataFrame) -> Dict[str, Any]:
@@ -310,10 +346,10 @@ def compute_volume_convergence(df: pd.DataFrame) -> Dict[str, Any]:
     empty_w = analyze_volume_series([], "W")
     empty_m = analyze_volume_series([], "M")
     guide = (
-        "关键逻辑：周线收敛结束后，看第一根（或前几根）带量K线的方向与是否回补；"
-        "月线用来判断大级别是活跃段还是沉寂段。日线噪声大，已省略。"
+        "量能收敛只描述成交量包络变窄，不预判股价方向；价格需收盘有效突破上下轨后，"
+        "再结合相对成交量和回踩是否回补判断有效性。月线用于观察更长周期量能结构；日线噪声较大，已省略。"
     )
-    if df is None or len(df) < 8 or "volume" not in df.columns:
+    if df is None or len(df) < 60 or "volume" not in df.columns or "date" not in df.columns:
         return {
             "weekly": empty_w,
             "monthly": empty_m,
@@ -322,7 +358,8 @@ def compute_volume_convergence(df: pd.DataFrame) -> Dict[str, Any]:
             "guide": guide,
         }
 
-    wdf = _resample_ohlcv(df, "W-FRI")
+    _last_daily_date = pd.to_datetime(df["date"], errors="coerce").max()
+    wdf = _drop_incomplete_period(_resample_ohlcv(df, "W-FRI"), "W", _last_daily_date)
     w = analyze_volume_series(
         [float(v) for v in wdf["volume"].tolist()] if len(wdf) else [],
         "W",
@@ -333,8 +370,8 @@ def compute_volume_convergence(df: pd.DataFrame) -> Dict[str, Any]:
     mdf = pd.DataFrame()
     for rule in ("ME", "M", "MS"):
         try:
-            mdf = _resample_ohlcv(df, rule)
-            if len(mdf) >= 3:
+            mdf = _drop_incomplete_period(_resample_ohlcv(df, rule), "M", _last_daily_date)
+            if len(mdf) >= 12:
                 break
         except Exception:
             mdf = pd.DataFrame()
@@ -354,7 +391,7 @@ def compute_volume_convergence(df: pd.DataFrame) -> Dict[str, Any]:
         parts.append(f"周线量能{w.get('status') or '中性'}")
 
     if m.get("converging"):
-        parts.append("月线收敛（偏沉寂整理）")
+        parts.append("月线量能包络收敛")
     elif "扩张" in str(m.get("status") or ""):
         parts.append("月线扩张（大级别仍活跃）")
     else:

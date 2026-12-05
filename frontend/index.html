@@ -3247,7 +3247,7 @@ function updateVolumeConvergence(vc) {
     panels.innerHTML = '';
     return;
   }
-  const guide = vc.guide || '关键逻辑：周线收敛结束后，看第一根（或前几根）带量K线的方向与是否回补；月线看大级别活跃还是沉寂。';
+  const guide = vc.guide || '量能收敛只描述成交量波动区间，不预测股价方向；需结合价格突破和相对成交量确认。';
   const tape = vc.weekly_tape || {};
   const tapeLine = tape.label
     ? `<div style="margin:6px 0 0;padding:8px 10px;border-radius:8px;border:1px solid rgba(212,175,55,.35);background:rgba(212,175,55,.08);">
@@ -3260,27 +3260,24 @@ function updateVolumeConvergence(vc) {
     tapeLine +
     `<div style="font-size:10px;color:var(--text-dim);margin-top:8px;line-height:1.5;border-top:1px dashed var(--border);padding-top:6px;">${guide}</div>`;
 
-  const keys = ['weekly', 'monthly'];
-  panels.innerHTML = keys.map(k => {
+  panels.innerHTML = ['weekly', 'monthly'].map(k => {
     const d = vc[k] || {};
     const st = d.status || '—';
     const cls = d.converging ? 'ok' : (st.indexOf('扩张') >= 0 ? 'mid' : 'bad');
-    const svg = renderVolTriangleSvg(d);
-    const headExtra = (k === 'weekly' && tape.label)
-      ? `<span style="font-size:10px;color:var(--gold);margin-left:6px;">${tape.label}</span>`
-      : '';
-    const showChart = !!d.converging;
+    const showChart = !!(d.geometry_valid && d.upper_line && d.lower_line && d.upper_line.length === d.lower_line.length);
+    const svg = showChart ? renderVolTriangleSvg(d) : '';
+    const shape = d.pattern_label ? `<span style="font-size:10px;color:var(--gold);margin-left:6px;">${d.pattern_label}</span>` : '';
     const metricsHtml = showChart ? `<div class="vc-metrics">
         <span>上沿斜率 <b>${fmtSlope(d.upper_slope)}</b></span>
         <span>下沿斜率 <b>${fmtSlope(d.lower_slope)}</b></span>
         <span>夹角 <b>${d.angle_deg != null ? d.angle_deg + '°' : '—'}</b></span>
-        <span>振幅收缩 <b>${d.amplitude_shrink_pct != null ? d.amplitude_shrink_pct + '%' : '—'}</b></span>
-        <span>评分 <b>${d.score != null ? d.score : '—'}</b></span>
-      </div>` : '';
-    const chartHtml = showChart ? svg : `<div style="font-size:12px;color:var(--text-dim);padding:10px 0 4px;">未收敛，不绘制示意图</div>`;
+        <span>包络宽度变化 <b>${d.amplitude_shrink_pct != null ? d.amplitude_shrink_pct + '%' : '—'}</b></span>
+        <span>形态评分 <b>${d.score != null ? d.score : '—'}</b></span>
+      </div><div style="font-size:10px;color:var(--text-dim);margin-top:4px;">量能形态不直接代表股价偏多或偏空</div>` : '';
+    const chartHtml = showChart ? svg : `<div style="font-size:12px;color:var(--text-dim);padding:10px 0 4px;">${d.summary || '有效摆动点不足，不绘制拟合图'}</div>`;
     return `<div class="vol-conv-panel">
       <div class="vc-head">
-        <span style="font-weight:600;color:var(--text);">${d.label || k}${headExtra}</span>
+        <span style="font-weight:600;color:var(--text);">${d.label || k}${shape}</span>
         <span class="vc-status ${cls}">${st}</span>
       </div>
       ${chartHtml}
