@@ -20,6 +20,8 @@ def test_volume_symmetric_convergence_is_not_price_direction():
     assert result["direction_bias"] == "not_inferable_from_volume"
     assert len(result["upper_line"]) == len(result["lower_line"]) == 60
     assert all(u > l for u, l in zip(result["upper_line"], result["lower_line"]))
+    assert all(u + 1e-8 >= y for u, y in zip(result["upper_line"], result["vols"]))
+    assert all(l - 1e-8 <= y for l, y in zip(result["lower_line"], result["vols"]))
 
 
 def test_rising_and_falling_volume_wedges_are_distinguished_without_bull_bear_claim():
