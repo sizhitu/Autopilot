@@ -40,19 +40,140 @@ def test_parallel_narrowing_volume_channel_is_not_mislabelled_triangle():
 
 def test_incomplete_week_and_month_are_removed_but_completed_periods_remain():
     weekly = pd.DataFrame({"date": pd.to_datetime(["2026-11-30", "2026-12-01", "2026-12-02"])})
-    assert _drop_incomplete_period(weekly, "W", pd.Timestamp("2026-12-02")).empty
+    assert _drop_incomplete_period(weekly, "W", pd.Timestamp("2026-12-02"), as_of_date="2026-12-02").empty
     weekly_complete = pd.DataFrame({"date": pd.to_datetime(["2026-11-30", "2026-12-04"])})
-    assert len(_drop_incomplete_period(weekly_complete, "W", pd.Timestamp("2026-12-04"))) == 2
+    assert len(_drop_incomplete_period(weekly_complete, "W", pd.Timestamp("2026-12-04"), as_of_date="2026-12-04")) == 2
 
     monthly = pd.DataFrame({"date": pd.to_datetime(["2026-12-01", "2026-12-04"])})
-    assert _drop_incomplete_period(monthly, "M", pd.Timestamp("2026-12-04")).empty
+    assert _drop_incomplete_period(monthly, "M", pd.Timestamp("2026-12-04"), as_of_date="2026-12-04").empty
     monthly_complete = pd.DataFrame({"date": pd.to_datetime(["2026-11-02", "2026-11-30"])})
-    assert len(_drop_incomplete_period(monthly_complete, "M", pd.Timestamp("2026-11-30"))) == 2
+    assert len(_drop_incomplete_period(monthly_complete, "M", pd.Timestamp("2026-11-30"), as_of_date="2026-11-30")) == 2
     # Month-end on Saturday: the preceding Friday is the final weekday session.
     october_weekend_end = pd.DataFrame({"date": pd.to_datetime(["2026-10-01", "2026-10-30"])})
-    assert len(_drop_incomplete_period(october_weekend_end, "M", pd.Timestamp("2026-10-30"))) == 2
+    assert len(_drop_incomplete_period(october_weekend_end, "M", pd.Timestamp("2026-10-30"), as_of_date="2026-10-30")) == 2
 
 
 def test_insufficient_or_flat_volume_does_not_fabricate_triangle():
     assert analyze_volume_series([100] * 20, "W")["converging"] is False
     assert analyze_volume_series([100, 200, 100], "W")["pattern"] == "insufficient"
+
+
+def _ohlcv_frame(periods=20, price_step=2.0, volume_step=0.0):
+    dates = pd.date_range("2020-01-31", periods=periods, freq="ME")
+    close = np.array([100.0 + i * price_step for i in range(periods)])
+    volume = np.array([1_000_000.0 * (1.0 + i * volume_step) for i in range(periods)])
+    return pd.DataFrame({
+        "date": dates,
+        "open": close * 0.99,
+        "high": close * 1.02,
+        "low": close * 0.98,
+        "close": close,
+        "volume": volume,
+    })
+
+
+def test_multitimeframe_volume_price_analysis_includes_actionable_metrics():
+    from trading_tool.volume_convergence import _classify_volume_price_tape
+
+    frame = _ohlcv_frame(periods=20, price_step=2.0, volume_step=0.03)
+    frame.loc[frame.index[-1], "volume"] = frame["volume"].iloc[-6:-1].mean() * 1.8
+    result = _classify_volume_price_tape(frame, "M")
+    assert result["label"] == "放量上行"
+    assert result["bias"] == "bullish"
+    assert result["relative_volume"] > 1.5
+    assert result["price_change_3_pct"] > 0
+    assert "上涨周期成交量占" in result["detail"]
+
+
+def test_multitimeframe_analysis_produces_weekly_and_monthly_tape():
+    from trading_tool.volume_convergence import compute_volume_convergence
+
+    dates = pd.bdate_range("2023-01-02", periods=900)
+    close = 100.0 * np.exp(np.linspace(0, 0.35, len(dates)))
+    volume = np.full(len(dates), 1_000_000.0)
+    volume[-30:] *= 1.5
+    frame = pd.DataFrame({
+        "date": dates,
+        "open": close * 0.995,
+        "high": close * 1.015,
+        "low": close * 0.985,
+        "close": close,
+        "volume": volume,
+    })
+    result = compute_volume_convergence(frame)
+    assert result["weekly"]["volume_price"]["label"] != "数据不足"
+    assert result["monthly"]["volume_price"]["label"] != "数据不足"
+    assert result["weekly_tape"]["relative_volume"] is not None
+    assert result["monthly_tape"]["relative_volume"] is not None
+    assert any(term in result["overall"] for term in ("周线量价", "月线量价", "周月量价"))
+
+
+def test_volume_price_uses_average_daily_volume_for_unequal_period_lengths():
+    from trading_tool.volume_convergence import _classify_volume_price_tape
+
+    frame = _ohlcv_frame(periods=20, price_step=0.2, volume_step=0.0)
+    frame["trading_sessions"] = 20
+    frame.loc[frame.index[-1], "trading_sessions"] = 15
+    frame["avg_daily_volume"] = frame["volume"] / frame["trading_sessions"]
+    frame.loc[frame.index[-1], "volume"] *= 0.75
+    frame.loc[frame.index[-1], "avg_daily_volume"] = 50_000.0
+    result = _classify_volume_price_tape(frame, "M")
+    assert result["relative_volume"] == 1.0
+
+
+def test_insufficient_monthly_data_is_not_described_as_not_weak():
+    from trading_tool.volume_convergence import compute_volume_convergence
+
+    dates = pd.bdate_range("2026-01-01", periods=80)
+    close = np.linspace(100, 110, len(dates))
+    frame = pd.DataFrame({
+        "date": dates, "open": close, "high": close * 1.01,
+        "low": close * 0.99, "close": close, "volume": 100_000.0,
+    })
+    result = compute_volume_convergence(frame)
+    if result["monthly_tape"]["code"] == "insufficient":
+        assert "月线数据不足" in result["overall"]
+        assert "月线尚未转弱" not in result["overall"]
+
+
+def test_conflicting_short_and_long_price_horizons_are_not_single_direction():
+    from trading_tool.volume_convergence import _classify_volume_price_tape
+
+    closes = [110, 108, 106, 100, 101, 103, 105]
+    frame = pd.DataFrame({
+        "close": closes, "volume": [1_000_000.0] * 7,
+        "high": np.array(closes) * 1.02, "low": np.array(closes) * 0.98,
+    })
+    result = _classify_volume_price_tape(frame, "W")
+    assert result["code"] == "mixed_horizon_trend"
+    assert result["bias"] == "mixed"
+
+
+def test_elapsed_holiday_week_and_month_are_kept():
+    weekly = pd.DataFrame({"date": pd.to_datetime(["2026-11-30", "2026-12-03"])})
+    kept_week = _drop_incomplete_period(
+        weekly, "W", pd.Timestamp("2026-12-03"), as_of_date="2026-12-07"
+    )
+    assert len(kept_week) == 2
+
+    monthly = pd.DataFrame({"date": pd.to_datetime(["2026-10-01", "2026-10-29"])})
+    kept_month = _drop_incomplete_period(
+        monthly, "M", pd.Timestamp("2026-10-29"), as_of_date="2026-11-02"
+    )
+    assert len(kept_month) == 2
+
+
+def test_resample_normalizes_daily_volume_across_different_session_counts():
+    from trading_tool.volume_convergence import _resample_ohlcv
+
+    dates = pd.to_datetime([
+        "2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09",
+        "2026-01-12", "2026-01-13", "2026-01-14", "2026-01-15",
+    ])
+    frame = pd.DataFrame({
+        "date": dates, "open": 10.0, "high": 11.0, "low": 9.0,
+        "close": 10.0, "volume": 100_000.0,
+    })
+    weekly = _resample_ohlcv(frame, "W-FRI")
+    assert weekly["trading_sessions"].tolist() == [5, 4]
+    assert weekly["avg_daily_volume"].tolist() == [100_000.0, 100_000.0]

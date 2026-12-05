@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "trading_tool"))
 from volume_convergence import compute_volume_convergence
 
-SYMBOLS = ["SPY", "QQQ", "AAPL", "NVDA", "TSLA", "ETN", "OUST", "ASTS", "FLY"]
+SYMBOLS = ["SPY", "QQQ", "AAPL", "NVDA", "TSLA", "CDNS", "ETN", "OUST", "ASTS", "FLY"]
 URL = "https://query1.finance.yahoo.com/v8/finance/chart/{}"
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; AutopilotVolumeValidation/1.0)"}
 
@@ -100,6 +100,7 @@ def inspect_period(result: dict, key: str) -> dict:
         "lower_slope": item.get("lower_slope"),
         "amplitude_ratio": item.get("amplitude_ratio"),
         "summary": item.get("summary"),
+        "volume_price": item.get("volume_price"),
     }
 
 
@@ -129,7 +130,7 @@ def main() -> int:
     report = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "source": "Yahoo Finance chart endpoint (unofficial)",
-        "method": "10y daily OHLCV -> completed W-FRI and month bars -> volume envelope geometry",
+        "method": "10y daily OHLCV -> completed weekly/monthly OHLCV -> volume envelope plus relative-volume, price-trend and up/down-volume analysis",
         "symbols_requested": SYMBOLS,
         "symbols_succeeded": successful,
         "failures": failures,
@@ -137,7 +138,7 @@ def main() -> int:
         "limitations": [
             "This is a real-data integration and geometry-invariant check, not a profitability backtest.",
             "Yahoo Finance is an unofficial source; missing or rate-limited symbols are reported, not silently ignored.",
-            "Volume patterns alone do not establish bullish or bearish price direction.",
+            "Volume-price labels are rule-based contextual signals, not standalone trade entries or profitability evidence.",
         ],
     }
     output = Path("reports/volume_convergence_real_market_validation.json")
