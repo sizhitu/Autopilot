@@ -68,19 +68,19 @@ jobs:
   detect-fibonacci-changes:
     runs-on: ubuntu-latest
     outputs:
-      changed: \${{ steps.filter.outputs.changed }}
+      changed: ${{ steps.filter.outputs.changed }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - id: filter
         env:
-          BASE_SHA: \${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: \${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         shell: bash
         run: |
           changed_files="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
-          if printf '%s\n' "$changed_files" | grep -Eq '^(trading_tool/strategy_engine\.py|trading_tool/data_fetcher\.py|scripts/validate_fibonacci_real_market\.py|tests/test_fibonacci_[^/]+\.py)$'; then
+          if printf '%s\\n' "$changed_files" | grep -Eq '^(trading_tool/strategy_engine\\.py|trading_tool/data_fetcher\\.py|scripts/validate_fibonacci_real_market\\.py|tests/test_fibonacci_[^/]+\\.py)$'; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
             echo "Fibonacci logic or its real-market validation inputs changed."
           else
@@ -106,10 +106,10 @@ jobs:
           pip install pandas numpy requests
       - name: Compare base and PR strategy on real daily OHLCV
         env:
-          GITHUB_SHA: \${{ github.event.pull_request.head.sha }}
+          GITHUB_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           python scripts/validate_fibonacci_real_market.py \
-            --base-ref "\${{ github.event.pull_request.base.sha }}" \
+            --base-ref "${{ github.event.pull_request.base.sha }}" \
             --symbols "SPY,QQQ,IWM,SMH,XLK,XLF,XLE,XLV,AAPL,MSFT,NVDA,AMD,AMZN,GOOGL,META,TSLA,XOM,FCX,JPM,ETN,ICE,JEPI,OUST,ASTS,FLY" \
             --years 10
       - name: Upload real-market validation report
