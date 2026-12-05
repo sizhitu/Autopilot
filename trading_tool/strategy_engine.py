@@ -751,7 +751,7 @@ class FujimotoStrategy:
                 return tested, True, signal, None
             parsed = pd.to_datetime(raw_date, errors="coerce")
             if pd.isna(parsed):
-                return True, False, "", None
+                return tested, False, "", None
             return tested, True, signal, parsed.strftime("%Y-%m-%d")
         return tested, False, "", None
 
