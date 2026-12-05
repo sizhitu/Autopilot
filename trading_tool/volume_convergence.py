@@ -184,6 +184,7 @@ def _resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
         x["date"] = pd.to_datetime(x["date"])
     else:
         x = x.set_index("date")
+        x["trading_sessions"] = 1
         if not x.index.is_monotonic_increasing:
             x = x.sort_index()
         # already indexed path below
@@ -193,14 +194,18 @@ def _resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
             "low": "min",
             "close": "last",
             "volume": "sum",
+            "trading_sessions": "sum",
         }
         cols_agg = {k: v for k, v in agg.items() if k in x.columns}
         try:
             out = x.resample(rule).agg(cols_agg).dropna(subset=["close"] if "close" in cols_agg else ["volume"])
         except Exception:
             return pd.DataFrame()
+        if "volume" in out.columns and "trading_sessions" in out.columns:
+            out["avg_daily_volume"] = out["volume"] / out["trading_sessions"].clip(lower=1)
         return out.reset_index()
     x = x.set_index("date")
+    x["trading_sessions"] = 1
     if not x.index.is_monotonic_increasing:
         x = x.sort_index()
     agg = {
@@ -209,17 +214,22 @@ def _resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
         "low": "min",
         "close": "last",
         "volume": "sum",
+        "trading_sessions": "sum",
     }
     cols = {k: v for k, v in agg.items() if k in x.columns}
     try:
         out = x.resample(rule).agg(cols).dropna(subset=["close"] if "close" in cols else ["volume"])
     except Exception:
         return pd.DataFrame()
+    if "volume" in out.columns and "trading_sessions" in out.columns:
+        out["avg_daily_volume"] = out["volume"] / out["trading_sessions"].clip(lower=1)
     return out.reset_index()
 
 
-def _drop_incomplete_period(df: pd.DataFrame, timeframe: str, last_observed_date=None) -> pd.DataFrame:
-    """Drop the trailing partial week/month using the original daily-bar date, not resample labels."""
+def _drop_incomplete_period(
+    df: pd.DataFrame, timeframe: str, last_observed_date=None, as_of_date=None
+) -> pd.DataFrame:
+    """Drop only a still-open trailing period; retain elapsed periods when the final session was a holiday."""
     if df is None or df.empty or "date" not in df.columns:
         return pd.DataFrame() if df is None else df
     out = df.copy()
@@ -230,16 +240,17 @@ def _drop_incomplete_period(df: pd.DataFrame, timeframe: str, last_observed_date
     last = pd.Timestamp(last_observed_date)
     if pd.isna(last):
         return out
+    as_of = pd.Timestamp(as_of_date) if as_of_date is not None else pd.Timestamp.now().normalize()
     if timeframe == "W":
-        complete = last.weekday() == 4  # W-FRI closes only after Friday's session/bar
         freq = "W-FRI"
+        complete = last.to_period(freq) < as_of.to_period(freq) or last.weekday() == 4
     elif timeframe == "M":
+        freq = "M"
         month_end = last.to_period("M").end_time.normalize()
         last_session_candidate = month_end
         while last_session_candidate.weekday() >= 5:
             last_session_candidate -= pd.Timedelta(days=1)
-        complete = last.normalize() == last_session_candidate
-        freq = "M"
+        complete = last.to_period("M") < as_of.to_period("M") or last.normalize() == last_session_candidate
     else:
         return out
     if not complete:
@@ -273,7 +284,9 @@ def _classify_volume_price_tape(frame: pd.DataFrame, timeframe: str) -> Dict[str
         return empty
 
     closes = x["close"].to_numpy(dtype=float)
-    vols = x["volume"].to_numpy(dtype=float)
+    # Normalize period totals by observed trading sessions; geometry still uses raw volume.
+    volume_col = "avg_daily_volume" if "avg_daily_volume" in x.columns else "volume"
+    vols = x[volume_col].to_numpy(dtype=float)
     highs = x["high"].to_numpy(dtype=float)
     lows = x["low"].to_numpy(dtype=float)
     last_v = float(vols[-1])
@@ -307,12 +320,17 @@ def _classify_volume_price_tape(frame: pd.DataFrame, timeframe: str) -> Dict[str
 
     rising = price3 >= 1.0 or price6 >= 2.5
     falling = price3 <= -1.0 or price6 <= -2.5
+    trend_conflict = rising and falling
     active = rv >= 1.25
     quiet = rv <= 0.80
     contracting = volume_trend <= -20.0
     expanding = volume_trend >= 20.0
 
-    if rising and active and (close_location >= 0.55 or up_share >= 0.58):
+    if trend_conflict:
+        label_text, code, bias = "短期与中期趋势背离", "mixed_horizon_trend", "mixed"
+        conclusion = "短期价格动能与较长周期方向不一致，属于反弹/回撤中的周期背离，不能简单归类为单边多空。"
+        watch = "观察短期走势能否带动较长周期方向扭转，避免把技术性反弹误判为趋势反转。"
+    elif rising and active and (close_location >= 0.55 or up_share >= 0.58):
         label_text, code, bias = "放量上行", "volume_confirmed_rise", "bullish"
         conclusion = "价格上行伴随成交活跃度提升，上涨周期的成交量占比也偏高，量价配合较强。"
         watch = "关注后续回调是否缩量、再上行时能否维持较高参与度。"
@@ -404,7 +422,15 @@ def compute_volume_convergence(df: pd.DataFrame) -> Dict[str, Any]:
     m["volume_price"] = monthly_tape
 
     wb, mb = weekly_tape.get("bias"), monthly_tape.get("bias")
-    if wb == "bullish" and mb == "bullish":
+    wi = weekly_tape.get("code") == "insufficient"
+    mi = monthly_tape.get("code") == "insufficient"
+    if wi and mi:
+        overall = "周线与月线完整周期数据均不足，暂不形成量价方向判断。"
+    elif wi:
+        overall = f"周线数据不足；仅供参考的月线量价判断：{monthly_tape.get('label', '数据不足')}。"
+    elif mi:
+        overall = f"月线数据不足；仅供参考的周线量价判断：{weekly_tape.get('label', '数据不足')}。"
+    elif wb == "bullish" and mb == "bullish":
         overall = "周月量价共振偏强：两个周期均出现价格上行与成交参与增强的配合，趋势确认度较高。"
     elif wb == "bearish" and mb == "bearish":
         overall = "周月量价共振偏弱：两个周期均出现价格走弱与成交参与增强，卖压信号一致。"
