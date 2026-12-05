@@ -139,7 +139,7 @@ def test_insufficient_monthly_data_is_not_described_as_not_weak():
 def test_conflicting_short_and_long_price_horizons_are_not_single_direction():
     from trading_tool.volume_convergence import _classify_volume_price_tape
 
-    closes = [100, 98, 96, 94, 95, 98, 101]
+    closes = [110, 108, 106, 100, 101, 103, 105]
     frame = pd.DataFrame({
         "close": closes, "volume": [1_000_000.0] * 7,
         "high": np.array(closes) * 1.02, "low": np.array(closes) * 0.98,
@@ -161,3 +161,19 @@ def test_elapsed_holiday_week_and_month_are_kept():
         monthly, "M", pd.Timestamp("2026-10-29"), as_of_date="2026-11-02"
     )
     assert len(kept_month) == 2
+
+
+def test_resample_normalizes_daily_volume_across_different_session_counts():
+    from trading_tool.volume_convergence import _resample_ohlcv
+
+    dates = pd.to_datetime([
+        "2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09",
+        "2026-01-12", "2026-01-13", "2026-01-14", "2026-01-15",
+    ])
+    frame = pd.DataFrame({
+        "date": dates, "open": 10.0, "high": 11.0, "low": 9.0,
+        "close": 10.0, "volume": 100_000.0,
+    })
+    weekly = _resample_ohlcv(frame, "W-FRI")
+    assert weekly["trading_sessions"].tolist() == [5, 4]
+    assert weekly["avg_daily_volume"].tolist() == [100_000.0, 100_000.0]
