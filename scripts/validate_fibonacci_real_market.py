@@ -108,16 +108,20 @@ def fetch_history(symbol: str, years: int) -> pd.DataFrame:
 def signal_snapshot(strategy_cls, frame: pd.DataFrame):
     strategy = strategy_cls()
     selected = []
-    active_days = 0
+    tested_days = 0
+    confirmed_active_days = 0
     last_signature = None
     was_active = False
     for end in range(120, len(frame) - 20):
         prefix = frame.iloc[: end + 1]
         levels, *_ = strategy._calc_fibonacci(prefix, lookback=60)
         point = strategy._find_fib_buy_point(levels, float(prefix["close"].iloc[-1]))
-        active = bool(point is not None and point.tested and point.reacted and point.signal_date)
+        tested = bool(point is not None and point.tested)
+        active = bool(tested and point.reacted and point.signal_date)
+        if tested:
+            tested_days += 1
         if active:
-            active_days += 1
+            confirmed_active_days += 1
             signature = (round(float(point.level), 3), str(point.signal_date), point.reaction_signal)
             if not was_active or signature != last_signature:
                 selected.append({
@@ -127,16 +131,22 @@ def signal_snapshot(strategy_cls, frame: pd.DataFrame):
                     "level": round(float(point.level), 3),
                     "signal": point.reaction_signal,
                     "entry_close": float(prefix["close"].iloc[-1]),
-                    "signal_lag_bars": max(0, end - int(prefix.index.get_loc(
-                        prefix.index[prefix["date"].astype(str).str[:10].eq(str(point.signal_date)[:10])][0]
-                    ))) if (prefix["date"].astype(str).str[:10] == str(point.signal_date)[:10]).any() else None,
+                    "signal_lag_bars": (
+                        end - int(np.flatnonzero(
+                            prefix["date"].dt.strftime("%Y-%m-%d").to_numpy()
+                            == str(point.signal_date)[:10]
+                        )[-1])
+                        if (prefix["date"].dt.strftime("%Y-%m-%d").to_numpy()
+                            == str(point.signal_date)[:10]).any()
+                        else None
+                    ),
                 })
             last_signature = signature
             was_active = True
         else:
             last_signature = None
             was_active = False
-    return selected, active_days
+    return selected, tested_days, confirmed_active_days
 
 
 def attach_forward_metrics(events, frame, spy_regimes):
@@ -177,6 +187,10 @@ def summarize(events):
         out[f"win_rate_{horizon}d_pct"] = round(float(np.mean(np.array(values) > 0) * 100), 2) if values else None
         out[f"mean_mae_{horizon}d_pct"] = round(float(np.mean(maes)), 3) if maes else None
         out[f"mean_mfe_{horizon}d_pct"] = round(float(np.mean(mfes)), 3) if mfes else None
+    lags = [e["signal_lag_bars"] for e in events if e.get("signal_lag_bars") is not None]
+    out["mean_signal_lag_bars"] = round(float(np.mean(lags)), 2) if lags else None
+    out["median_signal_lag_bars"] = round(float(np.median(lags)), 2) if lags else None
+    out["stale_confirmation_entries_gt_5_bars"] = sum(x > 5 for x in lags)
     for regime in ("bull", "bear"):
         subset = [e for e in events if e["market_regime"] == regime and e["return_10d_pct"] is not None]
         out[f"{regime}_n_10d"] = len(subset)
@@ -240,16 +254,18 @@ def main():
         }
         all_rows = []
         for symbol, frame in frames.items():
-            baseline_events, baseline_active = signal_snapshot(baseline_cls, frame)
-            candidate_events, candidate_active = signal_snapshot(candidate_cls, frame)
+            baseline_events, baseline_tested_days, baseline_active = signal_snapshot(baseline_cls, frame)
+            candidate_events, candidate_tested_days, candidate_active = signal_snapshot(candidate_cls, frame)
             baseline_events = attach_forward_metrics(baseline_events, frame, spy_regimes)
             candidate_events = attach_forward_metrics(candidate_events, frame, spy_regimes)
             report["results"][symbol] = {
                 "bars": len(frame),
                 "date_start": frame.date.iloc[0].strftime("%Y-%m-%d"),
                 "date_end": frame.date.iloc[-1].strftime("%Y-%m-%d"),
-                "baseline_active_days": baseline_active,
-                "candidate_active_days": candidate_active,
+                "baseline_tested_days": baseline_tested_days,
+                "candidate_tested_days": candidate_tested_days,
+                "baseline_confirmed_active_days": baseline_active,
+                "candidate_confirmed_active_days": candidate_active,
                 "baseline": summarize(baseline_events),
                 "candidate": summarize(candidate_events),
                 "baseline_events": baseline_events,
@@ -269,11 +285,26 @@ def main():
             b = report["results"][symbol]["baseline"]
             c = report["results"][symbol]["candidate"]
             print(
-                f"COMPARE {symbol}: active_days {baseline_active}->{candidate_active}; "
+                f"COMPARE {symbol}: tested_days {baseline_tested_days}->{candidate_tested_days}; "
+                f"confirmed_days {baseline_active}->{candidate_active}; "
                 f"episodes {b['episode_entries']}->{c['episode_entries']}; "
-                f"10d mean {b['mean_return_10d_pct']}%->{c['mean_return_10d_pct']}%; "
-                f"10d win {b['win_rate_10d_pct']}%->{c['win_rate_10d_pct']}%"
+                f"5d mean/win {b['mean_return_5d_pct']}%/{b['win_rate_5d_pct']}%->"
+                f"{c['mean_return_5d_pct']}%/{c['win_rate_5d_pct']}%; "
+                f"10d {b['mean_return_10d_pct']}%/{b['win_rate_10d_pct']}%->"
+                f"{c['mean_return_10d_pct']}%/{c['win_rate_10d_pct']}%; "
+                f"20d {b['mean_return_20d_pct']}%/{b['win_rate_20d_pct']}%->"
+                f"{c['mean_return_20d_pct']}%/{c['win_rate_20d_pct']}%; "
+                f"mean confirmation lag {b['mean_signal_lag_bars']}->{c['mean_signal_lag_bars']} bars"
             )
+
+        for version in ("baseline", "candidate"):
+            pooled = [
+                event
+                for result in report["results"].values()
+                for event in result[f"{version}_events"]
+            ]
+            report[f"pooled_{version}"] = summarize(pooled)
+            print(f"POOLED {version}: " + json.dumps(report[f"pooled_{version}"], ensure_ascii=False))
 
         output = ROOT / args.output
         output.parent.mkdir(parents=True, exist_ok=True)
