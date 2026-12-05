@@ -40,17 +40,17 @@ def test_parallel_narrowing_volume_channel_is_not_mislabelled_triangle():
 
 def test_incomplete_week_and_month_are_removed_but_completed_periods_remain():
     weekly = pd.DataFrame({"date": pd.to_datetime(["2026-11-30", "2026-12-01", "2026-12-02"])})
-    assert _drop_incomplete_period(weekly, "W", pd.Timestamp("2026-12-02")).empty
+    assert _drop_incomplete_period(weekly, "W", pd.Timestamp("2026-12-02"), as_of_date="2026-12-02").empty
     weekly_complete = pd.DataFrame({"date": pd.to_datetime(["2026-11-30", "2026-12-04"])})
-    assert len(_drop_incomplete_period(weekly_complete, "W", pd.Timestamp("2026-12-04"))) == 2
+    assert len(_drop_incomplete_period(weekly_complete, "W", pd.Timestamp("2026-12-04"), as_of_date="2026-12-04")) == 2
 
     monthly = pd.DataFrame({"date": pd.to_datetime(["2026-12-01", "2026-12-04"])})
-    assert _drop_incomplete_period(monthly, "M", pd.Timestamp("2026-12-04")).empty
+    assert _drop_incomplete_period(monthly, "M", pd.Timestamp("2026-12-04"), as_of_date="2026-12-04").empty
     monthly_complete = pd.DataFrame({"date": pd.to_datetime(["2026-11-02", "2026-11-30"])})
-    assert len(_drop_incomplete_period(monthly_complete, "M", pd.Timestamp("2026-11-30"))) == 2
+    assert len(_drop_incomplete_period(monthly_complete, "M", pd.Timestamp("2026-11-30"), as_of_date="2026-11-30")) == 2
     # Month-end on Saturday: the preceding Friday is the final weekday session.
     october_weekend_end = pd.DataFrame({"date": pd.to_datetime(["2026-10-01", "2026-10-30"])})
-    assert len(_drop_incomplete_period(october_weekend_end, "M", pd.Timestamp("2026-10-30"))) == 2
+    assert len(_drop_incomplete_period(october_weekend_end, "M", pd.Timestamp("2026-10-30"), as_of_date="2026-10-30")) == 2
 
 
 def test_insufficient_or_flat_volume_does_not_fabricate_triangle():
@@ -116,7 +116,7 @@ def test_volume_price_uses_average_daily_volume_for_unequal_period_lengths():
     frame.loc[frame.index[-1], "trading_sessions"] = 15
     frame["avg_daily_volume"] = frame["volume"] / frame["trading_sessions"]
     frame.loc[frame.index[-1], "volume"] *= 0.75
-    frame.loc[frame.index[-1], "avg_daily_volume"] = 1_000_000.0
+    frame.loc[frame.index[-1], "avg_daily_volume"] = 50_000.0
     result = _classify_volume_price_tape(frame, "M")
     assert result["relative_volume"] == 1.0
 
