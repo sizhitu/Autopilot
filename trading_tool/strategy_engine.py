@@ -715,9 +715,13 @@ class FujimotoStrategy:
         latest = df.iloc[-1]
         latest_low = pd.to_numeric(pd.Series([latest["low"]]), errors="coerce").iloc[0]
         latest_high = pd.to_numeric(pd.Series([latest["high"]]), errors="coerce").iloc[0]
-        if (not np.isfinite(latest_low) or not np.isfinite(latest_high)
-                or latest_low > price * 1.01 or latest_high < price * 0.99):
-            return False, False, "", None
+        tested = bool(
+            np.isfinite(latest_low) and np.isfinite(latest_high)
+            and latest_low <= price * 1.01 and latest_high >= price * 0.99
+        )
+        # A touch episode older than the current-signal window is historical only.
+        if len(df) - 1 - episode[-1] >= max_signal_age_bars:
+            return tested, False, "", None
         for idx in episode:
             if idx <= 0:
                 continue
@@ -739,17 +743,17 @@ class FujimotoStrategy:
                 else:
                     continue
             if len(df) - 1 - idx >= max_signal_age_bars:
-                return True, False, "", None
+                return tested, False, "", None
             raw_date = candle["date"] if "date" in df.columns else df.index[idx]
             if isinstance(raw_date, (int, float, np.integer, np.floating)):
                 # Preserve the historical reaction fact for synthetic frames,
                 # but leave its date absent so it cannot qualify as a live buy point.
-                return True, True, signal, None
+                return tested, True, signal, None
             parsed = pd.to_datetime(raw_date, errors="coerce")
             if pd.isna(parsed):
                 return True, False, "", None
-            return True, True, signal, parsed.strftime("%Y-%m-%d")
-        return True, False, "", None
+            return tested, True, signal, parsed.strftime("%Y-%m-%d")
+        return tested, False, "", None
 
     def _calc_fibonacci(self, df: pd.DataFrame, lookback: int = 60) -> tuple:
         """
