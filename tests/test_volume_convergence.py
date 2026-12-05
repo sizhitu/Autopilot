@@ -56,3 +56,53 @@ def test_incomplete_week_and_month_are_removed_but_completed_periods_remain():
 def test_insufficient_or_flat_volume_does_not_fabricate_triangle():
     assert analyze_volume_series([100] * 20, "W")["converging"] is False
     assert analyze_volume_series([100, 200, 100], "W")["pattern"] == "insufficient"
+
+
+def _ohlcv_frame(periods=20, price_step=2.0, volume_step=0.0):
+    dates = pd.date_range("2020-01-31", periods=periods, freq="ME")
+    close = np.array([100.0 + i * price_step for i in range(periods)])
+    volume = np.array([1_000_000.0 * (1.0 + i * volume_step) for i in range(periods)])
+    return pd.DataFrame({
+        "date": dates,
+        "open": close * 0.99,
+        "high": close * 1.02,
+        "low": close * 0.98,
+        "close": close,
+        "volume": volume,
+    })
+
+
+def test_multitimeframe_volume_price_analysis_includes_actionable_metrics():
+    from trading_tool.volume_convergence import _classify_volume_price_tape
+
+    frame = _ohlcv_frame(periods=20, price_step=2.0, volume_step=0.03)
+    frame.loc[frame.index[-1], "volume"] = frame["volume"].iloc[-6:-1].mean() * 1.8
+    result = _classify_volume_price_tape(frame, "M")
+    assert result["label"] == "放量上行"
+    assert result["bias"] == "bullish"
+    assert result["relative_volume"] > 1.5
+    assert result["price_change_3_pct"] > 0
+    assert "上涨周期成交量占" in result["detail"]
+
+
+def test_multitimeframe_analysis_produces_weekly_and_monthly_tape():
+    from trading_tool.volume_convergence import compute_volume_convergence
+
+    dates = pd.bdate_range("2023-01-02", periods=900)
+    close = 100.0 * np.exp(np.linspace(0, 0.35, len(dates)))
+    volume = np.full(len(dates), 1_000_000.0)
+    volume[-30:] *= 1.5
+    frame = pd.DataFrame({
+        "date": dates,
+        "open": close * 0.995,
+        "high": close * 1.015,
+        "low": close * 0.985,
+        "close": close,
+        "volume": volume,
+    })
+    result = compute_volume_convergence(frame)
+    assert result["weekly"]["volume_price"]["label"] != "数据不足"
+    assert result["monthly"]["volume_price"]["label"] != "数据不足"
+    assert result["weekly_tape"]["relative_volume"] is not None
+    assert result["monthly_tape"]["relative_volume"] is not None
+    assert "周月量价" in result["overall"]

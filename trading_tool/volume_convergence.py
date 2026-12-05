@@ -147,7 +147,6 @@ def analyze_volume_series(volumes: List[float], timeframe: str = "D", lookback: 
         summary = (
             f"{label}成交量包络呈{pattern_label}：上沿斜率 {b_u:+.4f}、下沿斜率 {b_l:+.4f}，"
             f"两轨夹角 {angle:.1f}°，末端包络宽度较起始收缩 {shrink_pct:.0f}%。"
-            "这是量能结构描述，不代表股价方向；需结合价格突破及相对成交量确认。"
         )
     elif expanding:
         status, score = "扩张中", 20
@@ -249,163 +248,186 @@ def _drop_incomplete_period(df: pd.DataFrame, timeframe: str, last_observed_date
     return out.reset_index(drop=True)
 
 
-def _classify_weekly_tape(wdf: pd.DataFrame) -> Dict[str, Any]:
-    """
-    周线量价状态：放量上涨 / 缩量止跌 / 放量下跌 等。
-    用最近 1 周相对前 4 周均量、以及近 1～2 周涨跌判断。
-    """
+def _classify_volume_price_tape(frame: pd.DataFrame, timeframe: str) -> Dict[str, Any]:
+    """结合完整周期 OHLCV，评估量能参与度、价格推进与多空成交量分布。"""
+    label = {"W": "周线", "M": "月线"}.get(timeframe, timeframe)
     empty = {
-        "label": "数据不足",
-        "code": "insufficient",
-        "detail": "周线样本不足，暂无法判断量价状态。",
+        "label": "数据不足", "code": "insufficient", "bias": "neutral",
+        "detail": f"{label}完整周期样本不足，暂不形成量价结论。",
+        "relative_volume": None, "volume_trend_pct": None,
+        "price_change_3_pct": None, "price_change_6_pct": None,
+        "up_volume_share_pct": None, "close_location_pct": None,
     }
-    if wdf is None or len(wdf) < 5:
-        return empty
-    if "close" not in wdf.columns or "volume" not in wdf.columns:
-        return empty
-
-    closes = wdf["close"].astype(float).tolist()
-    vols = wdf["volume"].astype(float).tolist()
-    last_c, prev_c = closes[-1], closes[-2]
-    last_v = vols[-1]
-    base_vols = vols[-5:-1]
-    avg_v = sum(base_vols) / max(len(base_vols), 1)
-    if avg_v <= 0:
+    required = {"close", "volume"}
+    if frame is None or len(frame) < 7 or not required.issubset(frame.columns):
         return empty
 
-    chg = (last_c - prev_c) / prev_c * 100.0 if prev_c else 0.0
-    # 近两周方向（减弱单周噪声）
-    if len(closes) >= 3:
-        chg2 = (last_c - closes[-3]) / closes[-3] * 100.0
+    x = frame.copy()
+    for col in ("close", "volume", "high", "low"):
+        if col not in x.columns:
+            x[col] = x["close"] if col in ("high", "low") else np.nan
+        x[col] = pd.to_numeric(x[col], errors="coerce")
+    x = x.replace([np.inf, -np.inf], np.nan).dropna(subset=["close", "volume"])
+    x = x.loc[(x["close"] > 0) & (x["volume"] >= 0)].reset_index(drop=True)
+    if len(x) < 7:
+        return empty
+
+    closes = x["close"].to_numpy(dtype=float)
+    vols = x["volume"].to_numpy(dtype=float)
+    highs = x["high"].to_numpy(dtype=float)
+    lows = x["low"].to_numpy(dtype=float)
+    last_v = float(vols[-1])
+    baseline = vols[-6:-1]
+    baseline_mean = float(np.mean(baseline)) if len(baseline) else 0.0
+    if baseline_mean <= 0:
+        return empty
+
+    rv = last_v / baseline_mean
+    recent3 = float(np.mean(vols[-3:]))
+    prior3 = float(np.mean(vols[-6:-3]))
+    volume_trend = (recent3 / prior3 - 1.0) * 100.0 if prior3 > 0 else 0.0
+    price3 = (closes[-1] / closes[-4] - 1.0) * 100.0
+    price6 = (closes[-1] / closes[-7] - 1.0) * 100.0
+
+    # 近 8 个完整周期内，上涨周期与下跌周期的成交量分布。
+    changes = np.diff(closes[-9:]) if len(closes) >= 9 else np.diff(closes)
+    paired_vols = vols[-len(changes):]
+    up_volume = float(np.sum(paired_vols[changes > 0]))
+    down_volume = float(np.sum(paired_vols[changes < 0]))
+    directional_total = up_volume + down_volume
+    up_share = up_volume / directional_total if directional_total > 0 else 0.5
+
+    bar_range = max(float(highs[-1] - lows[-1]), 0.0)
+    close_location = (
+        (float(closes[-1]) - float(lows[-1])) / bar_range
+        if np.isfinite(highs[-1]) and np.isfinite(lows[-1]) and bar_range > 0
+        else 0.5
+    )
+    close_location = float(np.clip(close_location, 0.0, 1.0))
+
+    rising = price3 >= 1.0 or price6 >= 2.5
+    falling = price3 <= -1.0 or price6 <= -2.5
+    active = rv >= 1.25
+    quiet = rv <= 0.80
+    contracting = volume_trend <= -20.0
+    expanding = volume_trend >= 20.0
+
+    if rising and active and (close_location >= 0.55 or up_share >= 0.58):
+        label_text, code, bias = "放量上行", "volume_confirmed_rise", "bullish"
+        conclusion = "价格上行伴随成交活跃度提升，上涨周期的成交量占比也偏高，量价配合较强。"
+        watch = "关注后续回调是否缩量、再上行时能否维持较高参与度。"
+    elif falling and active and (close_location <= 0.45 or up_share <= 0.42):
+        label_text, code, bias = "放量下行", "volume_confirmed_fall", "bearish"
+        conclusion = "价格走弱同时成交明显放大，下跌周期成交量占比较高，卖压参与度偏强。"
+        watch = "关注放量下跌是否延续，以及反弹时能否收复关键周期区间。"
+    elif rising and quiet:
+        label_text, code, bias = "缩量上行", "low_volume_rise", "neutral"
+        conclusion = "价格仍在上行，但最新成交量低于近期常态，追随资金参与不足。"
+        watch = "若后续不能补量，走势更容易转为震荡；回调缩量则有助于维持结构。"
+    elif falling and quiet:
+        label_text, code, bias = "缩量回落", "low_volume_fall", "neutral"
+        conclusion = "价格回落但成交量低于近期常态，主动抛压暂未明显放大，尚不能单独视为止跌。"
+        watch = "观察价格能否企稳，以及反弹时上涨周期成交量占比是否改善。"
+    elif not rising and not falling and quiet:
+        label_text, code, bias = "缩量整理", "quiet_consolidation", "neutral"
+        conclusion = "价格波动收窄且成交参与度下降，市场进入观望或供需暂时平衡阶段。"
+        watch = "若与收敛包络同步，说明量能整理较充分；后续放量方向更值得关注。"
+    elif active and abs(price3) < 1.5:
+        label_text, code, bias = "放量换手", "high_volume_churn", "mixed"
+        conclusion = "成交显著放大但价格推进有限，说明该区间多空交换增强，暂未形成有效方向。"
+        watch = "结合周期高低点观察放量后收盘位置；持续放量却无法推进，需警惕供给增加。"
     else:
-        chg2 = chg
-    vol_ratio = last_v / avg_v
+        label_text, code, bias = "量价平衡", "balanced", "neutral"
+        conclusion = "价格变化与成交活跃度暂未出现明显背离，量价结构处于常态区间。"
+        watch = "重点观察成交量是否连续扩张，以及价格推进能否同步改善。"
 
-    up = chg > 0.3 or (chg > 0 and chg2 > 0.5)
-    down = chg < -0.3 or (chg < 0 and chg2 < -0.5)
-    flat = not up and not down
-    heavy = vol_ratio >= 1.25
-    light = vol_ratio <= 0.85
-
-    if up and heavy:
-        label, code = "放量上涨", "vol_up_rise"
-        detail = (
-            f"近周收涨约 {chg:+.1f}%，成交量为近四周均量的 {vol_ratio:.2f} 倍，偏放量推动。"
-            f"若此前周线处于收敛，需看后续一两周是否放量延续、还是迅速缩量回补整理区。"
-        )
-    elif up and light:
-        label, code = "缩量上涨", "vol_down_rise"
-        detail = (
-            f"近周收涨约 {chg:+.1f}%，但量能为均量的 {vol_ratio:.2f} 倍，上涨缺乏量能确认，"
-            f"更像修复或弱反弹；收敛结束后若无放量，向上打开的可靠性偏低。"
-        )
-    elif down and heavy:
-        label, code = "放量下跌", "vol_up_fall"
-        detail = (
-            f"近周收跌约 {chg:+.1f}%，量能为均量的 {vol_ratio:.2f} 倍，偏放量抛压。"
-            f"周线收敛若被向下放量打开，优先观察是否回补失败、波动是否继续扩张。"
-        )
-    elif down and light:
-        label, code = "缩量止跌/缩量阴跌", "vol_down_fall"
-        detail = (
-            f"近周收跌约 {chg:+.1f}%，量能仅均量的 {vol_ratio:.2f} 倍。"
-            f"缩量下跌有时是抛压衰竭（止跌雏形），也可能是阴跌无人接；需等放量周确认方向。"
-        )
-    elif flat and light:
-        label, code = "缩量整理", "vol_down_flat"
-        detail = (
-            f"近周涨跌约 {chg:+.1f}%，量能缩至均量的 {vol_ratio:.2f} 倍，典型缩量整理。"
-            f"与周线收敛同向时，关键看收敛结束后第一根（或前几根）带量周K的方向与是否回补。"
-        )
-    elif flat and heavy:
-        label, code = "放量震荡", "vol_up_flat"
-        detail = (
-            f"近周价格近乎走平（{chg:+.1f}%），但量能达均量的 {vol_ratio:.2f} 倍，多空交换激烈。"
-            f"收敛末端若持续放量而不选择方向，突破信号需等收盘站稳再确认。"
-        )
+    if contracting:
+        volume_state = "近三期均量较此前三期收缩"
+    elif expanding:
+        volume_state = "近三期均量较此前三期回升"
     else:
-        label, code = "量价中性", "neutral"
-        detail = (
-            f"近周涨跌 {chg:+.1f}%，量能比 {vol_ratio:.2f}，未形成清晰的放量/缩量方向标签。"
-        )
-
+        volume_state = "近三期均量变化不大"
+    pressure = (
+        "上涨周期成交量占优" if up_share >= 0.58
+        else "下跌周期成交量占优" if up_share <= 0.42
+        else "上涨与下跌周期成交量接近"
+    )
+    detail = (
+        f"最近{label}涨跌 {price3:+.1f}%（近六期 {price6:+.1f}%）；"
+        f"最新周期成交量为此前五期均量的 {rv:.2f} 倍，{volume_state}（{volume_trend:+.0f}%）；"
+        f"{pressure}（上涨周期占 {up_share * 100:.0f}%）。{conclusion}{watch}"
+    )
     return {
-        "label": label,
-        "code": code,
-        "detail": detail,
-        "week_change_pct": round(chg, 2),
-        "vol_ratio": round(vol_ratio, 2),
+        "label": label_text, "code": code, "bias": bias, "detail": detail,
+        "relative_volume": round(rv, 3),
+        "volume_trend_pct": round(volume_trend, 1),
+        "price_change_3_pct": round(price3, 2),
+        "price_change_6_pct": round(price6, 2),
+        "up_volume_share_pct": round(up_share * 100.0, 1),
+        "close_location_pct": round(close_location * 100.0, 1),
+        "volume_state": volume_state,
     }
 
 
 def compute_volume_convergence(df: pd.DataFrame) -> Dict[str, Any]:
-    """
-    从日线 OHLCV 计算**周 / 月**成交量收敛（日线噪声大，不再输出）。
-    并给出周线量价状态一句话，便于理解关键观察点。
-    """
+    """基于已完成周/月 OHLCV，联合评估量能收敛与量价参与结构。"""
     empty_w = analyze_volume_series([], "W")
     empty_m = analyze_volume_series([], "M")
-    guide = (
-        "量能收敛只描述成交量包络变窄，不预判股价方向；价格需收盘有效突破上下轨后，"
-        "再结合相对成交量和回踩是否回补判断有效性。月线用于观察更长周期量能结构；日线噪声较大，已省略。"
-    )
+    insufficient = {"label": "数据不足", "code": "insufficient", "bias": "neutral",
+                    "detail": "完整周期样本不足，暂无法判断。"}
     if df is None or len(df) < 60 or "volume" not in df.columns or "date" not in df.columns:
-        return {
-            "weekly": empty_w,
-            "monthly": empty_m,
-            "weekly_tape": {"label": "数据不足", "code": "insufficient", "detail": "数据不足"},
-            "overall": "数据不足",
-            "guide": guide,
-        }
+        return {"weekly": empty_w, "monthly": empty_m,
+                "weekly_tape": insufficient, "monthly_tape": insufficient,
+                "overall": "历史数据不足，暂无法形成周/月量价综合判断。"}
 
-    _last_daily_date = pd.to_datetime(df["date"], errors="coerce").max()
-    wdf = _drop_incomplete_period(_resample_ohlcv(df, "W-FRI"), "W", _last_daily_date)
+    last_daily_date = pd.to_datetime(df["date"], errors="coerce").max()
+    wdf = _drop_incomplete_period(_resample_ohlcv(df, "W-FRI"), "W", last_daily_date)
     w = analyze_volume_series(
-        [float(v) for v in wdf["volume"].tolist()] if len(wdf) else [],
-        "W",
-        lookback=36,
+        [float(v) for v in wdf["volume"].tolist()] if len(wdf) else [], "W", lookback=36
     )
-    tape = _classify_weekly_tape(wdf)
+    weekly_tape = _classify_volume_price_tape(wdf, "W")
+    w["volume_price"] = weekly_tape
 
     mdf = pd.DataFrame()
     for rule in ("ME", "M", "MS"):
         try:
-            mdf = _drop_incomplete_period(_resample_ohlcv(df, rule), "M", _last_daily_date)
-            if len(mdf) >= 12:
+            candidate = _drop_incomplete_period(_resample_ohlcv(df, rule), "M", last_daily_date)
+            if len(candidate) >= 7:
+                mdf = candidate
                 break
         except Exception:
             mdf = pd.DataFrame()
     m = analyze_volume_series(
-        [float(v) for v in mdf["volume"].tolist()] if len(mdf) else [],
-        "M",
-        lookback=24,
+        [float(v) for v in mdf["volume"].tolist()] if len(mdf) else [], "M", lookback=24
     )
+    monthly_tape = _classify_volume_price_tape(mdf, "M")
+    m["volume_price"] = monthly_tape
 
-    # overall：围绕周+月
-    parts = []
-    if w.get("converging"):
-        parts.append("周线量能收敛中")
-    elif "扩张" in str(w.get("status") or ""):
-        parts.append("周线量能扩张")
+    wb, mb = weekly_tape.get("bias"), monthly_tape.get("bias")
+    if wb == "bullish" and mb == "bullish":
+        overall = "周月量价共振偏强：两个周期均出现价格上行与成交参与增强的配合，趋势确认度较高。"
+    elif wb == "bearish" and mb == "bearish":
+        overall = "周月量价共振偏弱：两个周期均出现价格走弱与成交参与增强，卖压信号一致。"
+    elif wb == "bullish" and mb != "bearish":
+        overall = "周线量价改善、月线尚未转弱：中短期参与度先行回升，长期结构仍需后续月线确认。"
+    elif mb == "bullish" and wb != "bearish":
+        overall = "月线量价结构偏强、周线暂时整理：长期参与度仍有支撑，短期等待重新放量推进。"
+    elif wb == "bearish" and mb != "bullish":
+        overall = "周线卖压增强、月线尚未同步转弱：短期风险上升，需观察月线是否出现跟随。"
+    elif mb == "bearish" and wb != "bullish":
+        overall = "月线量价结构偏弱、周线尚未修复：长期压力仍在，短期反弹需要成交量持续改善。"
     else:
-        parts.append(f"周线量能{w.get('status') or '中性'}")
+        overall = "周月量价信号暂不一致或均处中性：当前更适合观察价格推进效率与成交参与度的变化。"
 
-    if m.get("converging"):
-        parts.append("月线量能包络收敛")
-    elif "扩张" in str(m.get("status") or ""):
-        parts.append("月线扩张（大级别仍活跃）")
-    else:
-        parts.append(f"月线{m.get('status') or '中性'}")
-
-    tape_label = tape.get("label") or ""
-    overall = "；".join(parts)
-    if tape_label and tape_label != "数据不足":
-        overall = f"周线量价：{tape_label}。{overall}"
+    if w.get("converging") and m.get("converging"):
+        overall += " 周线与月线量能包络均收敛，代表两个周期的成交波动区间同步压缩。"
+    elif w.get("converging"):
+        overall += " 周线量能包络正在收敛，短中期成交波动趋于压缩。"
+    elif m.get("converging"):
+        overall += " 月线量能包络正在收敛，长期成交波动趋于压缩。"
 
     return {
-        "weekly": w,
-        "monthly": m,
-        "weekly_tape": tape,
+        "weekly": w, "monthly": m,
+        "weekly_tape": weekly_tape, "monthly_tape": monthly_tape,
         "overall": overall,
-        "guide": guide,
     }
