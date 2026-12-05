@@ -220,29 +220,29 @@ def _resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
     return out.reset_index()
 
 
-def _drop_incomplete_period(df: pd.DataFrame, timeframe: str) -> pd.DataFrame:
-    """Drop the trailing partial week/month; never compare partial volume with full periods."""
+def _drop_incomplete_period(df: pd.DataFrame, timeframe: str, last_observed_date=None) -> pd.DataFrame:
+    """Drop the trailing partial week/month using the original daily-bar date, not resample labels."""
     if df is None or df.empty or "date" not in df.columns:
         return pd.DataFrame() if df is None else df
     out = df.copy()
     dates = pd.to_datetime(out["date"], errors="coerce")
-    valid = dates.notna()
-    out = out.loc[valid].copy()
-    if out.empty:
+    out = out.loc[dates.notna()].copy()
+    if out.empty or last_observed_date is None:
         return out
-    dates = pd.to_datetime(out["date"])
-    last = dates.max()
+    last = pd.Timestamp(last_observed_date)
+    if pd.isna(last):
+        return out
     if timeframe == "W":
-        # W-FRI period is complete only when the final observed bar reaches Friday.
-        period_end = last.normalize() + pd.Timedelta(days=(4 - last.weekday()) % 7)
+        complete = last.weekday() == 4  # W-FRI closes only after Friday's session/bar
+        freq = "W-FRI"
     elif timeframe == "M":
-        period_end = last.to_period("M").end_time.normalize()
+        complete = last.normalize() == last.to_period("M").end_time.normalize()
+        freq = "M"
     else:
         return out
-    if last.normalize() < period_end:
-        period_key = dates.dt.to_period("W-FRI" if timeframe == "W" else "M")
-        last_key = last.to_period("W-FRI" if timeframe == "W" else "M")
-        out = out.loc[period_key != last_key].copy()
+    if not complete:
+        labels = pd.to_datetime(out["date"], errors="coerce")
+        out = out.loc[labels.dt.to_period(freq) != last.to_period(freq)].copy()
     return out.reset_index(drop=True)
 
 
@@ -355,7 +355,8 @@ def compute_volume_convergence(df: pd.DataFrame) -> Dict[str, Any]:
             "guide": guide,
         }
 
-    wdf = _drop_incomplete_period(_resample_ohlcv(df, "W-FRI"), "W")
+    _last_daily_date = pd.to_datetime(df["date"], errors="coerce").max()
+    wdf = _drop_incomplete_period(_resample_ohlcv(df, "W-FRI"), "W", _last_daily_date)
     w = analyze_volume_series(
         [float(v) for v in wdf["volume"].tolist()] if len(wdf) else [],
         "W",
@@ -366,7 +367,7 @@ def compute_volume_convergence(df: pd.DataFrame) -> Dict[str, Any]:
     mdf = pd.DataFrame()
     for rule in ("ME", "M", "MS"):
         try:
-            mdf = _drop_incomplete_period(_resample_ohlcv(df, rule), "M")
+            mdf = _drop_incomplete_period(_resample_ohlcv(df, rule), "M", _last_daily_date)
             if len(mdf) >= 12:
                 break
         except Exception:
