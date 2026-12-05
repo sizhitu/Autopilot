@@ -6,7 +6,7 @@ from trading_tool.volume_convergence import analyze_volume_series, _drop_incompl
 
 def _series(upper_slope, lower_slope, n=60):
     x = np.arange(n, dtype=float)
-    amp = 0.34 + ((upper_slope - lower_slope) / 2.0) * x
+    amp = 0.20 + ((upper_slope - lower_slope) / 2.0) * x
     center = 0.5 + ((upper_slope + lower_slope) / 2.0) * x
     y = center + amp * np.sin(2 * np.pi * x / 7.0)
     y = np.clip(y, 0.03, 0.95)
@@ -14,7 +14,7 @@ def _series(upper_slope, lower_slope, n=60):
 
 
 def test_volume_symmetric_convergence_is_not_price_direction():
-    result = analyze_volume_series(_series(-0.004, 0.004), "W", lookback=60)
+    result = analyze_volume_series(_series(-0.003, 0.003), "W", lookback=60)
     assert result["converging"] is True
     assert result["pattern"] == "symmetrical_triangle"
     assert result["direction_bias"] == "not_inferable_from_volume"
