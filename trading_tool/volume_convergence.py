@@ -125,7 +125,7 @@ def analyze_volume_series(volumes: List[float], timeframe: str = "D", lookback: 
     angle = _angle_deg(b_u, b_l)
 
     # 斜率均在归一化 log-volume / bar 空间；eps 仅用于区分近水平线。
-    eps = 0.003
+    eps = 0.002
     if b_u < -eps and b_l > eps:
         pattern, pattern_label = "symmetrical_triangle", "对称收敛"
     elif abs(b_u) <= eps and b_l > eps:
