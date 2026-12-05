@@ -12,7 +12,6 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
-import numpy as np
 
 
 def _local_extrema(y: np.ndarray, order: int = 2) -> tuple:
@@ -181,7 +180,7 @@ def _resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
     # 避免无谓整表 copy：只取需要的列
     cols = [c for c in ("date", "open", "high", "low", "close", "volume") if c in df.columns]
     x = df.loc[:, cols]
-    if not np.issubdtype(x["date"].dtype, np.datetime64):
+    if not pd.api.types.is_datetime64_any_dtype(x["date"].dtype):
         x = x.copy()
         x["date"] = pd.to_datetime(x["date"])
     else:
@@ -346,7 +345,7 @@ def compute_volume_convergence(df: pd.DataFrame) -> Dict[str, Any]:
         "关键逻辑：周线收敛结束后，看第一根（或前几根）带量K线的方向与是否回补；"
         "月线用来判断大级别是活跃段还是沉寂段。日线噪声大，已省略。"
     )
-    if df is None or len(df) < 60 or "volume" not in df.columns:
+    if df is None or len(df) < 60 or "volume" not in df.columns or "date" not in df.columns:
         return {
             "weekly": empty_w,
             "monthly": empty_m,
