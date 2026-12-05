@@ -18,6 +18,7 @@ import json
 import math
 import re
 import time
+import logging
 import threading
 import asyncio
 from concurrent.futures import Future
@@ -164,6 +165,29 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Accept", "X-Requested-With"],
 )
+
+
+@app.middleware("http")
+async def api_performance_metrics(request: Request, call_next):
+    """可选 API 请求耗时日志；不记录查询参数、请求头、用户标识或请求体。"""
+    enabled = (os.getenv("API_PERF_LOGGING") or "").strip().lower() in ("1", "true", "yes", "on")
+    if not enabled:
+        return await call_next(request)
+
+    started = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        route = request.scope.get("route")
+        route_template = getattr(route, "path", "unmatched")
+        duration_ms = (time.perf_counter() - started) * 1000
+        logging.getLogger("autopilot.performance").info(
+            "api_request method=%s route=%s status=%s duration_ms=%.2f",
+            request.method, route_template, status_code, duration_ms,
+        )
 
 
 @app.middleware("http")
@@ -2413,7 +2437,8 @@ class WatchReorderRequest(BaseModel):
 
 
 @app.post("/api/watchlist/reorder")
-async def watchlist_reorder(req: WatchReorderRequest, user: dict = Depends(auth.get_current_user),
+async def watchlist_reorder(request: Request, req: WatchReorderRequest,
+                            user: dict = Depends(auth.get_current_user),
                             authorization: Optional[str] = Header(None)):
     """调整自选顺序（需登录）。传入期望的 symbol 顺序列表。"""
     _rate_check(authorization, request, "watchlist_reorder", 20, 60)
@@ -2428,7 +2453,8 @@ class WatchNoteRequest(BaseModel):
 
 
 @app.post("/api/watchlist/note")
-async def watchlist_note(req: WatchNoteRequest, user: dict = Depends(auth.get_current_user),
+async def watchlist_note(request: Request, req: WatchNoteRequest,
+                         user: dict = Depends(auth.get_current_user),
                          authorization: Optional[str] = Header(None)):
     """为某自选添加/修改备注（需登录）。"""
     _rate_check(authorization, request, "watchlist_note", 30, 60)

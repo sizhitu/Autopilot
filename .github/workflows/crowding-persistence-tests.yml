@@ -23,6 +23,7 @@ on:
       - "tests/test_fibonacci_history.py"
       - "tests/test_fibonacci_swing.py"
       - "tests/test_quote_performance.py"
+      - "tests/test_api_performance_observability.py"
       - "supabase/migrations/0008_crowding_persistence.sql"
       - "scripts/archive/archive_position_advice.py"
       - "scripts/archive/build_watchlist_snapshot.py"
@@ -60,10 +61,36 @@ jobs:
           python -m pytest tests/test_fibonacci_history.py -q
           python -m pytest tests/test_fibonacci_swing.py -q
           python -m pytest tests/test_quote_performance.py -q
+          python -m pytest tests/test_api_performance_observability.py -q
           PYTHONPATH=trading_tool python -m pytest tests/test_us_market_freshness.py -q
           python -m pytest tests/test_ipo_kline_cache.py -q
 
+  detect-fibonacci-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.filter.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          changed_files="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
+          if printf '%s\n' "$changed_files" | grep -Eq '^(trading_tool/strategy_engine\.py|trading_tool/data_fetcher\.py|scripts/validate_fibonacci_real_market\.py|tests/test_fibonacci_[^/]+\.py)$'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "Fibonacci logic or its real-market validation inputs changed."
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No Fibonacci-related changes; skipping the real-market comparison."
+          fi
+
   fibonacci-real-market-validation:
+    needs: detect-fibonacci-changes
+    if: needs.detect-fibonacci-changes.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
