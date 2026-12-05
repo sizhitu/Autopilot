@@ -712,8 +712,11 @@ class FujimotoStrategy:
         if not episodes:
             return False, False, "", None
         episode = episodes[-1]
-        recent_start = max(int(anchor_confirmation_idx) + 1, len(df) - max(1, int(max_signal_age_bars)))
-        if episode[-1] < recent_start:
+        latest = df.iloc[-1]
+        latest_low = pd.to_numeric(pd.Series([latest["low"]]), errors="coerce").iloc[0]
+        latest_high = pd.to_numeric(pd.Series([latest["high"]]), errors="coerce").iloc[0]
+        if (not np.isfinite(latest_low) or not np.isfinite(latest_high)
+                or latest_low > price * 1.01 or latest_high < price * 0.99):
             return False, False, "", None
         for idx in episode:
             if idx <= 0:
