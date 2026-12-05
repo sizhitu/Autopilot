@@ -3247,18 +3247,7 @@ function updateVolumeConvergence(vc) {
     panels.innerHTML = '';
     return;
   }
-  const guide = vc.guide || '量能收敛只描述成交量波动区间，不预测股价方向；需结合价格突破和相对成交量确认。';
-  const tape = vc.weekly_tape || {};
-  const tapeLine = tape.label
-    ? `<div style="margin:6px 0 0;padding:8px 10px;border-radius:8px;border:1px solid rgba(212,175,55,.35);background:rgba(212,175,55,.08);">
-        <div style="font-size:12px;font-weight:700;color:var(--gold);margin-bottom:4px;">周线量价 · ${tape.label}</div>
-        <div style="font-size:11px;color:var(--text);line-height:1.55;">${tape.detail || ''}</div>
-      </div>`
-    : '';
-  overall.innerHTML =
-    `<div style="font-size:11px;color:var(--text-dim);line-height:1.55;">${vc.overall || ''}</div>` +
-    tapeLine +
-    `<div style="font-size:10px;color:var(--text-dim);margin-top:8px;line-height:1.5;border-top:1px dashed var(--border);padding-top:6px;">${guide}</div>`;
+  overall.innerHTML = `<div style="font-size:11px;color:var(--text);line-height:1.65;">${vc.overall || '周/月量价数据不足，暂无法形成综合判断。'}</div>`;
 
   panels.innerHTML = ['weekly', 'monthly'].map(k => {
     const d = vc[k] || {};
@@ -3266,16 +3255,26 @@ function updateVolumeConvergence(vc) {
     const cls = d.converging ? 'ok' : (st.indexOf('扩张') >= 0 ? 'mid' : 'bad');
     const showChart = !!(d.geometry_valid && d.upper_line && d.lower_line && d.upper_line.length === d.lower_line.length);
     const svg = showChart ? renderVolTriangleSvg(d) : '';
-    // 仅在真实绘图时显示形态标签；无图状态避免与状态标签重复。
     const shape = showChart && d.pattern_label ? `<span style="font-size:10px;color:var(--gold);margin-left:6px;">${d.pattern_label}</span>` : '';
     const metricsHtml = showChart ? `<div class="vc-metrics">
         <span>上沿斜率 <b>${fmtSlope(d.upper_slope)}</b></span>
         <span>下沿斜率 <b>${fmtSlope(d.lower_slope)}</b></span>
         <span>夹角 <b>${d.angle_deg != null ? d.angle_deg + '°' : '—'}</b></span>
         <span>包络宽度变化 <b>${d.amplitude_shrink_pct != null ? d.amplitude_shrink_pct + '%' : '—'}</b></span>
-        <span>形态评分 <b>${d.score != null ? d.score : '—'}</b></span>
-      </div><div style="font-size:10px;color:var(--text-dim);margin-top:4px;">量能形态不直接代表股价偏多或偏空</div>` : '';
+      </div>` : '';
     const chartHtml = showChart ? svg : `<div style="font-size:12px;color:var(--text-dim);padding:10px 0 4px;">${d.summary || '当前数据未形成可验证的收敛包络，暂不绘图。'}</div>`;
+    const vp = d.volume_price || vc[k === 'weekly' ? 'weekly_tape' : 'monthly_tape'] || {};
+    const vpHtml = vp.label ? `<div style="margin-top:8px;padding:9px 10px;border-radius:8px;border:1px solid var(--border);background:rgba(127,127,127,.06);">
+        <div style="font-size:11px;font-weight:700;color:var(--text);margin-bottom:4px;">量价判断 · ${vp.label}</div>
+        <div style="font-size:11px;color:var(--text);line-height:1.6;">${vp.detail || ''}</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:6px;font-size:10px;color:var(--text-dim);">
+          <span>相对成交量 <b>${vp.relative_volume != null ? vp.relative_volume.toFixed(2) + 'x' : '—'}</b></span>
+          <span>近3期价格 <b>${vp.price_change_3_pct != null ? (vp.price_change_3_pct > 0 ? '+' : '') + vp.price_change_3_pct + '%' : '—'}</b></span>
+          <span>上涨周期量占比 <b>${vp.up_volume_share_pct != null ? vp.up_volume_share_pct + '%' : '—'}</b></span>
+          <span>近3期均量变化 <b>${vp.volume_trend_pct != null ? (vp.volume_trend_pct > 0 ? '+' : '') + vp.volume_trend_pct + '%' : '—'}</b></span>
+        </div>
+      </div>` : '';
+    const geometrySummary = showChart && d.summary ? `<div style="font-size:10px;color:var(--text-dim);margin-top:6px;line-height:1.5;">${d.summary}</div>` : '';
     return `<div class="vol-conv-panel">
       <div class="vc-head">
         <span style="font-weight:600;color:var(--text);">${d.label || k}${shape}</span>
@@ -3283,7 +3282,8 @@ function updateVolumeConvergence(vc) {
       </div>
       ${chartHtml}
       ${metricsHtml}
-      ${showChart && d.summary ? `<div style="font-size:10px;color:var(--text-dim);margin-top:6px;line-height:1.5;">${d.summary}</div>` : ''}
+      ${geometrySummary}
+      ${vpHtml}
     </div>`;
   }).join('');
 }
