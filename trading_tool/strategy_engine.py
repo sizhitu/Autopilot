@@ -739,7 +739,9 @@ class FujimotoStrategy:
                 return True, False, "", None
             raw_date = candle["date"] if "date" in df.columns else df.index[idx]
             if isinstance(raw_date, (int, float, np.integer, np.floating)):
-                return True, False, "", None
+                # Preserve the historical reaction fact for synthetic frames,
+                # but leave its date absent so it cannot qualify as a live buy point.
+                return True, True, signal, None
             parsed = pd.to_datetime(raw_date, errors="coerce")
             if pd.isna(parsed):
                 return True, False, "", None
