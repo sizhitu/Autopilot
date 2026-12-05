@@ -3266,7 +3266,8 @@ function updateVolumeConvergence(vc) {
     const cls = d.converging ? 'ok' : (st.indexOf('扩张') >= 0 ? 'mid' : 'bad');
     const showChart = !!(d.geometry_valid && d.upper_line && d.lower_line && d.upper_line.length === d.lower_line.length);
     const svg = showChart ? renderVolTriangleSvg(d) : '';
-    const shape = d.pattern_label ? `<span style="font-size:10px;color:var(--gold);margin-left:6px;">${d.pattern_label}</span>` : '';
+    // 仅在真实绘图时显示形态标签；无图状态避免与状态标签重复。
+    const shape = showChart && d.pattern_label ? `<span style="font-size:10px;color:var(--gold);margin-left:6px;">${d.pattern_label}</span>` : '';
     const metricsHtml = showChart ? `<div class="vc-metrics">
         <span>上沿斜率 <b>${fmtSlope(d.upper_slope)}</b></span>
         <span>下沿斜率 <b>${fmtSlope(d.lower_slope)}</b></span>
@@ -3274,7 +3275,7 @@ function updateVolumeConvergence(vc) {
         <span>包络宽度变化 <b>${d.amplitude_shrink_pct != null ? d.amplitude_shrink_pct + '%' : '—'}</b></span>
         <span>形态评分 <b>${d.score != null ? d.score : '—'}</b></span>
       </div><div style="font-size:10px;color:var(--text-dim);margin-top:4px;">量能形态不直接代表股价偏多或偏空</div>` : '';
-    const chartHtml = showChart ? svg : `<div style="font-size:12px;color:var(--text-dim);padding:10px 0 4px;">${d.summary || '有效摆动点不足，不绘制拟合图'}</div>`;
+    const chartHtml = showChart ? svg : `<div style="font-size:12px;color:var(--text-dim);padding:10px 0 4px;">${d.summary || '当前数据未形成可验证的收敛包络，暂不绘图。'}</div>`;
     return `<div class="vol-conv-panel">
       <div class="vc-head">
         <span style="font-weight:600;color:var(--text);">${d.label || k}${shape}</span>
@@ -3282,7 +3283,7 @@ function updateVolumeConvergence(vc) {
       </div>
       ${chartHtml}
       ${metricsHtml}
-      <div style="font-size:10px;color:var(--text-dim);margin-top:6px;line-height:1.5;">${d.summary || ''}</div>
+      ${showChart && d.summary ? `<div style="font-size:10px;color:var(--text-dim);margin-top:6px;line-height:1.5;">${d.summary}</div>` : ''}
     </div>`;
   }).join('');
 }
