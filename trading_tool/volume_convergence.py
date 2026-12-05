@@ -107,8 +107,8 @@ def analyze_volume_series(volumes: List[float], timeframe: str = "D", lookback: 
     _, b_u = _fit_line(peaks, y)
     _, b_l = _fit_line(troughs, y)
     x = np.arange(n, dtype=float)
-    a_u = float(max(y[i] - b_u * i for i in peaks))
-    a_l = float(min(y[i] - b_l * i for i in troughs))
+    a_u = float(np.max(y - b_u * x))
+    a_l = float(np.min(y - b_l * x))
     upper = a_u + b_u * x
     lower = a_l + b_l * x
     width = upper - lower
