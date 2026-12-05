@@ -3270,7 +3270,7 @@ function updateVolumeConvergence(vc) {
         <div style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:6px;font-size:10px;color:var(--text-dim);">
           <span>相对成交量 <b>${vp.relative_volume != null ? vp.relative_volume.toFixed(2) + 'x' : '—'}</b></span>
           <span>近3期价格 <b>${vp.price_change_3_pct != null ? (vp.price_change_3_pct > 0 ? '+' : '') + vp.price_change_3_pct + '%' : '—'}</b></span>
-          <span>上涨周期量占比 <b>${vp.up_volume_share_pct != null ? vp.up_volume_share_pct + '%' : '—'}</b></span>
+          <span>上涨周期日均量占比 <b>${vp.up_volume_share_pct != null ? vp.up_volume_share_pct + '%' : '—'}</b></span>
           <span>近3期均量变化 <b>${vp.volume_trend_pct != null ? (vp.volume_trend_pct > 0 ? '+' : '') + vp.volume_trend_pct + '%' : '—'}</b></span>
         </div>
       </div>` : '';
