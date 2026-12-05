@@ -80,7 +80,7 @@ jobs:
         shell: bash
         run: |
           changed_files="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
-          if printf '%s\\n' "$changed_files" | grep -Eq '^(trading_tool/strategy_engine\\.py|trading_tool/data_fetcher\\.py|scripts/validate_fibonacci_real_market\\.py|tests/test_fibonacci_[^/]+\\.py)$'; then
+          if printf '%s\n' "$changed_files" | grep -Eq '^(trading_tool/strategy_engine\.py|trading_tool/data_fetcher\.py|scripts/validate_fibonacci_real_market\.py|tests/test_fibonacci_[^/]+\.py)$'; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
             echo "Fibonacci logic or its real-market validation inputs changed."
           else
