@@ -147,7 +147,6 @@ def analyze_volume_series(volumes: List[float], timeframe: str = "D", lookback: 
         summary = (
             f"{label}成交量包络呈{pattern_label}：上沿斜率 {b_u:+.4f}、下沿斜率 {b_l:+.4f}，"
             f"两轨夹角 {angle:.1f}°，末端包络宽度较起始收缩 {shrink_pct:.0f}%。"
-            "这是量能结构描述，不代表股价方向；需结合价格突破及相对成交量确认。"
         )
     elif expanding:
         status, score = "扩张中", 20
