@@ -346,8 +346,8 @@ def compute_volume_convergence(df: pd.DataFrame) -> Dict[str, Any]:
     empty_w = analyze_volume_series([], "W")
     empty_m = analyze_volume_series([], "M")
     guide = (
-        "关键逻辑：周线收敛结束后，看第一根（或前几根）带量K线的方向与是否回补；"
-        "月线用来判断大级别是活跃段还是沉寂段。日线噪声大，已省略。"
+        "量能收敛只描述成交量包络变窄，不预判股价方向；价格需收盘有效突破上下轨后，"
+        "再结合相对成交量和回踩是否回补判断有效性。月线用于观察更长周期量能结构；日线噪声较大，已省略。"
     )
     if df is None or len(df) < 60 or "volume" not in df.columns or "date" not in df.columns:
         return {
@@ -391,7 +391,7 @@ def compute_volume_convergence(df: pd.DataFrame) -> Dict[str, Any]:
         parts.append(f"周线量能{w.get('status') or '中性'}")
 
     if m.get("converging"):
-        parts.append("月线收敛（偏沉寂整理）")
+        parts.append("月线量能包络收敛")
     elif "扩张" in str(m.get("status") or ""):
         parts.append("月线扩张（大级别仍活跃）")
     else:
