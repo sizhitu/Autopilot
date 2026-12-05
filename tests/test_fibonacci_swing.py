@@ -1,7 +1,7 @@
 """Tests for confirmed, direction-aware Fibonacci swing anchors."""
 import pandas as pd
 
-from trading_tool.strategy_engine import FujimotoStrategy
+from trading_tool.strategy_engine import FibLevel, FujimotoStrategy
 
 
 def _frame(values):
@@ -223,3 +223,74 @@ def test_expired_bullish_and_bearish_swings_are_not_current_fib_levels(monkeypat
     monkeypatch.setattr(strategy, "_detect_valid_fib_swing", lambda df, lookback=120: bearish_swing)
     bearish, *_ = strategy._calc_fibonacci_bearish(frame)
     assert bearish == []
+
+def test_invalid_explicit_fib_dates_fail_closed():
+    frame = _frame([100, 101, 102])
+    frame["date"] = [pd.NaT, pd.NaT, pd.NaT]
+    assert not FujimotoStrategy._is_fib_swing_fresh(
+        frame, {"confirmation_idx": 0, "direction": "bullish"}
+    )
+
+
+def test_latest_touch_episode_does_not_reuse_earlier_confirmation():
+    frame = pd.DataFrame({
+        "open":   [102, 98, 104, 104, 104, 99],
+        "high":   [103, 102, 106, 106, 106, 102],
+        "low":    [99, 98, 103, 103, 103, 98],
+        "close":  [99, 101, 105, 105, 105, 100],
+        "volume": [100, 100, 100, 100, 100, 100],
+        "date": pd.date_range("2026-01-01", periods=6, freq="D"),
+    })
+    tested, reacted, signal, signal_date = FujimotoStrategy._fib_latest_episode_state(
+        frame, 100.0, 0, "bullish"
+    )
+    assert tested is True
+    assert reacted is False
+    assert signal == ""
+    assert signal_date is None
+
+def test_current_tested_state_requires_latest_bar_touch_but_keeps_episode_reaction():
+    frame = pd.DataFrame({
+        "open": [100.0, 97.0, 102.0, 104.0],
+        "high": [101.0, 103.0, 104.0, 106.0],
+        "low": [97.0, 96.0, 98.0, 103.0],
+        "close": [98.0, 102.0, 103.0, 105.0],
+        "volume": [100.0, 100.0, 100.0, 100.0],
+        "date": pd.date_range("2026-01-01", periods=4, freq="D"),
+    })
+
+    touching_prefix = frame.iloc[:3].reset_index(drop=True)
+    tested, reacted, signal, signal_date = FujimotoStrategy._fib_latest_episode_state(
+        touching_prefix, 100.0, 0, "bullish"
+    )
+    assert tested is True
+    assert reacted is True
+    assert signal == "阳线反包确认"
+    assert signal_date == "2026-01-02"
+
+    departed_frame = frame.copy()
+    tested, reacted, signal, signal_date = FujimotoStrategy._fib_latest_episode_state(
+        departed_frame, 100.0, 0, "bullish"
+    )
+    assert tested is False
+    assert reacted is True
+    assert signal == "阳线反包确认"
+    assert signal_date == "2026-01-02"
+
+
+def test_fib_buy_point_uses_newest_confirmation_then_nearest_level():
+    levels = [
+        FibLevel(0.786, 80.0, tested=True, reacted=True, signal_date="2026-01-02"),
+        FibLevel(0.618, 90.0, tested=True, reacted=True, signal_date="2026-01-03"),
+        FibLevel(0.500, 100.0, tested=True, reacted=True, signal_date="2026-01-03"),
+    ]
+    selected = FujimotoStrategy()._find_fib_buy_point(levels, 99.0)
+    assert selected is levels[2]
+
+
+def test_historical_reaction_without_current_touch_is_not_a_live_buy_point():
+    level = FibLevel(
+        0.618, 95.0, tested=False, reacted=True,
+        reaction_signal="阳线反包确认", signal_date="2026-01-03"
+    )
+    assert FujimotoStrategy()._find_fib_buy_point([level], 100.0) is None

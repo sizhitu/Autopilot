@@ -601,7 +601,7 @@ class FujimotoStrategy:
                 confirmed_at = dates[confirmation_idx]
                 latest_at = dates[-1]
             if pd.isna(confirmed_at) or pd.isna(latest_at):
-                return True
+                return False
             age_days = (latest_at.normalize() - confirmed_at.normalize()).days
             return 0 <= age_days <= max_age_days
         except (KeyError, TypeError, ValueError, IndexError, OverflowError):
@@ -703,6 +703,58 @@ class FujimotoStrategy:
                 episodes[-1].append(int(pos))
         return episodes
 
+    @staticmethod
+    def _fib_latest_episode_state(df, price, anchor_confirmation_idx, side, max_signal_age_bars=20):
+        """Only the latest separated touch episode may authorize a current signal."""
+        if side not in ("bullish", "bearish") or df is None or df.empty:
+            return False, False, "", None
+        episodes = FujimotoStrategy._fib_touch_episodes(df, price, anchor_confirmation_idx)
+        if not episodes:
+            return False, False, "", None
+        episode = episodes[-1]
+        latest = df.iloc[-1]
+        latest_low = pd.to_numeric(pd.Series([latest["low"]]), errors="coerce").iloc[0]
+        latest_high = pd.to_numeric(pd.Series([latest["high"]]), errors="coerce").iloc[0]
+        tested = bool(
+            np.isfinite(latest_low) and np.isfinite(latest_high)
+            and latest_low <= price * 1.01 and latest_high >= price * 0.99
+        )
+        # A touch episode older than the current-signal window is historical only.
+        if len(df) - 1 - episode[-1] >= max_signal_age_bars:
+            return tested, False, "", None
+        for idx in episode:
+            if idx <= 0:
+                continue
+            candle, prev = df.iloc[idx], df.iloc[idx - 1]
+            body = float(candle["close"]) - float(candle["open"])
+            prev_body = float(prev["close"]) - float(prev["open"])
+            if side == "bullish":
+                if body > 0 and prev_body < 0 and candle["close"] > prev["open"] and candle["open"] < prev["close"]:
+                    signal = "阳线反包确认"
+                elif FujimotoStrategy._is_directional_volume_confirmation(df, idx, "bullish"):
+                    signal = "放量止跌"
+                else:
+                    continue
+            else:
+                if body < 0 and prev_body > 0 and candle["close"] < prev["open"] and candle["open"] > prev["close"]:
+                    signal = "阴线反包受阻"
+                elif FujimotoStrategy._is_directional_volume_confirmation(df, idx, "bearish"):
+                    signal = "放量受阻"
+                else:
+                    continue
+            if len(df) - 1 - idx >= max_signal_age_bars:
+                return tested, False, "", None
+            raw_date = candle["date"] if "date" in df.columns else df.index[idx]
+            if isinstance(raw_date, (int, float, np.integer, np.floating)):
+                # Preserve the historical reaction fact for synthetic frames,
+                # but leave its date absent so it cannot qualify as a live buy point.
+                return tested, True, signal, None
+            parsed = pd.to_datetime(raw_date, errors="coerce")
+            if pd.isna(parsed):
+                return tested, False, "", None
+            return tested, True, signal, parsed.strftime("%Y-%m-%d")
+        return tested, False, "", None
+
     def _calc_fibonacci(self, df: pd.DataFrame, lookback: int = 60) -> tuple:
         """
         计算斐波那契回撤与扩展位
@@ -731,65 +783,12 @@ class FujimotoStrategy:
         ]
         extensions = [1.272, 1.618]
 
-        close = df['close'].iloc[-1]
         fib_levels = []
         for level, label in levels_config:
             price = swing_high - diff * level
-            tested = swing_low * 0.995 <= price <= close * 1.02
-
-            # 检查反应确认：该位置附近是否有阳线反包
-            reacted = False
-            reaction_signal = ""
-            signal_date = None
-            if len(df) > anchor_confirmation_idx + 1:
-                # 历史事件扫描不受最新收盘价是否仍靠近 Fib 位影响；tested 仅控制当前时机层资格。
-                # 将连续触及同一 Fib 价位的 K 线视为一次测试过程。
-                # 同一轮测试中只记录首次满足确认条件的交易日，避免每天重复
-                # 因成交量较前一日增加 20% 而反复生成同一条“放量止跌”信号。
-                # K线完整振幅与Fib容差带相交即视为触及，不能要求low本身落在窄带内。
-                episodes = self._fib_touch_episodes(df, price, anchor_confirmation_idx)
-
-                # 若历史上有多轮触及，只保留最近一轮中首次确认的信号。
-                # 若最近一轮尚未确认，则沿用最近一轮已有确认事件，避免旧信号消失。
-                for episode in episodes:
-                    episode_confirmation = None
-                    for idx in episode:
-                        if idx <= 0:
-                            continue
-                        candle = df.iloc[idx]
-                        prev = df.iloc[idx - 1]
-                        body = candle['close'] - candle['open']
-                        prev_body = prev['close'] - prev['open']
-
-                        # 阳线反包：当前实体覆盖前一根阴线实体
-                        if (body > 0 and prev_body < 0 and
-                                candle['close'] > prev['open'] and
-                                candle['open'] < prev['close']):
-                            episode_confirmation = (idx, "阳线反包确认")
-                            break
-                        # 放量止跌：放量 + 阳线收复前收 + 收盘位于当日振幅上部
-                        if self._is_directional_volume_confirmation(df, idx, "bullish"):
-                            episode_confirmation = (idx, "放量止跌")
-                            break
-
-                    if episode_confirmation:
-                        idx, reaction_signal = episode_confirmation
-                        reacted = True
-                        try:
-                            raw_signal_date = (
-                                df.iloc[idx]["date"] if "date" in df.columns
-                                else df.index[idx]
-                            )
-                            if isinstance(raw_signal_date, (int, float, np.integer, np.floating)):
-                                raise ValueError("numeric row index is not a trading date")
-                            parsed_signal_date = pd.to_datetime(raw_signal_date, errors="coerce")
-                            signal_date = (
-                                parsed_signal_date.strftime("%Y-%m-%d")
-                                if not pd.isna(parsed_signal_date) else None
-                            )
-                        except Exception:
-                            signal_date = None
-
+            tested, reacted, reaction_signal, signal_date = self._fib_latest_episode_state(
+                df, price, anchor_confirmation_idx, "bullish"
+            )
             fib_levels.append(FibLevel(
                 level=level, price=price, tested=tested,
                 reacted=reacted, reaction_signal=reaction_signal,
@@ -832,69 +831,12 @@ class FujimotoStrategy:
             (0.500, "中等反弹"),
             (0.382, "浅反弹"),
         ]
-        close = df['close'].iloc[-1]
         fib_levels = []
         for level, label in levels_config:
-            # 下跌波段从高点跌至低点，反弹阻力位从低点向上计算。
             price = swing_low + diff * level
-            tested = bool(close * 0.98 <= price <= swing_high * 1.005)
-
-            reacted = False
-            reaction_signal = ""
-            signal_date = None
-            if len(df) > anchor_confirmation_idx + 1:
-                # 历史事件扫描独立于最新收盘价；tested 仅控制当前时机层资格。
-                # 对称于上涨侧：使用整根K线振幅与Fib容差带相交判断触及。
-                near_mask = ((df['low'] <= price * 1.01) &
-                             (df['high'] >= price * 0.99)).to_numpy()
-                near_positions = np.flatnonzero(near_mask & (np.arange(len(df)) > anchor_confirmation_idx))
-                episodes = []
-                for pos in near_positions:
-                    if not episodes or pos > episodes[-1][-1] + 1:
-                        episodes.append([int(pos)])
-                    else:
-                        episodes[-1].append(int(pos))
-
-                # 每轮连续触及只保留首次确认；最终展示最近一轮已有的确认事件。
-                for episode in episodes:
-                    episode_confirmation = None
-                    for idx in episode:
-                        if idx <= 0:
-                            continue
-                        candle = df.iloc[idx]
-                        prev = df.iloc[idx - 1]
-                        body = candle['close'] - candle['open']
-                        prev_body = prev['close'] - prev['open']
-
-                        # 阴线反包：当前实体覆盖前一根阳线实体。
-                        if (body < 0 and prev_body > 0 and
-                                candle['close'] < prev['open'] and
-                                candle['open'] > prev['close']):
-                            episode_confirmation = (idx, "阴线反包受阻")
-                            break
-                        # 放量受阻：放量 + 阴线跌破前收 + 收盘位于当日振幅下部
-                        if self._is_directional_volume_confirmation(df, idx, "bearish"):
-                            episode_confirmation = (idx, "放量受阻")
-                            break
-
-                    if episode_confirmation:
-                        idx, reaction_signal = episode_confirmation
-                        reacted = True
-                        try:
-                            raw_signal_date = (
-                                df.iloc[idx]["date"] if "date" in df.columns
-                                else df.index[idx]
-                            )
-                            if isinstance(raw_signal_date, (int, float, np.integer, np.floating)):
-                                raise ValueError("numeric row index is not a trading date")
-                            parsed_signal_date = pd.to_datetime(raw_signal_date, errors="coerce")
-                            signal_date = (
-                                parsed_signal_date.strftime("%Y-%m-%d")
-                                if not pd.isna(parsed_signal_date) else None
-                            )
-                        except Exception:
-                            signal_date = None
-
+            tested, reacted, reaction_signal, signal_date = self._fib_latest_episode_state(
+                df, price, anchor_confirmation_idx, "bearish"
+            )
             fib_levels.append(FibLevel(
                 level=level, price=price, tested=tested,
                 reacted=reacted, reaction_signal=reaction_signal,
@@ -1102,16 +1044,12 @@ class FujimotoStrategy:
         )
 
     def _find_fib_buy_point(self, fib_levels: list, close: float) -> Optional[FibLevel]:
-        """找到有市场反应确认的斐波那契买点"""
-        # 优先找有反应确认的
-        for fl in fib_levels:
-            if fl.tested and fl.reacted:
-                return fl
-        # 其次找已测试的
-        for fl in fib_levels:
-            if fl.tested:
-                return fl
-        return None
+        """Select the newest current confirmation, then the nearest tested level."""
+        confirmed = [fl for fl in fib_levels if fl.tested and fl.reacted and fl.signal_date]
+        if confirmed:
+            return max(confirmed, key=lambda fl: (str(fl.signal_date), -abs(float(fl.price) - float(close))))
+        tested = [fl for fl in fib_levels if fl.tested]
+        return min(tested, key=lambda fl: abs(float(fl.price) - float(close))) if tested else None
 
     # ================================================================
     #  仓位建议：藤本茂阶梯（不参与三层门槛）

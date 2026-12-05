@@ -58,3 +58,33 @@ jobs:
           python -m pytest tests/test_quote_performance.py -q
           PYTHONPATH=trading_tool python -m pytest tests/test_us_market_freshness.py -q
           python -m pytest tests/test_ipo_kline_cache.py -q
+
+  fibonacci-real-market-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install validation dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pandas numpy requests
+      - name: Compare base and PR strategy on real daily OHLCV
+        env:
+          GITHUB_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python scripts/validate_fibonacci_real_market.py \
+            --base-ref "${{ github.event.pull_request.base.sha }}" \
+            --symbols "SPY,QQQ,IWM,SMH,XLK,XLF,XLE,XLV,AAPL,MSFT,NVDA,AMD,AMZN,GOOGL,META,TSLA,XOM,FCX,JPM,ETN,ICE,JEPI,OUST,ASTS,FLY" \
+            --years 10
+      - name: Upload real-market validation report
+        uses: actions/upload-artifact@v4
+        with:
+          name: fibonacci-real-market-validation
+          path: |
+            reports/fibonacci_real_market_validation.json
+            reports/fibonacci_real_market_validation.csv
