@@ -14,7 +14,7 @@ def _series(upper_slope, lower_slope, n=60):
 
 
 def test_volume_symmetric_convergence_is_not_price_direction():
-    result = analyze_volume_series(_series(-0.012, 0.012), "W", lookback=60)
+    result = analyze_volume_series(_series(-0.004, 0.004), "W", lookback=60)
     assert result["converging"] is True
     assert result["pattern"] == "symmetrical_triangle"
     assert result["direction_bias"] == "not_inferable_from_volume"
