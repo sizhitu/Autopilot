@@ -6,7 +6,7 @@ from trading_tool.volume_convergence import analyze_volume_series, _drop_incompl
 
 def _series(upper_slope, lower_slope, n=60):
     x = np.arange(n, dtype=float)
-    amp = 0.34 - 0.0045 * x
+    amp = 0.34 + ((upper_slope - lower_slope) / 2.0) * x
     center = 0.5 + ((upper_slope + lower_slope) / 2.0) * x
     y = center + amp * np.sin(2 * np.pi * x / 7.0)
     y = np.clip(y, 0.03, 0.95)
