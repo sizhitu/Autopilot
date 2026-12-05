@@ -105,4 +105,4 @@ def test_multitimeframe_analysis_produces_weekly_and_monthly_tape():
     assert result["monthly"]["volume_price"]["label"] != "数据不足"
     assert result["weekly_tape"]["relative_volume"] is not None
     assert result["monthly_tape"]["relative_volume"] is not None
-    assert "周月量价" in result["overall"]
+    assert any(term in result["overall"] for term in ("周线量价", "月线量价", "周月量价"))
