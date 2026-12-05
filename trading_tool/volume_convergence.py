@@ -235,7 +235,11 @@ def _drop_incomplete_period(df: pd.DataFrame, timeframe: str, last_observed_date
         complete = last.weekday() == 4  # W-FRI closes only after Friday's session/bar
         freq = "W-FRI"
     elif timeframe == "M":
-        complete = last.normalize() == last.to_period("M").end_time.normalize()
+        month_end = last.to_period("M").end_time.normalize()
+        last_session_candidate = month_end
+        while last_session_candidate.weekday() >= 5:
+            last_session_candidate -= pd.Timedelta(days=1)
+        complete = last.normalize() == last_session_candidate
         freq = "M"
     else:
         return out
