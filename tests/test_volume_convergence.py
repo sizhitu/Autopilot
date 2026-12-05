@@ -46,6 +46,9 @@ def test_incomplete_week_and_month_are_removed_but_completed_periods_remain():
     assert _drop_incomplete_period(monthly, "M", pd.Timestamp("2026-12-04")).empty
     monthly_complete = pd.DataFrame({"date": pd.to_datetime(["2026-11-02", "2026-11-30"])})
     assert len(_drop_incomplete_period(monthly_complete, "M", pd.Timestamp("2026-11-30"))) == 2
+    # Month-end on Saturday: the preceding Friday is the final weekday session.
+    october_weekend_end = pd.DataFrame({"date": pd.to_datetime(["2026-10-01", "2026-10-30"])})
+    assert len(_drop_incomplete_period(october_weekend_end, "M", pd.Timestamp("2026-10-30"))) == 2
 
 
 def test_insufficient_or_flat_volume_does_not_fabricate_triangle():
