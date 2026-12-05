@@ -223,3 +223,28 @@ def test_expired_bullish_and_bearish_swings_are_not_current_fib_levels(monkeypat
     monkeypatch.setattr(strategy, "_detect_valid_fib_swing", lambda df, lookback=120: bearish_swing)
     bearish, *_ = strategy._calc_fibonacci_bearish(frame)
     assert bearish == []
+
+def test_invalid_explicit_fib_dates_fail_closed():
+    frame = _frame([100, 101, 102])
+    frame["date"] = [pd.NaT, pd.NaT, pd.NaT]
+    assert not FujimotoStrategy._is_fib_swing_fresh(
+        frame, {"confirmation_idx": 0, "direction": "bullish"}
+    )
+
+
+def test_latest_touch_episode_does_not_reuse_earlier_confirmation():
+    frame = pd.DataFrame({
+        "open":   [102, 98, 104, 104, 104, 99],
+        "high":   [103, 102, 106, 106, 106, 102],
+        "low":    [99, 98, 103, 103, 103, 98],
+        "close":  [99, 101, 105, 105, 105, 100],
+        "volume": [100, 100, 100, 100, 100, 100],
+        "date": pd.date_range("2026-01-01", periods=6, freq="D"),
+    })
+    tested, reacted, signal, signal_date = FujimotoStrategy._fib_latest_episode_state(
+        frame, 100.0, 0, "bullish"
+    )
+    assert tested is True
+    assert reacted is False
+    assert signal == ""
+    assert signal_date is None
