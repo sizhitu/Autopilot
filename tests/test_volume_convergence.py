@@ -23,15 +23,15 @@ def test_volume_symmetric_convergence_is_not_price_direction():
 
 
 def test_rising_and_falling_volume_wedges_are_distinguished_without_bull_bear_claim():
-    rising = analyze_volume_series(_series(0.012, 0.032), "M", lookback=60)
-    falling = analyze_volume_series(_series(-0.032, -0.012), "M", lookback=60)
+    rising = analyze_volume_series(_series(0.004, 0.010), "M", lookback=60)
+    falling = analyze_volume_series(_series(-0.010, -0.004), "M", lookback=60)
     assert rising["pattern"] == "rising_wedge"
     assert falling["pattern"] == "falling_wedge"
     assert rising["direction_bias"] == falling["direction_bias"] == "not_inferable_from_volume"
 
 
 def test_parallel_narrowing_volume_channel_is_not_mislabelled_triangle():
-    result = analyze_volume_series(_series(0.012, 0.012), "W", lookback=60)
+    result = analyze_volume_series(_series(0.004, 0.004), "W", lookback=60)
     assert result["pattern"] == "non_convergent_channel"
     assert result["converging"] is False
 
