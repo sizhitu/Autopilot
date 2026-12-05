@@ -149,28 +149,44 @@ def signal_snapshot(strategy_cls, frame: pd.DataFrame):
     return selected, tested_days, confirmed_active_days
 
 
-def attach_forward_metrics(events, frame, spy_regimes):
+def attach_forward_metrics(events, frame, spy_regimes, cost_bps=10):
+    """Signal is known after close; enter next session open and measure forward sessions."""
     enriched = []
     closes = frame["close"].to_numpy(dtype=float)
+    opens = frame["open"].to_numpy(dtype=float)
     highs = frame["high"].to_numpy(dtype=float)
     lows = frame["low"].to_numpy(dtype=float)
     dates = frame["date"].dt.strftime("%Y-%m-%d").to_numpy()
+    cost_pct = float(cost_bps) / 100.0
     for event in events:
-        i = int(event["entry_idx"])
+        signal_idx = int(event["entry_idx"])
+        execution_idx = signal_idx + 1
         row = dict(event)
-        row["market_regime"] = spy_regimes.get(row["entry_date"], "unknown")
+        if execution_idx < len(frame):
+            row["execution_date"] = str(dates[execution_idx])
+            row["execution_open"] = float(opens[execution_idx])
+        else:
+            row["execution_date"] = None
+            row["execution_open"] = None
+        row["market_regime"] = spy_regimes.get(row["execution_date"], "unknown")
         for horizon in (5, 10, 20):
-            end = i + horizon
-            if end >= len(frame):
-                row[f"return_{horizon}d_pct"] = None
-                row[f"mae_{horizon}d_pct"] = None
-                row[f"mfe_{horizon}d_pct"] = None
+            end = execution_idx + horizon - 1
+            if execution_idx >= len(frame) or end >= len(frame) or not np.isfinite(opens[execution_idx]) or opens[execution_idx] <= 0:
+                for key in (f"price_return_{horizon}d_pct", f"return_{horizon}d_pct",
+                            f"net_return_{horizon}d_pct", f"mae_{horizon}d_pct", f"mfe_{horizon}d_pct"):
+                    row[key] = None
                 continue
-            entry = closes[i]
-            future_slice = slice(i + 1, end + 1)
-            row[f"return_{horizon}d_pct"] = round((closes[end] / entry - 1) * 100, 4)
-            row[f"mae_{horizon}d_pct"] = round((lows[future_slice].min() / entry - 1) * 100, 4)
-            row[f"mfe_{horizon}d_pct"] = round((highs[future_slice].max() / entry - 1) * 100, 4)
+            entry = opens[execution_idx]
+            future_slice = slice(execution_idx, end + 1)
+            price_return = (closes[end] / entry - 1.0) * 100.0
+            strategy_return = price_return
+            mae = (lows[future_slice].min() / entry - 1.0) * 100.0
+            mfe = (highs[future_slice].max() / entry - 1.0) * 100.0
+            row[f"price_return_{horizon}d_pct"] = round(float(price_return), 4)
+            row[f"return_{horizon}d_pct"] = round(float(strategy_return), 4)
+            row[f"net_return_{horizon}d_pct"] = round(float(strategy_return - cost_pct), 4)
+            row[f"mae_{horizon}d_pct"] = round(float(mae), 4)
+            row[f"mfe_{horizon}d_pct"] = round(float(mfe), 4)
         enriched.append(row)
     return enriched
 
@@ -244,6 +260,7 @@ def main():
         report = {
             "provider": "Yahoo Finance chart v8 (unofficial; no API key)",
             "adjustment": "Adjusted close and proportionally adjusted OHLC, matching trading_tool/data_fetcher.py",
+            "execution_assumption": "Signal after close; enter next trading session open; 5/10/20 sessions held; 10 bps round-trip cost sensitivity; no additional slippage model",
             "base_ref": args.base_ref,
             "candidate_ref": os.getenv("GITHUB_SHA", "local"),
             "years": args.years,
