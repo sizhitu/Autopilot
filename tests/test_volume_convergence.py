@@ -38,14 +38,14 @@ def test_parallel_narrowing_volume_channel_is_not_mislabelled_triangle():
 
 def test_incomplete_week_and_month_are_removed_but_completed_periods_remain():
     weekly = pd.DataFrame({"date": pd.to_datetime(["2026-11-30", "2026-12-01", "2026-12-02"])})
-    assert _drop_incomplete_period(weekly, "W").empty
+    assert _drop_incomplete_period(weekly, "W", pd.Timestamp("2026-12-02")).empty
     weekly_complete = pd.DataFrame({"date": pd.to_datetime(["2026-11-30", "2026-12-04"])})
-    assert len(_drop_incomplete_period(weekly_complete, "W")) == 2
+    assert len(_drop_incomplete_period(weekly_complete, "W", pd.Timestamp("2026-12-04"))) == 2
 
     monthly = pd.DataFrame({"date": pd.to_datetime(["2026-12-01", "2026-12-04"])})
-    assert _drop_incomplete_period(monthly, "M").empty
+    assert _drop_incomplete_period(monthly, "M", pd.Timestamp("2026-12-04")).empty
     monthly_complete = pd.DataFrame({"date": pd.to_datetime(["2026-11-02", "2026-11-30"])})
-    assert len(_drop_incomplete_period(monthly_complete, "M")) == 2
+    assert len(_drop_incomplete_period(monthly_complete, "M", pd.Timestamp("2026-11-30"))) == 2
 
 
 def test_insufficient_or_flat_volume_does_not_fabricate_triangle():
