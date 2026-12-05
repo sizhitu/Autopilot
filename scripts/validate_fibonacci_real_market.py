@@ -95,8 +95,14 @@ def fetch_history(symbol: str, years: int) -> pd.DataFrame:
                 (frame["high"] < frame[["open", "close", "low"]].max(axis=1))
                 | (frame["low"] > frame[["open", "close", "high"]].min(axis=1))
             )
-            if bad_ohlc.any():
-                raise RuntimeError(f"{int(bad_ohlc.sum())} invalid OHLC bars")
+            invalid_ohlc_count = int(bad_ohlc.sum())
+            if invalid_ohlc_count:
+                # A few vendor bars can violate OHLC ordering after corporate-action
+                # adjustment; exclude those rows rather than dropping an entire ticker.
+                frame = frame.loc[~bad_ohlc].reset_index(drop=True)
+            frame.attrs["invalid_ohlc_dropped"] = invalid_ohlc_count
+            if len(frame) < 150:
+                raise RuntimeError(f"Only {len(frame)} valid OHLCV bars after quality filtering")
             return frame
         except Exception as exc:
             last_error = exc
@@ -294,10 +300,7 @@ def main():
             report["data_quality"][symbol] = {
                 "duplicate_dates": int(frame["date"].duplicated().sum()),
                 "null_ohlc": int(frame[["open", "high", "low", "close"]].isna().sum().sum()),
-                "invalid_ohlc": int((
-                    (frame["high"] < frame[["open", "close", "low"]].max(axis=1))
-                    | (frame["low"] > frame[["open", "close", "high"]].min(axis=1))
-                ).sum()),
+                "invalid_ohlc_dropped": int(frame.attrs.get("invalid_ohlc_dropped", 0)),
             }
             for version, events in (("baseline", baseline_events), ("candidate", candidate_events)):
                 for event in events:
