@@ -195,12 +195,15 @@ def summarize(events):
     out = {"episode_entries": len(events)}
     for horizon in (5, 10, 20):
         values = [e[f"return_{horizon}d_pct"] for e in events if e[f"return_{horizon}d_pct"] is not None]
+        net_values = [e[f"net_return_{horizon}d_pct"] for e in events if e.get(f"net_return_{horizon}d_pct") is not None]
         maes = [e[f"mae_{horizon}d_pct"] for e in events if e[f"mae_{horizon}d_pct"] is not None]
         mfes = [e[f"mfe_{horizon}d_pct"] for e in events if e[f"mfe_{horizon}d_pct"] is not None]
         out[f"n_{horizon}d"] = len(values)
         out[f"mean_return_{horizon}d_pct"] = round(float(np.mean(values)), 3) if values else None
         out[f"median_return_{horizon}d_pct"] = round(float(np.median(values)), 3) if values else None
         out[f"win_rate_{horizon}d_pct"] = round(float(np.mean(np.array(values) > 0) * 100), 2) if values else None
+        out[f"mean_net_return_{horizon}d_pct"] = round(float(np.mean(net_values)), 3) if net_values else None
+        out[f"net_win_rate_{horizon}d_pct"] = round(float(np.mean(np.array(net_values) > 0) * 100), 2) if net_values else None
         out[f"mean_mae_{horizon}d_pct"] = round(float(np.mean(maes)), 3) if maes else None
         out[f"mean_mfe_{horizon}d_pct"] = round(float(np.mean(mfes)), 3) if mfes else None
     lags = [e["signal_lag_bars"] for e in events if e.get("signal_lag_bars") is not None]
