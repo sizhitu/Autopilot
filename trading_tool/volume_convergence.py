@@ -134,7 +134,7 @@ def analyze_volume_series(volumes: List[float], timeframe: str = "D", lookback: 
         pattern, pattern_label = "descending_triangle", "上沿下压、下沿近水平"
     elif b_u > eps and b_l > b_u + eps:
         pattern, pattern_label = "rising_wedge", "量能上移收敛"
-    elif b_u < -eps and b_l < b_u - eps:
+    elif b_u < -eps and b_l < -eps and b_l > b_u + eps:
         pattern, pattern_label = "falling_wedge", "量能下移收敛"
     else:
         pattern, pattern_label = "non_convergent_channel", "通道/形态不明确"
