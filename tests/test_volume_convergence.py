@@ -106,3 +106,58 @@ def test_multitimeframe_analysis_produces_weekly_and_monthly_tape():
     assert result["weekly_tape"]["relative_volume"] is not None
     assert result["monthly_tape"]["relative_volume"] is not None
     assert any(term in result["overall"] for term in ("周线量价", "月线量价", "周月量价"))
+
+
+def test_volume_price_uses_average_daily_volume_for_unequal_period_lengths():
+    from trading_tool.volume_convergence import _classify_volume_price_tape
+
+    frame = _ohlcv_frame(periods=20, price_step=0.2, volume_step=0.0)
+    frame["trading_sessions"] = 20
+    frame.loc[frame.index[-1], "trading_sessions"] = 15
+    frame["avg_daily_volume"] = frame["volume"] / frame["trading_sessions"]
+    frame.loc[frame.index[-1], "volume"] *= 0.75
+    frame.loc[frame.index[-1], "avg_daily_volume"] = 1_000_000.0
+    result = _classify_volume_price_tape(frame, "M")
+    assert result["relative_volume"] == 1.0
+
+
+def test_insufficient_monthly_data_is_not_described_as_not_weak():
+    from trading_tool.volume_convergence import compute_volume_convergence
+
+    dates = pd.bdate_range("2026-01-01", periods=80)
+    close = np.linspace(100, 110, len(dates))
+    frame = pd.DataFrame({
+        "date": dates, "open": close, "high": close * 1.01,
+        "low": close * 0.99, "close": close, "volume": 100_000.0,
+    })
+    result = compute_volume_convergence(frame)
+    if result["monthly_tape"]["code"] == "insufficient":
+        assert "月线数据不足" in result["overall"]
+        assert "月线尚未转弱" not in result["overall"]
+
+
+def test_conflicting_short_and_long_price_horizons_are_not_single_direction():
+    from trading_tool.volume_convergence import _classify_volume_price_tape
+
+    closes = [100, 98, 96, 94, 95, 98, 101]
+    frame = pd.DataFrame({
+        "close": closes, "volume": [1_000_000.0] * 7,
+        "high": np.array(closes) * 1.02, "low": np.array(closes) * 0.98,
+    })
+    result = _classify_volume_price_tape(frame, "W")
+    assert result["code"] == "mixed_horizon_trend"
+    assert result["bias"] == "mixed"
+
+
+def test_elapsed_holiday_week_and_month_are_kept():
+    weekly = pd.DataFrame({"date": pd.to_datetime(["2026-11-30", "2026-12-03"])})
+    kept_week = _drop_incomplete_period(
+        weekly, "W", pd.Timestamp("2026-12-03"), as_of_date="2026-12-07"
+    )
+    assert len(kept_week) == 2
+
+    monthly = pd.DataFrame({"date": pd.to_datetime(["2026-10-01", "2026-10-29"])})
+    kept_month = _drop_incomplete_period(
+        monthly, "M", pd.Timestamp("2026-10-29"), as_of_date="2026-11-02"
+    )
+    assert len(kept_month) == 2
