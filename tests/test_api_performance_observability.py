@@ -44,3 +44,30 @@ def test_api_timing_middleware_is_opt_in_and_uses_route_templates():
     # Telemetry must not expose query strings, request headers, tokens, or bodies.
     for forbidden in ("request.url", "request.headers", "request.query_params", "request.body"):
         assert forbidden not in middleware_source
+
+
+def test_stage_timing_helpers_are_opt_in_and_do_not_log_symbols():
+    data_source = (ROOT / "trading_tool" / "data_fetcher.py").read_text(encoding="utf-8")
+    data_tree = ast.parse(data_source)
+    data_helper = _functions_by_name(data_tree)["_log_data_stage"]
+    data_helper_source = ast.get_source_segment(data_source, data_helper)
+
+    web_source = WEB_APP.read_text(encoding="utf-8")
+    web_tree = ast.parse(web_source)
+    web_helper = _functions_by_name(web_tree)["_log_api_stage"]
+    web_helper_source = ast.get_source_segment(web_source, web_helper)
+
+    for helper_source in (data_helper_source, web_helper_source):
+        assert 'os.getenv("API_PERF_LOGGING")' in helper_source
+        assert "time.perf_counter()" in helper_source
+        assert "print(" in helper_source
+        assert "flush=True" in helper_source
+        for forbidden in ("symbol", "authorization", "request.url", "request.headers", "request.body"):
+            assert forbidden not in helper_source
+
+    assert '_log_data_stage("us_yahoo"' in data_source
+    assert '_log_data_stage("us_stooq"' in data_source
+    assert '_log_data_stage("us_nasdaq"' in data_source
+    assert '_log_api_stage("quote", "market_data_fetch"' in web_source
+    assert '_log_api_stage("quote", "analysis_calculation"' in web_source
+    assert '_log_api_stage("stock_advice", "history_fetch_300"' in web_source
