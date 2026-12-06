@@ -207,6 +207,11 @@ class StockStatus:
     action_reason: str = ""       # 一句话理由
     action_strength: int = 0      # 非观望动作强度 1~5（0=观望不展示）
     action_side: str = ""         # buy / sell / ""
+    # 与分析页共用的策略输入；看板原有操盘动作/强度保持独立。
+    strategy_signal: str = ""
+    strategy_action: str = ""
+    strategy_layers: dict = field(default_factory=dict)
+    strategy_nine_turn: dict = field(default_factory=dict)
     nine_turn: str = "无"         # 九转状态（日级|月级 合并文本）
     nine_turn_dir: str = "none"   # down/up/none（主级别方向）
     nine_turn_level: str = "日"   # 主级别：月/日
@@ -985,6 +990,14 @@ def compute_stock_status_from_df(code: str, name: str, df) -> StockStatus:
         status.trend = result.trend.value
         nt_signal = result.signal.value
         nt = calc_nine_turn_display(df)
+        # 看板复用分析页最终建议所需的同一份策略结果，不额外拉行情或重复运行策略。
+        status.strategy_signal = nt_signal
+        status.strategy_action = str(result.action or "")
+        status.strategy_layers = (
+            dict(result.layers_consistent)
+            if isinstance(result.layers_consistent, dict) else {}
+        )
+        status.strategy_nine_turn = dict(nt) if isinstance(nt, dict) else {}
 
         buy_ladder_hit = status.change_5d is not None and status.change_5d <= -15.0
         sell_ladder_hit = status.change_5d is not None and status.change_5d >= 25.0
@@ -1519,6 +1532,10 @@ def _status_to_dict(st: StockStatus) -> dict:
         'action_reason': st.action_reason,
         'action_strength': int(getattr(st, 'action_strength', 0) or 0),
         'action_side': getattr(st, 'action_side', '') or '',
+        'strategy_signal': getattr(st, 'strategy_signal', '') or '',
+        'strategy_action': getattr(st, 'strategy_action', '') or '',
+        'strategy_layers': getattr(st, 'strategy_layers', {}) or {},
+        'strategy_nine_turn': getattr(st, 'strategy_nine_turn', {}) or {},
         'nine_turn': st.nine_turn,
         'nine_turn_dir': st.nine_turn_dir,
         'nine_turn_level': st.nine_turn_level,
@@ -1582,7 +1599,7 @@ def _row_richness(s: dict) -> int:
         n += 2
     if _bar_date_str(s):
         n += 2
-    for k in ("timing", "trend_filter", "action", "signal", "nine_turn"):
+    for k in ("timing", "trend_filter", "action", "signal", "nine_turn", "strategy_signal"):
         v = s.get(k)
         if v not in (None, "", "-", "—", "…", "计算中"):
             n += 1
@@ -1907,7 +1924,8 @@ def _status_dict_cached(code: str, name: str, days: int = 1250, force_live: bool
             cached_row["name"] = name
         cached_row["pending"] = False
         # 已是收盘后的最新交易日才直接返回。盘中同日快照在 force 时必须重拉。
-        if _bar_date_str(cached_row) and _row_is_official_close(cached_row, k):
+        if (_bar_date_str(cached_row) and _row_is_official_close(cached_row, k)
+                and str(cached_row.get("strategy_signal") or "").strip()):
             cached_row["data_source"] = "status_cache_fresh"
             try:
                 import cache as _cache
@@ -1925,7 +1943,8 @@ def _status_dict_cached(code: str, name: str, days: int = 1250, force_live: bool
             except Exception:
                 pass
             return cached_row
-        if (not force_live) and _bar_date_str(cached_row) and _row_is_date_fresh(cached_row, k):
+        if (not force_live) and _bar_date_str(cached_row) and _row_is_date_fresh(cached_row, k)
+                and str(cached_row.get("strategy_signal") or "").strip():
             cached_row["data_source"] = "status_cache_fresh"
             return cached_row
         if (not force_live) and (now - hit["ts"]) < _STATUS_TTL:
