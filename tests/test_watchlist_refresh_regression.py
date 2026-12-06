@@ -473,7 +473,7 @@ def test_watchlist_repeated_force_refresh_does_not_purge_during_active_refresh()
     end = source.index("\ndef _warm_default_watchlist(", start)
     body = source[start:end]
 
-    assert "refresh_in_progress = bool(cache and cache.get('refreshing'))" in body
+    assert 'refresh_in_progress = bool(cache and cache.get("refreshing"))' in body
     assert "and not refresh_in_progress" in body
     assert "elif hard and not refresh_in_progress:" in body
     assert "if c2 and c2.get('refreshing'):" in body
