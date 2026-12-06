@@ -456,6 +456,11 @@ def append_action_log(symbol: str, row: dict) -> None:
         "price": row.get("price"),
         "reason": (row.get("reason") or "")[:120],
     }
+    same_day = [r for r in existing if str(r.get("date") or "")[:10] == day]
+    # A repeated refresh with an identical same-day action is already persisted;
+    # avoid rewriting the hot cache and issuing a redundant Supabase upsert.
+    if len(same_day) == 1 and same_day[0] == new_row:
+        return
     rows = [r for r in existing if str(r.get("date") or "")[:10] != day]
     rows.append(new_row)
     rows.sort(key=lambda r: str(r.get("date") or ""))
