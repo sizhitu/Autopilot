@@ -23,7 +23,6 @@ import json
 import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-import json
 from typing import Optional
 
 import requests
@@ -533,7 +532,7 @@ def _position_advice_payload_issues(row: dict) -> list[str]:
         if value is None or value == "":
             continue
         try:
-            number = Decimal(str(value).replace(",", ""))
+            number = Decimal(str(value))
             if not number.is_finite():
                 issues.append(f"{field}:non_finite_numeric")
         except (InvalidOperation, ValueError, TypeError):
