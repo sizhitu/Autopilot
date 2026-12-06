@@ -1613,6 +1613,7 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
     _extra_started = time.perf_counter()
     extra = _extra_metrics(df, req.symbol)
     _log_api_stage("quote", "extra_metrics", _extra_started, rows=len(df))
+    _log_api_stage("quote", "analysis_calculation", _analysis_started, rows=len(df))
 
     # 本地映射行业/简介：随 quote 一并返回，避免前端再等一轮 /api/profile
     _metadata_started = time.perf_counter()
@@ -1641,7 +1642,6 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
     _log_api_stage("quote", "industry_metadata", _metadata_started,
                    outcome="ok" if _ind or _biz else "fallback_or_empty")
 
-    _serialize_started = time.perf_counter()
     _chart_started = time.perf_counter()
     chart_payload = df_to_chart_json(df, result, show_last=CHART_BARS)
     _log_api_stage("quote", "chart_serialization", _chart_started, rows=len(df))
@@ -1651,6 +1651,7 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
     _data_started = time.perf_counter()
     result_payload = result_to_dict(result)
     _log_api_stage("quote", "result_serialization", _data_started, rows=len(df))
+    _serialize_started = time.perf_counter()
     payload = _to_jsonable({
         "success": True,
         "symbol": req.symbol,
