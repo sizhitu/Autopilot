@@ -2374,6 +2374,15 @@ def _persist_pos_advice_async(code: str, row: dict, si=None) -> None:
         else "short_interest_incomplete" if is_us_row and (si.get("short_pct_float") is not None or si.get("days_to_cover") is not None)
         else "volume_percentile"
     )
+    # 看板价格字段可能带有占位符（如 "-" / "…"）或非有限数值；
+    # 数据库 price 为 numeric，无法解析时按可空字段写入 NULL。
+    raw_price = row.get("price")
+    try:
+        safe_price = float(raw_price)
+        if not np.isfinite(safe_price):
+            safe_price = None
+    except (TypeError, ValueError, OverflowError):
+        safe_price = None
     payload = {
         "bar_date": day,
         "level": row.get("crowding_level") or "",
@@ -2392,12 +2401,12 @@ def _persist_pos_advice_async(code: str, row: dict, si=None) -> None:
         "short_history": si.get("history") if is_us_row else None,
         "provider": si.get("provider"),
         "listing_exchange": si.get("listing_exchange"),
-        "price": row.get("price"),
+        "price": safe_price,
         "quality_status": "valid" if row.get("crowding_pct") is not None or row.get("short_pct_float") is not None else "partial",
     }
     signature = tuple(str(payload.get(k)) for k in (
         "level", "percentile", "score", "metric_type", "speed", "source",
-        "short_interest", "float_shares", "short_pct_float", "days_to_cover",
+        "short_interest", "float_shares", "short_pct_float", "days_to_cover", "price",
     ))
     marker = (key, day)
     now = time.time()

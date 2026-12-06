@@ -378,3 +378,38 @@ def test_position_advice_payload_diagnostics_accept_valid_payload():
         "short_interest": 1200000,
         "history": [{"date": "2026-10-30", "short_interest": 1200000}],
     }) == []
+
+def test_watchlist_position_advice_persistence_normalizes_optional_price(monkeypatch):
+    """非数字/非有限价格写入 NULL；价格恢复后应允许同日重试更新。"""
+    import watchlist
+    import cache
+
+    captured = []
+    monkeypatch.setattr(cache, "append_position_advice",
+                        lambda symbol, payload: captured.append(dict(payload)))
+    monkeypatch.setattr(watchlist._POS_ADVICE_IO, "submit", lambda fn: fn())
+
+    marker = ("TEST", "2026-11-10")
+    watchlist._POS_ADVICE_WRITE_LAST.pop(marker, None)
+    watchlist._POS_ADVICE_WRITE_PENDING.discard(marker)
+    row = {
+        "bar_date": "2026-11-10",
+        "crowding_pct": 42.0,
+        "crowding_level": "正常",
+        "price": "-",
+    }
+    try:
+        watchlist._persist_pos_advice_async("TEST", row)
+        assert captured[-1]["price"] is None
+
+        row["price"] = "123.45"
+        watchlist._persist_pos_advice_async("TEST", row)
+        assert len(captured) == 2
+        assert captured[-1]["price"] == 123.45
+
+        row["price"] = float("nan")
+        watchlist._persist_pos_advice_async("TEST", row)
+        assert captured[-1]["price"] is None
+    finally:
+        watchlist._POS_ADVICE_WRITE_LAST.pop(marker, None)
+        watchlist._POS_ADVICE_WRITE_PENDING.discard(marker)
