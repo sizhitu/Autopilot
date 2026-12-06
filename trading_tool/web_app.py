@@ -1599,7 +1599,14 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
             _ind = _m.get("industry")
             _biz = _m.get("desc")
         if not _ind:
-            _ind = await asyncio.to_thread(fetcher.fetch_industry, req.symbol)
+            def _fetch_industry():
+                worker = DataFetcher()
+                try:
+                    return worker.fetch_industry(req.symbol)
+                finally:
+                    worker.session.close()
+
+            _ind = await asyncio.to_thread(_fetch_industry)
         if not _biz:
             # 仅在映射缺失时才走网络；常见标的不额外耗时
             pass
@@ -2713,25 +2720,17 @@ async def run_backtest(req: BacktestRequest, request: Request = None,
 async def get_profile(symbol: str = Query(..., description="股票代码")):
     """获取公司主营业务简介 + 行业分类（best-effort，失败返回 null）"""
     try:
-        def _fetch_business_summary():
-            worker = type(fetcher)()
+        def _load_profile_metadata():
+            # Preserve the original provider/fallback order while moving blocking I/O off the event loop.
+            worker = DataFetcher()
             try:
-                return worker.fetch_profile(symbol)
+                summary = worker.fetch_profile(symbol)
+                industry = worker.fetch_industry(symbol)
+                return summary, industry
             finally:
                 worker.session.close()
 
-        def _fetch_industry():
-            worker = type(fetcher)()
-            try:
-                return worker.fetch_industry(symbol)
-            finally:
-                worker.session.close()
-
-        # Use separate requests.Session instances so provider calls can safely overlap.
-        summary, industry = await asyncio.gather(
-            asyncio.to_thread(_fetch_business_summary),
-            asyncio.to_thread(_fetch_industry),
-        )
+        summary, industry = await asyncio.to_thread(_load_profile_metadata)
         return {"success": True, "symbol": symbol,
                 "business_summary": summary, "industry": industry}
     except Exception:
