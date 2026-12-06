@@ -2829,7 +2829,10 @@ async def get_profile(symbol: str = Query(..., description="股票代码")):
             try:
                 started = time.perf_counter()
                 value = getattr(worker, method_name)(symbol)
-                _log_api_stage("profile", stage_name, started, trace_id=trace_id)
+                if stage_name == "business_summary_provider":
+                    _log_api_stage("profile", "business_summary_provider", started, trace_id=trace_id)
+                else:
+                    _log_api_stage("profile", "industry_provider", started, trace_id=trace_id)
                 return value
             finally:
                 worker.session.close()
