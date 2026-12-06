@@ -2093,9 +2093,18 @@ async def get_watchlist(refresh: bool = False, hard: bool = False,
         # 一次读取同时供看板计算、排序和备注使用，避免重复访问 Supabase。
         items = None
         if user_id:
+            _watchlist_read_started = time.perf_counter()
             try:
                 items = await asyncio.to_thread(watchlist_store.get_all, user_id, token or None)
-            except Exception:
+                _log_api_stage(
+                    "watchlist", "user_list_read", _watchlist_read_started,
+                    outcome="empty" if not items else "ok", rows=len(items or []),
+                )
+            except Exception as exc:
+                _log_api_stage(
+                    "watchlist", "user_list_read", _watchlist_read_started,
+                    outcome=f"error_{type(exc).__name__}",
+                )
                 items = None
         data = await asyncio.to_thread(
             get_watchlist_status,
@@ -2537,11 +2546,18 @@ async def get_history(user: dict = Depends(auth.get_current_user),
                       offset: int = Query(0, ge=0)):
     """返回当前用户的分析历史（按时间倒序）。需登录。"""
     _history_read_started = time.perf_counter()
-    rows = await asyncio.to_thread(
-        analysis_store.list_for_user,
-        user["id"], symbol=symbol, limit=limit, offset=offset,
-        access_token=_bearer(authorization),
-    )
+    try:
+        rows = await asyncio.to_thread(
+            analysis_store.list_for_user,
+            user["id"], symbol=symbol, limit=limit, offset=offset,
+            access_token=_bearer(authorization),
+        )
+    except Exception as exc:
+        _log_api_stage(
+            "history", "analysis_history_read", _history_read_started,
+            outcome=f"error_{type(exc).__name__}",
+        )
+        raise
     _log_api_stage("history", "analysis_history_read", _history_read_started, rows=len(rows))
     return {"success": True, "items": rows, "count": len(rows)}
 
