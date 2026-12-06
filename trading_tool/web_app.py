@@ -2713,11 +2713,25 @@ async def run_backtest(req: BacktestRequest, request: Request = None,
 async def get_profile(symbol: str = Query(..., description="股票代码")):
     """获取公司主营业务简介 + 行业分类（best-effort，失败返回 null）"""
     try:
-        def _load_profile_metadata():
-            # requests.Session and provider fallback remain sequential on one worker thread.
-            return fetcher.fetch_profile(symbol), fetcher.fetch_industry(symbol)
+        def _fetch_business_summary():
+            worker = type(fetcher)()
+            try:
+                return worker.fetch_profile(symbol)
+            finally:
+                worker.session.close()
 
-        summary, industry = await asyncio.to_thread(_load_profile_metadata)
+        def _fetch_industry():
+            worker = type(fetcher)()
+            try:
+                return worker.fetch_industry(symbol)
+            finally:
+                worker.session.close()
+
+        # Use separate requests.Session instances so provider calls can safely overlap.
+        summary, industry = await asyncio.gather(
+            asyncio.to_thread(_fetch_business_summary),
+            asyncio.to_thread(_fetch_industry),
+        )
         return {"success": True, "symbol": symbol,
                 "business_summary": summary, "industry": industry}
     except Exception:
