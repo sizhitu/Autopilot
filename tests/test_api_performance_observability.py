@@ -36,7 +36,8 @@ def test_api_timing_middleware_is_opt_in_and_uses_route_templates():
 
     assert 'os.getenv("API_PERF_LOGGING")' in middleware_source
     assert "time.perf_counter()" in middleware_source
-    assert 'logging.getLogger("autopilot.performance")' in middleware_source
+    assert "print(" in middleware_source
+    assert "flush=True" in middleware_source
     assert 'request.scope.get("route")' in middleware_source
     assert "duration_ms" in middleware_source
 
