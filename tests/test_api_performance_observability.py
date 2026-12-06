@@ -176,3 +176,24 @@ def test_quote_strategy_analysis_runs_off_event_loop_with_single_worker_slot():
     assert "await asyncio.to_thread(" in quote_source
     assert "_run_quote_strategy_analysis" in quote_source
     assert "result = strategy.analyze(df)" not in quote_source
+
+
+def test_profile_provider_requests_have_sanitized_stage_timing():
+    source = (ROOT / "trading_tool" / "data_fetcher.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    helper = _functions_by_name(tree)["_timed_data_request"]
+    helper_source = ast.get_source_segment(source, helper)
+
+    assert "session.get(*args, **kwargs)" in helper_source
+    assert "_log_data_stage(stage, started, outcome=outcome)" in helper_source
+    assert "time.perf_counter()" in helper_source
+    for forbidden in ("symbol=", "url=", "params=", "request.url", "request.body", "token="):
+        assert forbidden not in helper_source
+
+    for stage in (
+        "profile_eastmoney_request", "profile_yahoo_request",
+        "profile_nasdaq_company_profile_request", "profile_nasdaq_quote_info_request",
+        "industry_eastmoney_request", "industry_nasdaq_summary_request",
+        "industry_yahoo_request",
+    ):
+        assert f'"{stage}"' in source
