@@ -346,7 +346,7 @@ def test_watchlist_shows_analysis_final_advice_without_replacing_original_action
     # Reuse the strategy analysis already run for each watchlist row.
     assert "result = strategy.analyze(df, include_fib_history=False)" in watchlist
     assert "status.strategy_signal = nt_signal" in watchlist
-    assert "status.strategy_action = str(result.action or \\"\\")" in watchlist
+    assert 'status.strategy_action = str(result.action or "")' in watchlist
     assert "dict(result.layers_consistent)" in watchlist
     assert "status.strategy_nine_turn = dict(nt)" in watchlist
 
