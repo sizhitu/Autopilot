@@ -487,3 +487,36 @@ def test_append_action_log_skips_watch_actions_before_remote_history_read():
     watch_guard = body.index("if _is_watch_action(row.get(\"action\")):")
     history_read = body.index("get_action_log(symbol)")
     assert watch_guard < history_read
+
+
+
+def test_manual_refresh_reuses_fresh_official_status_without_persisted_read():
+    source = Path("trading_tool/watchlist.py").read_text(encoding="utf-8")
+    start = source.index("def _compute_watchlist(")
+    end = source.index("\ndef _background_refresh", start)
+    body = source[start:end]
+
+    seed = body.index('bust_status_cache and not fl and prev')
+    official_close = body.index("_row_is_official_close(prev, cu)", seed)
+    cache_seed = body.index('_STATUS_CACHE[cu] = {"ts": time.time(), "data": dict(prev)}', seed)
+    cached_lookup = body.index("return _status_dict_cached(code, name, 300, force_live=fl)", cache_seed)
+
+    # Only complete, official-close rows that passed the existing stale check are seeded.
+    assert seed < official_close < cache_seed < cached_lookup
+    assert "if bust_status_cache:" in body
+    assert "fl = _row_close_is_stale(prev, cu)" in body
+    assert "and not _row_incomplete(prev)" in body
+
+
+def test_manual_refresh_does_not_seed_stale_or_incomplete_status_rows():
+    source = Path("trading_tool/watchlist.py").read_text(encoding="utf-8")
+    start = source.index("def _compute_watchlist(")
+    end = source.index("\ndef _background_refresh", start)
+    body = source[start:end]
+    seed_start = body.index("if (\n                    bust_status_cache and not fl and prev")
+    seed_end = body.index("return _status_dict_cached", seed_start)
+    seed_block = body[seed_start:seed_end]
+
+    assert "not _row_incomplete(prev)" in seed_block
+    assert "_row_is_official_close(prev, cu)" in seed_block
+    assert "not fl" in seed_block
