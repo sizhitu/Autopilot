@@ -2735,7 +2735,7 @@ def _compute_watchlist(items: list = None, user_id: int = None, key=None,
                 row = fut.result()
             except Exception:
                 _failed_count += 1
-                logger.exception("[watchlist] 单只股票计算失败: %s", code)
+                logger.exception("[watchlist] 单只股票计算失败")
                 row = {
                     'code': code, 'name': name_of.get(str(code), code),
                     'market': '美股' if not str(code).isdigit() else 'A股',
@@ -2868,8 +2868,8 @@ def _background_refresh(key, items, user_id, bust_status_cache: bool = False):
     except Exception as exc:
         refresh_exception = exc
         logger.exception(
-            "[watchlist] 后台看板刷新任务失败 key=%s symbols=%s",
-            key, len(items or []),
+            "[watchlist] 后台看板刷新任务失败 symbols=%s",
+            len(items or []),
         )
     finally:
         entry = _CACHES.get(key)
