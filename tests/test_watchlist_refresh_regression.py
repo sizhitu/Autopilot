@@ -434,7 +434,7 @@ def test_watchlist_refresh_batch_telemetry_is_aggregate_and_redacted():
     end = source.index("\ndef _background_refresh", start)
     body = source[start:end]
 
-    assert '"watchlist_refresh_batch " in body
+    assert "watchlist_refresh_batch " in body
     assert "print(" in body
     assert "flush=True" in body
     assert "worker_ms_median" in body
