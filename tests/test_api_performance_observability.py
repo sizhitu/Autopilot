@@ -125,6 +125,7 @@ def test_profile_history_and_persistence_stages_are_instrumented():
     expected = (
         '_log_api_stage("profile", "business_summary_provider"',
         '_log_api_stage("profile", "industry_provider"',
+        '_log_api_stage("profile", "worker_queue_wait"',
         '_log_api_stage("profile", "metadata_total"',
         '_log_api_stage("history", "analysis_history_read"',
         '_log_api_stage("quote", "quote_cache_read"',

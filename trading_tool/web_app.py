@@ -2796,7 +2796,11 @@ async def run_backtest(req: BacktestRequest, request: Request = None,
 async def get_profile(symbol: str = Query(..., description="股票代码")):
     """获取公司主营业务简介 + 行业分类（best-effort，失败返回 null）"""
     try:
+        _profile_started = time.perf_counter()
+
         def _load_profile_metadata():
+            # Separate thread-pool scheduling delay from provider latency.
+            _log_api_stage("profile", "worker_queue_wait", _profile_started)
             # Preserve the original provider/fallback order while moving blocking I/O off the event loop.
             worker = DataFetcher()
             try:
@@ -2810,7 +2814,6 @@ async def get_profile(symbol: str = Query(..., description="股票代码")):
             finally:
                 worker.session.close()
 
-        _profile_started = time.perf_counter()
         summary, industry = await asyncio.to_thread(_load_profile_metadata)
         _log_api_stage("profile", "metadata_total", _profile_started)
         return {"success": True, "symbol": symbol,
