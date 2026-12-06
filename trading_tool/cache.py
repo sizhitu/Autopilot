@@ -40,6 +40,20 @@ def _log_storage_stage(component: str, stage: str, started: float, rows: int = N
         flush=True,
     )
 
+def _log_cache_io_stage(backend: str, operation: str, stage: str, started: float, outcome: str = "ok", status_code: int = None, rows: int = None) -> None:
+    """Sanitized cache backend timing; never logs cache keys, values, or credentials."""
+    if (os.getenv("API_PERF_LOGGING") or "").strip().lower() not in ("1", "true", "yes", "on"):
+        return
+    suffix = f" status_code={int(status_code)}" if status_code is not None else ""
+    if rows is not None:
+        suffix += f" rows={int(rows)}"
+    print(
+        f"cache_io component=cache backend={backend} operation={operation} stage={stage} "
+        f"outcome={outcome} duration_ms={(time.perf_counter() - started) * 1000:.2f}{suffix}",
+        flush=True,
+    )
+
+
 UPSTASH_URL = os.getenv("UPSTASH_REDIS_REST_URL", "").strip()
 UPSTASH_TOKEN = os.getenv("UPSTASH_REDIS_REST_TOKEN", "").strip()
 
@@ -117,26 +131,47 @@ def cache_backend_name() -> str:
 def get_json(key: str) -> Optional[dict]:
     b = _backend()
     if b == "upstash":
+        _request_started = time.perf_counter()
         try:
             r = requests.get(f"{UPSTASH_URL}/get/{key}",
                              headers={"Authorization": f"Bearer {UPSTASH_TOKEN}"}, timeout=5)
-            res = r.json().get("result")
-            return json.loads(res) if res else None
-        except Exception:
+        except Exception as exc:
+            _log_cache_io_stage(b, "read", "remote_request", _request_started, outcome=f"error_{type(exc).__name__}")
             return None
-    if b == "supabase":
+        _log_cache_io_stage(b, "read", "remote_request", _request_started, status_code=r.status_code)
+        _decode_started = time.perf_counter()
         try:
-            row = (supabase_client.get_service_client().table("cache")
-                   .select("value,expires_at").eq("key", key).limit(1).execute())
-            if not row.data:
-                return None
-            expires = row.data[0].get("expires_at")
-            if expires and datetime.fromisoformat(expires.replace("Z", "+00:00")) < datetime.now(timezone.utc):
-                delete(key)
-                return None
-            return row.data[0]["value"]
-        except Exception:
+            res = r.json().get("result")
+            value = json.loads(res) if res else None
+        except Exception as exc:
+            _log_cache_io_stage(b, "read", "response_decode", _decode_started, outcome=f"error_{type(exc).__name__}")
             return None
+        _log_cache_io_stage(b, "read", "response_decode", _decode_started)
+        return value
+    if b == "supabase":
+        _init_started = time.perf_counter()
+        try:
+            client = supabase_client.get_service_client()
+        except Exception as exc:
+            _log_cache_io_stage(b, "read", "client_init", _init_started, outcome=f"error_{type(exc).__name__}")
+            return None
+        _log_cache_io_stage(b, "read", "client_init", _init_started)
+        _query_started = time.perf_counter()
+        try:
+            row = (client.table("cache")
+                   .select("value,expires_at").eq("key", key).limit(1).execute())
+            data = row.data
+        except Exception as exc:
+            _log_cache_io_stage(b, "read", "database_query", _query_started, outcome=f"error_{type(exc).__name__}")
+            return None
+        _log_cache_io_stage(b, "read", "database_query", _query_started, rows=len(data or []))
+        if not data:
+            return None
+        expires = data[0].get("expires_at")
+        if expires and datetime.fromisoformat(expires.replace("Z", "+00:00")) < datetime.now(timezone.utc):
+            delete(key)
+            return None
+        return data[0]["value"]
     # memory
     _mem_prune()
     if key in _MEM and (key not in _MEM_TS or _MEM_TS[key] > time.time()):
@@ -149,35 +184,50 @@ def get_json(key: str) -> Optional[dict]:
 def set_json(key: str, value: dict, ttl: int = QUOTE_TTL) -> None:
     b = _backend()
     if b == "upstash":
+        _request_started = time.perf_counter()
         try:
             # Upstash REST: SET key value EX ttl
-            requests.post(
+            r = requests.post(
                 f"{UPSTASH_URL}/set/{key}/{json.dumps(value)}",
                 headers={"Authorization": f"Bearer {UPSTASH_TOKEN}"},
                 params={"EX": ttl},
                 timeout=5,
             )
-        except Exception:
+            _log_cache_io_stage(b, "write", "remote_request", _request_started, status_code=r.status_code)
+        except Exception as exc:
+            _log_cache_io_stage(b, "write", "remote_request", _request_started, outcome=f"error_{type(exc).__name__}")
+            _fallback_started = time.perf_counter()
             try:
                 # 兼容部分 Upstash 路径写法
-                requests.post(
+                r = requests.post(
                     f"{UPSTASH_URL}/set/{key}",
                     headers={"Authorization": f"Bearer {UPSTASH_TOKEN}",
                              "Content-Type": "application/json"},
                     json={"value": json.dumps(value), "ex": ttl},
                     timeout=5,
                 )
-            except Exception:
-                pass
+                _log_cache_io_stage(b, "write", "fallback_request", _fallback_started, status_code=r.status_code)
+            except Exception as fallback_exc:
+                _log_cache_io_stage(b, "write", "fallback_request", _fallback_started, outcome=f"error_{type(fallback_exc).__name__}")
         return
     if b == "supabase":
         expires = (datetime.now(timezone.utc) + timedelta(seconds=ttl)).isoformat()
+        _init_started = time.perf_counter()
         try:
-            supabase_client.get_service_client().table("cache").upsert({
+            client = supabase_client.get_service_client()
+        except Exception as exc:
+            _log_cache_io_stage(b, "write", "client_init", _init_started, outcome=f"error_{type(exc).__name__}")
+            return
+        _log_cache_io_stage(b, "write", "client_init", _init_started)
+        _query_started = time.perf_counter()
+        try:
+            client.table("cache").upsert({
                 "key": key, "value": value, "expires_at": expires,
             }).execute()
-        except Exception:
-            pass
+        except Exception as exc:
+            _log_cache_io_stage(b, "write", "database_upsert", _query_started, outcome=f"error_{type(exc).__name__}")
+        else:
+            _log_cache_io_stage(b, "write", "database_upsert", _query_started)
         return
     # memory
     _MEM[key] = value
