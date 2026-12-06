@@ -1701,11 +1701,10 @@ class DataFetcher:
         sym = symbol.strip()
         key = sym.upper()
         now = time.time()
-        hit = _PROFILE_META_CACHE.get(('biz', key))
-        if hit is not None:
+        if ('biz', key) in _PROFILE_META_CACHE:
             ts = _PROFILE_META_CACHE_TS.get(('biz', key)) or 0
             if now - ts < _PROFILE_META_TTL:
-                return hit
+                return _PROFILE_META_CACHE[('biz', key)]
 
         def _cache_biz(val):
             _PROFILE_META_CACHE[('biz', key)] = val
@@ -2301,11 +2300,10 @@ class DataFetcher:
         sym = symbol.strip()
         key = sym.upper()
         now = time.time()
-        hit = _PROFILE_META_CACHE.get(('ind', key))
-        if hit is not None:
+        if ('ind', key) in _PROFILE_META_CACHE:
             ts = _PROFILE_META_CACHE_TS.get(('ind', key)) or 0
             if now - ts < _PROFILE_META_TTL:
-                return hit
+                return _PROFILE_META_CACHE[('ind', key)]
         out = None
         # 1) A股：东方财富 → Yahoo → 本地映射兜底
         if self._is_cn_stock(sym):
