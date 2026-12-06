@@ -798,14 +798,15 @@ body.help-open { overflow: hidden; touch-action: none; }
 #watchlistTable td:nth-child(7) { padding-left: 3px !important; padding-right: 3px !important; white-space: nowrap; }
 #watchlistTable th:nth-child(7) .wl-head-primary { display:block; color:var(--text); font-size:11px; line-height:1.15; font-weight:800; }
 #watchlistTable th:nth-child(7) .wl-head-secondary { display:block; margin-top:2px; color:var(--text-dim); font-size:9px; line-height:1.1; font-weight:400; }
-#watchlistTable td:nth-child(7) .wl-board-signal { display:block; color:var(--text-dim) !important; font-size:9px; line-height:1.15; font-weight:400; white-space:normal; overflow-wrap:anywhere; }
-#watchlistTable td:nth-child(7) .wl-board-signal .wl-act-str { color:var(--text-dim) !important; font-size:8px; font-weight:500; background:transparent; }
+#watchlistTable td:nth-child(7) .wl-board-signal { display:block; font-size:11px; line-height:1.2; font-weight:700; white-space:normal; overflow-wrap:anywhere; }
+#watchlistTable td:nth-child(7) .wl-board-signal .wl-act-str { font-size:8px; font-weight:500; background:transparent; }
 #watchlistTable td:nth-child(7) .wl-strategy-advice {
   display:block;
-  margin:0 0 2px;
-  font-size:11px;
-  line-height:1.2;
-  font-weight:750;
+  margin:2px 0 0;
+  color:var(--text-dim) !important;
+  font-size:9px;
+  line-height:1.15;
+  font-weight:400;
   white-space:normal;
   overflow-wrap:anywhere;
 }
@@ -1325,7 +1326,7 @@ body.landing-locked #freeBanner { display: none !important; }
           <th style="padding:6px 2px;">近5日</th>
           <th style="padding:6px 2px;">九转时机</th>
           <th style="padding:6px 2px;">趋势过滤</th>
-          <th style="padding:4px 2px;"><span class="wl-head-primary">三层校验</span><span class="wl-head-secondary">信号强度</span></th>
+          <th style="padding:6px 2px;"><span class="wl-head-primary">信号校验</span></th>
           <th style="padding:6px 2px;">新高/估值</th>
           <th style="padding:6px 2px;">参考价/涨幅</th>
           <th style="padding:6px 2px;">拥挤度</th>
@@ -5831,7 +5832,7 @@ function renderWatchlist(stocks) {
       <td style="padding:5px 6px;color:${chgColor};font-weight:600;">${chgText}</td>
       <td style="padding:5px 6px;white-space:normal;line-height:1.25;"><span style="color:${timingColor};font-weight:600;">${escapeHtml(timingText)}</span>${ntSub}</td>
       <td style="padding:5px 6px;"><span style="color:${trendColor};font-weight:600;">${escapeHtml(trendText)}</span></td>
-      <td title="${escapeAttr(combinedActionTip)}">${strategyAdviceHtml}<span class="wl-board-signal">原信号：${escapeHtml(actionText)}${strengthHtml}</span></td>
+      <td title="${escapeAttr(combinedActionTip)}"><span class="wl-board-signal"><span style="color:${actionColor};">${escapeHtml(actionText)}</span>${strengthHtml}</span>${strategyAdviceHtml}</td>
       <td style="padding:5px 6px;font-size:11px;">${hlHtml}</td>
       <td style="padding:5px 6px;font-size:11px;text-align:center;white-space:nowrap;">${analystHtml}</td>
       <td style="padding:5px 4px;font-size:11px;text-align:center;white-space:nowrap;" title="${escapeAttr(s.crowding_source || '')}">${(function(){
