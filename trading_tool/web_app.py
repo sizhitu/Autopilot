@@ -388,6 +388,20 @@ def _run_heavy(fn, *args, **kwargs):
             pass
 
 
+# Keep CPU-heavy quote strategy analysis off the event loop while preserving
+# the previous single-analysis-at-a-time behavior for this stage.
+_QUOTE_STRATEGY_ANALYSIS_SEM = threading.Semaphore(1)
+
+
+def _run_quote_strategy_analysis(strategy, df, scheduled_at: float):
+    _QUOTE_STRATEGY_ANALYSIS_SEM.acquire()
+    try:
+        _log_api_stage("quote", "strategy_worker_wait", scheduled_at)
+        return strategy.analyze(df)
+    finally:
+        _QUOTE_STRATEGY_ANALYSIS_SEM.release()
+
+
 def _quote_payload_has_complete_ipo_history(payload: dict) -> bool:
     """缓存结果只有带可信上市日且覆盖上市首日至最新交易日，才允许少于250根。"""
     try:
@@ -1607,7 +1621,11 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
 
     _analysis_started = time.perf_counter()
     strategy = FujimotoStrategy(total_capital=100000)
-    result = strategy.analyze(df)
+    # Fibonacci history analysis is CPU-heavy; keep it off the event loop so
+    # unrelated async API requests (e.g. /api/profile) remain responsive.
+    result = await asyncio.to_thread(
+        _run_quote_strategy_analysis, strategy, df, _analysis_started
+    )
     _log_api_stage("quote", "strategy_analyze", _analysis_started, rows=len(df))
 
     _nine_started = time.perf_counter()
