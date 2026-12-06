@@ -24,6 +24,7 @@ on:
       - "tests/test_fibonacci_swing.py"
       - "tests/test_quote_performance.py"
       - "tests/test_api_performance_observability.py"
+      - "tests/test_profile_metadata_cache.py"
       - "supabase/migrations/0008_crowding_persistence.sql"
       - "scripts/archive/archive_position_advice.py"
       - "scripts/archive/build_watchlist_snapshot.py"
@@ -62,6 +63,7 @@ jobs:
           python -m pytest tests/test_fibonacci_swing.py -q
           python -m pytest tests/test_quote_performance.py -q
           python -m pytest tests/test_api_performance_observability.py -q
+          python -m pytest tests/test_profile_metadata_cache.py -q
           PYTHONPATH=trading_tool python -m pytest tests/test_us_market_freshness.py -q
           python -m pytest tests/test_ipo_kline_cache.py -q
 
