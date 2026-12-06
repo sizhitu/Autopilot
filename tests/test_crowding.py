@@ -345,3 +345,34 @@ def test_position_advice_persists_raw_short_metrics_and_history(monkeypatch):
     assert payload["short_pct_float"] == 12.0
     assert payload["days_to_cover"] == 3.0
     assert payload["history"][0]["date"] == "2026-10-30"
+
+
+
+def test_position_advice_payload_diagnostics_are_field_only():
+    from cache import _position_advice_payload_issues
+
+    issues = _position_advice_payload_issues({
+        "score": float("nan"),
+        "price": "not-a-number",
+        "published_date": "not-a-date",
+        "history": [{"volume": float("inf")}],
+        "short_history": [{"date": "2026-11-01", "value": 12.5}],
+    })
+    assert "score:non_finite_numeric" in issues
+    assert "price:invalid_numeric" in issues
+    assert "published_date:invalid_date" in issues
+    assert "history:invalid_json" in issues
+    assert not any(issue.startswith("short_history:") for issue in issues)
+
+
+def test_position_advice_payload_diagnostics_accept_valid_payload():
+    from cache import _position_advice_payload_issues
+
+    assert _position_advice_payload_issues({
+        "bar_date": "2026-11-10",
+        "as_of": "2026-11-10",
+        "published_date": "2026-10-30",
+        "score": 0.75,
+        "short_interest": 1200000,
+        "history": [{"date": "2026-10-30", "short_interest": 1200000}],
+    }) == []
