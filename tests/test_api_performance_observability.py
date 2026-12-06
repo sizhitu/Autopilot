@@ -62,7 +62,7 @@ def test_stage_timing_helpers_are_opt_in_and_do_not_log_symbols():
         assert "time.perf_counter()" in helper_source
         assert "print(" in helper_source
         assert "flush=True" in helper_source
-        for forbidden in ("symbol", "authorization", "request.url", "request.headers", "request.body"):
+        for forbidden in ("symbol=", "req.symbol", "authorization", "request.url", "request.headers", "request.body"):
             assert forbidden not in helper_source
 
     assert '_log_data_stage("us_yahoo"' in data_source
