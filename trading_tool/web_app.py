@@ -1599,7 +1599,7 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
             _ind = _m.get("industry")
             _biz = _m.get("desc")
         if not _ind:
-            _ind = fetcher.fetch_industry(req.symbol)
+            _ind = await asyncio.to_thread(fetcher.fetch_industry, req.symbol)
         if not _biz:
             # 仅在映射缺失时才走网络；常见标的不额外耗时
             pass
@@ -2478,7 +2478,8 @@ async def get_history(user: dict = Depends(auth.get_current_user),
                       limit: int = Query(20, ge=1, le=100),
                       offset: int = Query(0, ge=0)):
     """返回当前用户的分析历史（按时间倒序）。需登录。"""
-    rows = analysis_store.list_for_user(
+    rows = await asyncio.to_thread(
+        analysis_store.list_for_user,
         user["id"], symbol=symbol, limit=limit, offset=offset,
         access_token=_bearer(authorization),
     )
@@ -2712,8 +2713,11 @@ async def run_backtest(req: BacktestRequest, request: Request = None,
 async def get_profile(symbol: str = Query(..., description="股票代码")):
     """获取公司主营业务简介 + 行业分类（best-effort，失败返回 null）"""
     try:
-        summary = fetcher.fetch_profile(symbol)
-        industry = fetcher.fetch_industry(symbol)
+        def _load_profile_metadata():
+            # requests.Session and provider fallback remain sequential on one worker thread.
+            return fetcher.fetch_profile(symbol), fetcher.fetch_industry(symbol)
+
+        summary, industry = await asyncio.to_thread(_load_profile_metadata)
         return {"success": True, "symbol": symbol,
                 "business_summary": summary, "industry": industry}
     except Exception:
