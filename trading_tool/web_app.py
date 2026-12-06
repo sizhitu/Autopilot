@@ -3730,6 +3730,7 @@ async def stock_position_advice(symbol: str = "", authorization: Optional[str] =
         metrics = {}
         bar_date = ""
         short_interest_note = None
+        df_hist_for_advice = None
         if is_us:
             try:
                 from watchlist import _get_cached_short, _short_composite_level
@@ -3766,10 +3767,12 @@ async def stock_position_advice(symbol: str = "", authorization: Optional[str] =
                     # 将每期官方空头报告与相同结算日期附近的收盘价对齐，识别空头变化与价格关系。
                     try:
                         short_history = si.get("history") or []
-                        df_hist = await asyncio.to_thread(_fetch_for_advice, sym)
                         aligned = []
-                        if df_hist is not None and len(df_hist) and short_history:
-                            _df = df_hist.copy()
+                        # Only fetch price history when there are settlement records to align.
+                        if short_history:
+                            df_hist_for_advice = await asyncio.to_thread(_fetch_for_advice, sym)
+                        if df_hist_for_advice is not None and len(df_hist_for_advice) and short_history:
+                            _df = df_hist_for_advice.copy()
                             if "date" in _df.columns:
                                 _df["_date"] = pd.to_datetime(_df["date"], errors="coerce").dt.strftime("%Y-%m-%d")
                             else:
@@ -3827,7 +3830,10 @@ async def stock_position_advice(symbol: str = "", authorization: Optional[str] =
         # 并明确标注它不是空头拥挤度。A股继续使用原成交量分位口径。
         need_volume_reference = (not metrics) if not is_us else (not metrics or metrics.get("score") is None)
         if need_volume_reference:
-            df = await asyncio.to_thread(_fetch_for_advice, sym)
+            # Reuse the price history already fetched for short-interest alignment.
+            df = df_hist_for_advice
+            if df is None:
+                df = await asyncio.to_thread(_fetch_for_advice, sym)
             volume_metrics = _compute_crowding_from_df(df) if df is not None else {}
             if df is not None and len(df):
                 try:
