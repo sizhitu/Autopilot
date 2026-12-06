@@ -102,3 +102,25 @@ def test_quote_response_stages_are_timed_separately():
         "result_serialization", "response_json_conversion",
     ):
         assert f'_log_api_stage("quote", "{stage}"' in source
+
+
+
+def test_profile_history_and_persistence_stages_are_instrumented():
+    source = WEB_APP.read_text(encoding="utf-8")
+    expected = (
+        '_log_api_stage("profile", "business_summary_provider"',
+        '_log_api_stage("profile", "industry_provider"',
+        '_log_api_stage("profile", "metadata_total"',
+        '_log_api_stage("history", "analysis_history_read"',
+        '_log_api_stage("quote", "quote_cache_read"',
+        '_log_api_stage("quote", "daily_bars_cache_write"',
+        '_log_api_stage("quote", "action_log_read"',
+        '_log_api_stage("quote", "quote_cache_write"',
+        '_log_api_stage("quote", "analysis_history_write"',
+        '_log_api_stage("stock_advice", "short_interest_lookup"',
+        '_log_api_stage("stock_advice", "volume_fallback_calculation"',
+        '_log_api_stage("stock_advice", "advice_snapshot_write"',
+        '_log_api_stage("stock_advice", "advice_timeline_read"',
+    )
+    for marker in expected:
+        assert marker in source
