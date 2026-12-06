@@ -5197,7 +5197,7 @@ async function _loadWatchlistBody(forceRefresh) {
           });
         }
         watchNotes = {};
-        stocks = mergeWatchRows(stocks, _lastWatchRows, false);
+        stocks = mergeWatchRows(stocks, _lastWatchRows);
         _lastWatchRows = stocks.slice();
         _lastWatchSig = _watchRowsSig(stocks);
         setDemoBanner(true);
