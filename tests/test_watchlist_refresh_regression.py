@@ -477,3 +477,13 @@ def test_watchlist_repeated_force_refresh_does_not_purge_during_active_refresh()
     assert "and not refresh_in_progress" in body
     assert "elif hard and not refresh_in_progress:" in body
     assert "if c2 and c2.get('refreshing'):" in body
+
+def test_append_action_log_skips_watch_actions_before_remote_history_read():
+    source = Path("trading_tool/cache.py").read_text(encoding="utf-8")
+    start = source.index("def append_action_log(")
+    end = source.index("\n\n# ---------------------------------------------------------------------------", start)
+    body = source[start:end]
+
+    watch_guard = body.index("if _is_watch_action(row.get(\"action\")):")
+    history_read = body.index("get_action_log(symbol)")
+    assert watch_guard < history_read

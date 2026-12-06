@@ -441,9 +441,11 @@ def append_action_log(symbol: str, row: dict) -> None:
     day = str(row.get("date") or "")[:10]
     if not day:
         return
-    existing = [r for r in (get_action_log(symbol) or []) if isinstance(r, dict)]
+    # A watch/no-action row is intentionally a no-op. Check before reading
+    # remote history so cache-hit watchlist refreshes avoid an unnecessary DB round trip.
     if _is_watch_action(row.get("action")):
         return
+    existing = [r for r in (get_action_log(symbol) or []) if isinstance(r, dict)]
     new_row = {
         "date": day,
         "action": row.get("action") or "",
