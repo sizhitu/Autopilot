@@ -372,6 +372,11 @@ def test_watchlist_shows_analysis_final_advice_without_replacing_original_action
     assert '<span class="wl-board-signal"><span style="color:${actionColor};">' in html
     assert html.index('<span class="wl-board-signal">') < html.index("${strategyAdviceHtml}</td>")
     assert "#watchlistTable td:nth-child(7) .wl-strategy-advice" in html
+    assert "color:var(--text-dim);" in html[html.index("#watchlistTable td:nth-child(7) .wl-board-signal"):html.index("#watchlistTable td:nth-child(8)")]
+    assert "font-size:9px" in html[html.index("#watchlistTable td:nth-child(7) .wl-board-signal"):html.index("#watchlistTable td:nth-child(7) .wl-act-str {")]
+    assert "font-size:12px" in html[html.index("#watchlistTable td:nth-child(7) .wl-strategy-advice"):html.index("#watchlistTable td:nth-child(7) .wl-act-str {")]
+    assert "font-weight:750" in html[html.index("#watchlistTable td:nth-child(7) .wl-strategy-advice"):html.index("#watchlistTable td:nth-child(7) .wl-act-str {")]
+    assert '<span class="wl-board-signal"><span>' in html
 
 
 def test_legacy_watchlist_cache_is_recomputed_until_strategy_advice_exists():
