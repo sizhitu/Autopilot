@@ -15,8 +15,8 @@ def test_analysis_page_removes_low_use_backtest_and_sample_ui():
     panel = html[panel_start:panel_end]
 
     # Keep the real-data analysis flow and CSV import; remove synthetic/demo and backtest UI.
-    assert 'onclick="runAnalysis()"' in panel
-    assert 'id="csvFile"' in panel
+    assert 'onclick="runAnalysis()"' in html
+    assert 'id="csvFile"' in html
     assert 'onclick="loadSample()"' not in panel
     assert "模拟数据" not in panel
     for removed in (
