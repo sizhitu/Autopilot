@@ -1175,7 +1175,7 @@ body.landing-locked #freeBanner { display: none !important; }
       <div style="font-size:24px;font-weight:700;color:var(--gold,#c9a227);">$<span id="pricePlusLabel">12.9</span><span style="font-size:12px;font-weight:500;color:var(--text-dim);"> /月</span></div>
       <ul style="margin:10px 0 0;padding-left:18px;font-size:12px;color:var(--text);line-height:1.75;">
         <li>无限自选 · 任意代码分析与图表</li>
-        <li>完整策略视图与回测</li>
+        <li>完整技术分析与结构信号</li>
         <li><b style="color:var(--gold);">邮件订阅推送</b>（周报摘要）</li>
       </ul>
       <div style="margin-top:12px;text-align:center;font-size:12px;font-weight:700;color:#111;background:var(--gold);border-radius:8px;padding:8px 0;">选择 Plus 并支付</div>
@@ -1186,7 +1186,7 @@ body.landing-locked #freeBanner { display: none !important; }
       <div style="font-size:24px;font-weight:700;color:var(--text);">$<span id="priceProLabel">9.9</span><span style="font-size:12px;font-weight:500;color:var(--text-dim);"> /月</span></div>
       <ul style="margin:10px 0 0;padding-left:18px;font-size:12px;color:var(--text);line-height:1.75;">
         <li>无限自选 · 任意代码分析与图表</li>
-        <li>完整策略视图与回测</li>
+        <li>完整技术分析与结构信号</li>
         <li style="color:var(--text-dim);">不含邮件推送</li>
       </ul>
       <div style="margin-top:12px;text-align:center;font-size:12px;font-weight:600;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 0;">选择 Pro 并支付</div>
@@ -4035,7 +4035,7 @@ async function fetchProfile(symbol) {
 // === CSV 分析 ===
 async function runAnalysis() {
   if (typeof isDataGated === "function" && isDataGated()) { try { updateLandingGate(); } catch(e){} return; }
-  // CSV 分析保留原有默认参数；回测专用参数输入已从页面移除。
+  // CSV 分析保留原有默认参数；演示与回测入口已从页面移除。
   const capital = 100000;
   const position = 0;
   const entryPrice = 0;
