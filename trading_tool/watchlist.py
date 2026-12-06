@@ -2055,9 +2055,8 @@ def verify_and_refresh_symbols(symbols_with_names: list) -> dict:
             before = dict(hit["data"])
         if before is None and isinstance(item, dict) and item.get("price") not in (None, "", "-"):
             before = dict(item)
-        # 本接口只校验交易日，不负责判断收盘后抓取时间；日期已最新就不重复拉行情。
-        # 看板主计算路径负责盘后收盘数据的强制刷新，避免这里再次逐只失效缓存并串行取数。
-        if before and _row_price_date_fresh(before, code):
+        # 保留原有 freshness 语义：必须是官方收盘数据且字段完整才可跳过修复。
+        if before and _row_is_official_close(before, code) and not _row_incomplete(before):
             row = dict(before)
             row["data_source"] = row.get("data_source") or "already_fresh"
             row["pending"] = False
@@ -2096,11 +2095,12 @@ def verify_and_refresh_symbols(symbols_with_names: list) -> dict:
         fixed.append(row)
     _fresh_count = sum(1 for d in details if d.get("fresh"))
     _stale_count = len(details) - _fresh_count
-    logger.info(
-        "watchlist_verify_fresh total=%d fresh_skipped=%d price_date_fetches=%d "
-        "stale_after_fetch=%d duration_ms=%.2f",
-        len(details), _fresh_skipped, _price_date_fetches, _stale_after_fetch,
-        (time.perf_counter() - _verify_started) * 1000,
+    print(
+        "watchlist_verify_fresh "
+        f"total={len(details)} fresh_skipped={_fresh_skipped} "
+        f"price_date_fetches={_price_date_fetches} stale_after_fetch={_stale_after_fetch} "
+        f"duration_ms={(time.perf_counter() - _verify_started) * 1000:.2f}",
+        flush=True,
     )
     return {
         "success": True,
