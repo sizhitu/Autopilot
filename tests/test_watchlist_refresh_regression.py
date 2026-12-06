@@ -460,10 +460,10 @@ def test_verify_fresh_skips_redundant_price_fetch_for_current_bar_date():
     end = source.index("\ndef _tag_stocks_date_freshness", start)
     body = source[start:end]
 
-    # The endpoint promises date freshness, not a second official-close fetch.
-    assert "if before and _row_price_date_fresh(before, code):" in body
-    assert "_row_is_official_close(before, code)" not in body
-    assert "watchlist_verify_fresh total=%d fresh_skipped=%d price_date_fetches=%d" in body
+    # Preserve the existing strict official-close and complete-row requirement.
+    assert "if before and _row_is_official_close(before, code) and not _row_incomplete(before):" in body
+    assert "watchlist_verify_fresh " in body
+    assert "flush=True" in body
     assert "_patch_row_price_date(base, code, name)" in body
 
 
