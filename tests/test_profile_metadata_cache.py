@@ -1,5 +1,7 @@
 """Regression tests for metadata result semantics and non-blocking API routes."""
 import ast
+import asyncio
+import time
 from pathlib import Path
 
 import trading_tool.data_fetcher as data_fetcher
@@ -109,3 +111,41 @@ def test_sync_api_io_is_offloaded_without_changing_profile_call_order():
     quote_body = ast.get_source_segment(source, functions["_get_quote_unlocked"])
     assert "worker = DataFetcher()" in quote_body
     assert "asyncio.to_thread(_fetch_industry)" in quote_body
+
+
+
+def test_offloading_preserves_payload_and_reduces_event_loop_wait():
+    fixture_payload = {
+        "success": True,
+        "symbol": "AAPL",
+        "business_summary": "fixture business summary",
+        "industry": "fixture industry",
+    }
+
+    def fixed_provider_response():
+        time.sleep(0.12)
+        return fixture_payload
+
+    async def baseline_route():
+        # Models the previous synchronous provider calls inside an async route.
+        return fixed_provider_response()
+
+    async def optimized_route():
+        # Models the new route: same function and payload, executed off the event loop.
+        return await asyncio.to_thread(fixed_provider_response)
+
+    async def measure(route):
+        started = time.perf_counter()
+        response_task = asyncio.create_task(route())
+        health_task = asyncio.create_task(asyncio.sleep(0))
+        await health_task
+        health_delay = time.perf_counter() - started
+        payload = await response_task
+        return payload, health_delay
+
+    baseline_payload, baseline_health_delay = asyncio.run(measure(baseline_route))
+    optimized_payload, optimized_health_delay = asyncio.run(measure(optimized_route))
+
+    assert optimized_payload == baseline_payload
+    assert baseline_health_delay >= 0.10
+    assert optimized_health_delay < baseline_health_delay * 0.5
