@@ -386,8 +386,6 @@ def _action_log_from_db(symbol: str) -> list:
                 "action": r.get("action") or "",
                 "strength": int(r.get("strength") or 0),
                 "side": r.get("side") or "",
-                "strength": int(r.get("strength") or 0),
-                "side": r.get("side") or "",
                 "timing": r.get("timing") or "",
                 "trend": r.get("trend") or "",
                 "price": r.get("price"),
