@@ -366,6 +366,7 @@ def test_watchlist_shows_analysis_final_advice_without_replacing_original_action
     assert "const actionText = s.action || s.signal || '观望';" in html
     assert "const actStr = Number(s.action_strength || 0);" in html
     assert "const strengthHtml = (actionText !== '观望' && actStr >= 1)" in html
+    assert "const strategyStrengthText = strategySyn && strategySyn.strength >= 1" in html
     assert "最终：${strategyLabel}" in html
 
 
