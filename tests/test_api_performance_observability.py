@@ -92,6 +92,21 @@ def test_strategy_substage_telemetry_is_opt_in_and_covers_expensive_calculations
         "fibonacci_signal_history", "fibonacci_swing_detection",
     ):
         assert f'"{stage}"' in source
+    assert "stage=fibonacci_history_breakdown" in source
+
+
+def test_history_and_watchlist_worker_queue_wait_are_instrumented():
+    source = WEB_APP.read_text(encoding="utf-8")
+    assert '"watchlist", "user_list_worker_queue_wait"' in source
+    assert '"history", "worker_queue_wait"' in source
+
+    watchlist_store = (ROOT / "trading_tool" / "watchlist_store.py").read_text(encoding="utf-8")
+    assert "component=watchlist stage=" in watchlist_store
+    assert '"client_init"' in watchlist_store
+    assert '"supabase_read"' in watchlist_store
+
+    history_store = (ROOT / "trading_tool" / "analysis_store.py").read_text(encoding="utf-8")
+    assert '"client_init"' in history_store
 
 
 def test_quote_response_stages_are_timed_separately():

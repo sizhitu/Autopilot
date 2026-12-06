@@ -949,8 +949,21 @@ class FujimotoStrategy:
         if df is None or len(df) < 2:
             return events
 
+        _profile_enabled = (os.getenv("API_PERF_LOGGING") or "").strip().lower() in ("1", "true", "yes", "on")
+        _profile = {
+            "iterations": 0, "prefix_ms": 0.0, "date_parse_ms": 0.0,
+            "swing_ms": 0.0, "trend_context_ms": 0.0,
+            "bullish_ms": 0.0, "bearish_ms": 0.0,
+        }
+        _profile_total_started = time.perf_counter() if _profile_enabled else None
+
         for end in range(1, len(df)):
+            _profile_stage_started = time.perf_counter() if _profile_enabled else None
             prefix = df.iloc[:end + 1]
+            if _profile_enabled:
+                _profile["prefix_ms"] += (time.perf_counter() - _profile_stage_started) * 1000
+                _profile["iterations"] += 1
+                _profile_stage_started = time.perf_counter()
             raw_date = (
                 prefix.iloc[-1]["date"] if "date" in prefix.columns
                 else prefix.index[-1]
@@ -961,12 +974,26 @@ class FujimotoStrategy:
             if pd.isna(parsed):
                 continue
             event_date = parsed.strftime("%Y-%m-%d")
+            if _profile_enabled:
+                _profile["date_parse_ms"] += (time.perf_counter() - _profile_stage_started) * 1000
 
             # 使用同一套已确认 Pivot 算法逐日重算锚点和信号；只收录当日首次确认。
+            _profile_stage_started = time.perf_counter() if _profile_enabled else None
             swing = self._detect_valid_fib_swing(prefix, lookback=max(lookback, 120))
+            if _profile_enabled:
+                _profile["swing_ms"] += (time.perf_counter() - _profile_stage_started) * 1000
+                _profile_stage_started = time.perf_counter()
             swing_context = self._fib_trend_context(prefix, swing["direction"]) if swing else {}
+            if _profile_enabled:
+                _profile["trend_context_ms"] += (time.perf_counter() - _profile_stage_started) * 1000
+                _profile_stage_started = time.perf_counter()
             bullish, _, _, _ = self._calc_fibonacci(prefix, lookback=lookback)
+            if _profile_enabled:
+                _profile["bullish_ms"] += (time.perf_counter() - _profile_stage_started) * 1000
+                _profile_stage_started = time.perf_counter()
             bearish, _, _, _ = self._calc_fibonacci_bearish(prefix, lookback=lookback)
+            if _profile_enabled:
+                _profile["bearish_ms"] += (time.perf_counter() - _profile_stage_started) * 1000
             for side, levels in (("bullish", bullish), ("bearish", bearish)):
                 for fl in levels:
                     if not fl.reacted or not fl.reaction_signal:
@@ -1058,6 +1085,25 @@ class FujimotoStrategy:
         current_swing = self._detect_valid_fib_swing(df, lookback=max(lookback, 120))
         self._annotate_fibonacci_current_validity(df, result, current_swing)
 
+        if _profile_enabled:
+            _postprocess_ms = (time.perf_counter() - _profile_total_started) * 1000 - sum(
+                _profile[key] for key in (
+                    "prefix_ms", "date_parse_ms", "swing_ms", "trend_context_ms",
+                    "bullish_ms", "bearish_ms",
+                )
+            )
+            print(
+                "strategy_stage stage=fibonacci_history_breakdown outcome=ok "
+                f"bars={len(df)} iterations={_profile['iterations']} "
+                f"prefix_ms={_profile['prefix_ms']:.2f} "
+                f"date_parse_ms={_profile['date_parse_ms']:.2f} "
+                f"swing_ms={_profile['swing_ms']:.2f} "
+                f"trend_context_ms={_profile['trend_context_ms']:.2f} "
+                f"bullish_ms={_profile['bullish_ms']:.2f} "
+                f"bearish_ms={_profile['bearish_ms']:.2f} "
+                f"postprocess_ms={max(0.0, _postprocess_ms):.2f}",
+                flush=True,
+            )
         return sorted(
             result,
             key=lambda item: (item["signal_date"], item["side"], item["level"]),

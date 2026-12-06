@@ -145,5 +145,12 @@ def list_for_user(uid: str, symbol: str = None, limit: int = 20, offset: int = 0
     limit = max(1, min(int(limit or 20), 100))
     offset = max(0, int(offset or 0))
     if supabase_client.using_supabase():
-        return _sb_list(uid, symbol, limit, offset, _client(access_token))
+        _client_started = time.perf_counter()
+        try:
+            client = _client(access_token)
+        except Exception as exc:
+            _log_history_stage("client_init", _client_started, outcome=f"error_{type(exc).__name__}")
+            raise
+        _log_history_stage("client_init", _client_started)
+        return _sb_list(uid, symbol, limit, offset, client)
     return _sql_list(uid, symbol, limit, offset)
