@@ -462,3 +462,15 @@ def test_verify_fresh_skips_redundant_price_fetch_for_current_bar_date():
     assert "_row_is_official_close(before, code)" not in body
     assert "watchlist_verify_fresh total=%d fresh_skipped=%d price_date_fetches=%d" in body
     assert "_patch_row_price_date(base, code, name)" in body
+
+
+def test_watchlist_repeated_force_refresh_does_not_purge_during_active_refresh():
+    source = Path("trading_tool/watchlist.py").read_text(encoding="utf-8")
+    start = source.index("def get_watchlist_status(")
+    end = source.index("\ndef _compute_watchlist", start)
+    body = source[start:end]
+
+    assert "refresh_in_progress = bool(cache and cache.get('refreshing'))" in body
+    assert "and not refresh_in_progress" in body
+    assert "elif hard and not refresh_in_progress:" in body
+    assert "if c2 and c2.get('refreshing'):" in body
