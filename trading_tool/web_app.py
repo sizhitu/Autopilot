@@ -2822,34 +2822,41 @@ async def get_profile(symbol: str = Query(..., description="股票代码")):
     try:
         _profile_started = time.perf_counter()
 
-        def _load_profile_piece(method_name, stage_name):
-            # Separate sessions avoid sharing requests.Session across worker threads.
+        def _load_profile_summary():
             _log_api_stage("profile", "worker_queue_wait", _profile_started, trace_id=trace_id)
             worker = DataFetcher()
+            token = set_profile_trace_id(trace_id)
             try:
                 started = time.perf_counter()
-                value = getattr(worker, method_name)(symbol)
-                if stage_name == "business_summary_provider":
-                    _log_api_stage("profile", "business_summary_provider", started, trace_id=trace_id)
-                else:
-                    _log_api_stage("profile", "industry_provider", started, trace_id=trace_id)
-                return value
+                summary = worker.fetch_profile(symbol)
+                _log_api_stage("profile", "business_summary_provider", started, trace_id=trace_id)
+                return summary
             finally:
+                reset_profile_trace_id(token)
+                worker.session.close()
+
+        def _load_profile_industry():
+            _log_api_stage("profile", "worker_queue_wait", _profile_started, trace_id=trace_id)
+            worker = DataFetcher()
+            token = set_profile_trace_id(trace_id)
+            try:
+                started = time.perf_counter()
+                industry = worker.fetch_industry(symbol)
+                _log_api_stage("profile", "industry_provider", started, trace_id=trace_id)
+                return industry
+            finally:
+                reset_profile_trace_id(token)
                 worker.session.close()
 
         def _load_profile_metadata():
-            # Run independent providers concurrently, each with its own session.
+            # Independent provider requests use separate sessions and run concurrently.
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=2, thread_name_prefix="profile-provider") as pool:
-                summary_future = pool.submit(
-                    _load_profile_piece, "fetch_profile", "business_summary_provider"
-                )
-                industry_future = pool.submit(
-                    _load_profile_piece, "fetch_industry", "industry_provider"
-                )
+                summary_future = pool.submit(_load_profile_summary)
+                industry_future = pool.submit(_load_profile_industry)
                 return summary_future.result(), industry_future.result()
 
-        # Keep the blocking provider work outside the ASGI event loop.
+        # Keep blocking provider work outside the ASGI event loop.
         summary, industry = await asyncio.to_thread(_load_profile_metadata)
         _log_api_stage("profile", "metadata_total", _profile_started, trace_id=trace_id)
         return {"success": True, "symbol": symbol,
