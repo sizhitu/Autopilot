@@ -14,9 +14,11 @@ def test_analysis_page_removes_low_use_backtest_and_sample_ui():
     panel_end = html.index("<!-- /分析模式视图 -->", panel_start)
     panel = html[panel_start:panel_end]
 
-    # Keep the real-data analysis flow and CSV import; remove synthetic/demo and backtest UI.
+    # Keep real-symbol analysis; remove CSV upload, synthetic/demo and backtest UI.
     assert 'onclick="runAnalysis()"' in html
-    assert 'id="csvFile"' in html
+    assert 'id="csvFile"' not in html
+    assert 'accept=".csv"' not in html
+    assert 'CSV<input' not in html
     assert 'onclick="loadSample()"' not in panel
     assert "模拟数据" not in panel
     for removed in (
@@ -30,15 +32,16 @@ def test_analysis_page_removes_low_use_backtest_and_sample_ui():
     assert "/api/backtest" not in html
 
     analysis_js = html[
-        html.index("// === CSV 分析 ==="):
+        html.index("// === 真实标的分析 ==="):
         html.index("// 分析工具默认真实标的")
     ]
-    assert "const capital = 100000;" in analysis_js
-    assert "const position = 0;" in analysis_js
-    assert "const entryPrice = 0;" in analysis_js
-    assert "请先搜索并选择股票代码，或上传 CSV 文件" in analysis_js
-    assert "formData.append('use_sample', 'false')" in analysis_js
-    assert "formData.append('use_sample', 'true')" not in analysis_js
+    assert "if (!currentSymbol)" in analysis_js
+    assert "请先搜索并选择股票代码" in analysis_js
+    assert "fetchQuote(currentSymbol, currentName, currentMarket)" in analysis_js
+    assert "FormData" not in analysis_js
+    assert "csvFile" not in analysis_js
+    assert "CSV" not in analysis_js
+
 
 
 def test_fibonacci_levels_are_already_saved_inside_analysis_history():
