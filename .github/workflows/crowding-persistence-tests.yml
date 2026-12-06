@@ -88,4 +88,4 @@ jobs:
         shell: bash
         run: |
           changed_files="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
-          fib_validation_inputs="$(printf '%s\n' "$changed_files" | grep -E '^(trading_tool/data_fetcher\.py|scripts/validate_fibonacci_real_market\.py|tests/test_fibonacci_[^/]+\.py)$' || true)
+          fib_validation_inputs="$(printf '%s\n' "$changed_files" | grep -E '^(trading_tool/data_fetcher\.py|scripts/validate_fibonacci_real_market\.py|tests/test_fibonacci_[^/]+\.py)$' || true)"
