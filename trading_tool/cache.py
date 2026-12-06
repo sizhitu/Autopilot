@@ -22,6 +22,8 @@ import os
 import json
 import time
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+import json
 from typing import Optional
 
 import requests
@@ -514,6 +516,47 @@ def get_position_advice(symbol: str) -> list:
         return rows
     return cached[:200] if isinstance(cached, list) else []
 
+_POSITION_ADVICE_NUMERIC_FIELDS = (
+    "percentile", "score", "short_interest", "float_shares",
+    "short_pct_float", "days_to_cover", "price", "volume",
+    "avg_volume_20", "speed_change_pct", "price_change_pct",
+)
+_POSITION_ADVICE_DATE_FIELDS = ("bar_date", "as_of", "published_date")
+_POSITION_ADVICE_JSON_FIELDS = ("history", "short_history", "short_behavior")
+
+
+def _position_advice_payload_issues(row: dict) -> list[str]:
+    """Return field names and issue classes only; never expose payload values."""
+    issues = []
+    for field in _POSITION_ADVICE_NUMERIC_FIELDS:
+        value = row.get(field)
+        if value is None or value == "":
+            continue
+        try:
+            number = Decimal(str(value).replace(",", ""))
+            if not number.is_finite():
+                issues.append(f"{field}:non_finite_numeric")
+        except (InvalidOperation, ValueError, TypeError):
+            issues.append(f"{field}:invalid_numeric")
+    for field in _POSITION_ADVICE_DATE_FIELDS:
+        value = row.get(field)
+        if value is None or value == "":
+            continue
+        try:
+            datetime.fromisoformat(str(value)[:10])
+        except (ValueError, TypeError):
+            issues.append(f"{field}:invalid_date")
+    for field in _POSITION_ADVICE_JSON_FIELDS:
+        value = row.get(field)
+        if value is None:
+            continue
+        try:
+            json.dumps(value, allow_nan=False)
+        except (TypeError, ValueError, OverflowError):
+            issues.append(f"{field}:invalid_json")
+    return issues
+
+
 def append_position_advice(symbol: str, row: dict) -> None:
     if not symbol or not isinstance(row, dict):
         return
@@ -578,6 +621,10 @@ def append_position_advice(symbol: str, row: dict) -> None:
         _log_storage_stage("position_advice", "cache_write", _cache_write_started, rows=len(existing))
     except Exception:
         pass
+    # Safe diagnostics only: field names and issue classes, never payload values.
+    _payload_issues = _position_advice_payload_issues(new_row)
+    if _payload_issues:
+        print("position_advice_payload_validation invalid_fields=" + ",".join(_payload_issues), flush=True)
     # 双写 Supabase
     _db_write_started = time.perf_counter()
     _db_write_outcome = "ok"
