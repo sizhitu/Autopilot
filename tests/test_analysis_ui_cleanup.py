@@ -372,7 +372,9 @@ def test_watchlist_shows_analysis_final_advice_without_replacing_original_action
     assert '<span class="wl-board-signal"><span>' in html
     assert html.index('<span class="wl-board-signal">') < html.index("${strategyAdviceHtml}</td>")
     assert "#watchlistTable td:nth-child(7) .wl-strategy-advice" in html
-    assert "color:var(--text-dim);" in html[html.index("#watchlistTable td:nth-child(7) .wl-board-signal"):html.index("#watchlistTable td:nth-child(8)")]
+    signal_css_start = html.index("#watchlistTable td:nth-child(7) .wl-board-signal {")
+    signal_css_end = html.index("#watchlistTable td:nth-child(7) .wl-act-str {", signal_css_start)
+    assert "color:var(--text-dim);" in html[signal_css_start:signal_css_end]
     assert "font-size:9px" in html[html.index("#watchlistTable td:nth-child(7) .wl-board-signal"):html.index("#watchlistTable td:nth-child(7) .wl-act-str {")]
     assert "font-size:12px" in html[html.index("#watchlistTable td:nth-child(7) .wl-strategy-advice"):html.index("#watchlistTable td:nth-child(7) .wl-act-str {")]
     assert "font-weight:750" in html[html.index("#watchlistTable td:nth-child(7) .wl-strategy-advice"):html.index("#watchlistTable td:nth-child(7) .wl-act-str {")]
