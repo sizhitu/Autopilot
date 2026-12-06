@@ -354,12 +354,14 @@ def test_position_advice_payload_diagnostics_are_field_only():
     issues = _position_advice_payload_issues({
         "score": float("nan"),
         "price": "not-a-number",
+        "volume": "1,200,000",
         "published_date": "not-a-date",
         "history": [{"volume": float("inf")}],
         "short_history": [{"date": "2026-11-01", "value": 12.5}],
     })
     assert "score:non_finite_numeric" in issues
     assert "price:invalid_numeric" in issues
+    assert "volume:invalid_numeric" in issues
     assert "published_date:invalid_date" in issues
     assert "history:invalid_json" in issues
     assert not any(issue.startswith("short_history:") for issue in issues)
