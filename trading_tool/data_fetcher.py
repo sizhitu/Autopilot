@@ -52,6 +52,22 @@ def _log_data_stage(stage: str, started: float, outcome: str = "ok",
     )
 
 
+
+def _timed_data_request(session, stage: str, *args, **kwargs):
+    """Time one upstream request without logging its URL, parameters, or payload."""
+    started = time.perf_counter()
+    outcome = "error"
+    try:
+        response = session.get(*args, **kwargs)
+        status = getattr(response, "status_code", None)
+        outcome = "ok" if status == 200 else (f"http_{int(status)}" if status is not None else "ok")
+        return response
+    except Exception as exc:
+        outcome = f"error_{type(exc).__name__}"
+        raise
+    finally:
+        _log_data_stage(stage, started, outcome=outcome)
+
 def _trimmed_mean(vals):
     """去掉一个最小值、一个最大值后再取平均；样本不足 3 个时退回普通均值。"""
     nums = []
@@ -1616,7 +1632,7 @@ class DataFetcher:
     def _fetch_em_profile(self, em_code: str) -> "str | None":
         """东方财富 F10 公司概况：优先公司简介(ORG_PROFILE)，其次经营范围(BUSINESS_SCOPE)。"""
         try:
-            r = self.session.get(
+            r = _timed_data_request(self.session, "profile_eastmoney_request", 
                 f"https://emweb.securities.eastmoney.com/PC_HSF10/CompanySurvey/PageAjax?code={em_code}",
                 timeout=6,
                 headers={'User-Agent': 'Mozilla/5.0',
@@ -1632,7 +1648,7 @@ class DataFetcher:
 
     def _fetch_yahoo_profile(self, ysym: str) -> "str | None":
         try:
-            r = self.session.get(
+            r = _timed_data_request(self.session, "profile_yahoo_request", 
                 f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{ysym}",
                 params={'modules': 'assetProfile'}, timeout=10)
             if r.status_code == 429:
@@ -1666,7 +1682,7 @@ class DataFetcher:
         nh = self._nasdaq_headers()
         # 1) 官方 company-profile（描述最完整）
         try:
-            r = self.session.get(
+            r = _timed_data_request(self.session, "profile_nasdaq_company_profile_request", 
                 f"https://api.nasdaq.com/api/company/{sym}/company-profile",
                 headers=nh, timeout=12)
             if r.status_code == 200:
@@ -1683,7 +1699,7 @@ class DataFetcher:
             pass
         # 2) quote/info 兜底
         try:
-            r = self.session.get(
+            r = _timed_data_request(self.session, "profile_nasdaq_quote_info_request", 
                 f"https://api.nasdaq.com/api/quote/{sym}/info",
                 params={'assetclass': 'stocks'}, headers=nh, timeout=12)
             if r.status_code != 200:
@@ -1703,7 +1719,7 @@ class DataFetcher:
         if not sym or sym.startswith('^'):
             return None
         try:
-            r = self.session.get(
+            r = _timed_data_request(self.session, "industry_nasdaq_summary_request", 
                 f"https://api.nasdaq.com/api/quote/{sym}/summary",
                 params={'assetclass': 'stocks'},
                 headers=self._nasdaq_headers(),
@@ -1788,7 +1804,7 @@ class DataFetcher:
     def _fetch_em_industry(self, em_code: str) -> "str | None":
         """东方财富 F10 证监会行业分类（INDUSTRYCSRC1，如 '制造业-有色金属冶炼和压延加工业'）。"""
         try:
-            r = self.session.get(
+            r = _timed_data_request(self.session, "industry_eastmoney_request", 
                 f"https://emweb.securities.eastmoney.com/PC_HSF10/CompanySurvey/PageAjax?code={em_code}",
                 timeout=6,
                 headers={'User-Agent': 'Mozilla/5.0',
@@ -2307,7 +2323,7 @@ class DataFetcher:
         if _yahoo_in_cooldown():
             return None
         try:
-            r = self.session.get(
+            r = _timed_data_request(self.session, "industry_yahoo_request", 
                 f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{ysym}",
                 params={'modules': 'assetProfile'}, timeout=10)
             if r.status_code == 429:
