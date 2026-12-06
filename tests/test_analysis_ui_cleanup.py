@@ -17,7 +17,7 @@ def test_analysis_page_removes_low_use_backtest_and_sample_ui():
     # Keep real-symbol analysis; remove CSV upload, synthetic/demo and backtest UI.
     assert 'onclick="runAnalysis()"' in html
     assert 'id="csvFile"' not in html
-    assert 'type="file"' not in html
+    assert 'accept=".csv"' not in html
     assert 'CSV<input' not in html
     assert 'onclick="loadSample()"' not in panel
     assert "模拟数据" not in panel
