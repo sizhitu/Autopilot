@@ -95,6 +95,19 @@ import ratelimit
 import reports
 import volume_convergence
 
+def _log_api_stage(component: str, stage: str, started: float, outcome: str = "ok", rows: int = None):
+    """Opt-in, privacy-safe stage timing; never logs symbols, URLs, or user data."""
+    if (os.getenv("API_PERF_LOGGING") or "").strip().lower() not in ("1", "true", "yes", "on"):
+        return
+    duration_ms = (time.perf_counter() - started) * 1000
+    suffix = f" rows={int(rows)}" if rows is not None else ""
+    print(
+        f"api_stage component={component} stage={stage} outcome={outcome} "
+        f"duration_ms={duration_ms:.2f}{suffix}",
+        flush=True,
+    )
+
+
 def _safe_volume_convergence(df):
     """量能收敛失败时不阻断行情接口。"""
     try:
@@ -1529,11 +1542,15 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
             df0 = fetcher.fetch(req.symbol, CHART_BARS)
         return df0
 
+    _fetch_started = time.perf_counter()
     try:
         df = await asyncio.to_thread(_run_heavy, _quote_fetch_df)
+        _log_api_stage("quote", "market_data_fetch", _fetch_started,
+                       outcome="ok", rows=len(df) if df is not None else 0)
         source = "live"
         stale = False
     except Exception as e:
+        _log_api_stage("quote", "market_data_fetch", _fetch_started, outcome="error")
         # 第一层兜底：直接用此前缓存的完整行情分析结果
         cached = cache.get_quote_cache(req.symbol)
         if cached and isinstance(cached, dict):
@@ -1584,12 +1601,15 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
     if df is not None and len(df) > CHART_BARS:
         df = df.tail(CHART_BARS).reset_index(drop=True)
 
+    _analysis_started = time.perf_counter()
     strategy = FujimotoStrategy(total_capital=100000)
     result = strategy.analyze(df)
     nine_turn = calc_nine_turn_display(df)
     extra = _extra_metrics(df, req.symbol)
+    _log_api_stage("quote", "analysis_calculation", _analysis_started, rows=len(df))
 
     # 本地映射行业/简介：随 quote 一并返回，避免前端再等一轮 /api/profile
+    _metadata_started = time.perf_counter()
     _ind = None
     _biz = None
     try:
@@ -1612,6 +1632,8 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
             pass
     except Exception:
         pass
+    _log_api_stage("quote", "industry_metadata", _metadata_started,
+                   outcome="ok" if _ind or _biz else "fallback_or_empty")
 
     payload = _to_jsonable({
         "success": True,
@@ -3657,26 +3679,38 @@ def _fetch_for_advice(symbol: str):
     """多源兜底取行情。优先已有缓存，再 Yahoo，再 Stooq。"""
     import cache as _cache
     # 1) 已有 kline 缓存
+    _cache_started = time.perf_counter()
     try:
         cached = _cache.get_kline(symbol)
         if cached is not None and len(cached) >= 30:
+            _log_api_stage("stock_advice", "kline_cache", _cache_started,
+                           outcome="hit", rows=len(cached))
             return cached
     except Exception:
         pass
+    _log_api_stage("stock_advice", "kline_cache", _cache_started, outcome="miss")
     # 2) fetcher（内部已有 Yahoo/Stooq 等多源）
+    _fetch_started = time.perf_counter()
     try:
         df = fetcher.fetch(symbol, days=300)
+        _log_api_stage("stock_advice", "history_fetch_300", _fetch_started,
+                       outcome="ok" if df is not None else "empty",
+                       rows=len(df) if df is not None else 0)
         if df is not None and len(df) >= 30:
             return df
     except Exception:
-        pass
+        _log_api_stage("stock_advice", "history_fetch_300", _fetch_started, outcome="error")
     # 3) 再试一次更短窗口
+    _retry_started = time.perf_counter()
     try:
         df = fetcher.fetch(symbol, days=120)
+        _log_api_stage("stock_advice", "history_fetch_120_retry", _retry_started,
+                       outcome="ok" if df is not None else "empty",
+                       rows=len(df) if df is not None else 0)
         if df is not None and len(df) >= 30:
             return df
     except Exception:
-        pass
+        _log_api_stage("stock_advice", "history_fetch_120_retry", _retry_started, outcome="error")
     return None
 
 

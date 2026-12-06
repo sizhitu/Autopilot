@@ -13,6 +13,7 @@ import json
 import re
 import time
 import random
+import os
 from datetime import datetime, timedelta, timezone
 import pandas as pd
 import numpy as np
@@ -32,6 +33,23 @@ _ANALYST_CACHE = {}
 _ANALYST_CACHE_TTL = 6 * 3600  # 6 小时
 _FUND_NAV_CACHE = {}
 _FUND_NAV_CACHE_TTL = 2 * 3600  # 净值缓存 2 小时
+
+
+def _log_data_stage(stage: str, started: float, outcome: str = "ok",
+                    attempts: int = None, rows: int = None) -> None:
+    """Opt-in upstream timing without ticker, URL, or response payload data."""
+    if (os.getenv("API_PERF_LOGGING") or "").strip().lower() not in ("1", "true", "yes", "on"):
+        return
+    duration_ms = (time.perf_counter() - started) * 1000
+    suffix = ""
+    if attempts is not None:
+        suffix += f" attempts={int(attempts)}"
+    if rows is not None:
+        suffix += f" rows={int(rows)}"
+    print(
+        f"data_stage stage={stage} outcome={outcome} duration_ms={duration_ms:.2f}{suffix}",
+        flush=True,
+    )
 
 
 def _trimmed_mean(vals):
@@ -605,8 +623,11 @@ class DataFetcher:
         domains = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com']
         last_error = None
         parsed = None
+        yahoo_started = time.perf_counter()
+        yahoo_attempts = 0
         ytimeout = 4 if _yahoo_in_cooldown() else 8
         for domain in domains:
+            yahoo_attempts += 1
             url = f"https://{domain}/v8/finance/chart/{symbol}"
             try:
                 r = self.session.get(url, params=params, timeout=ytimeout)
@@ -689,6 +710,10 @@ class DataFetcher:
                 last_error = str(e)
                 continue
 
+        _log_data_stage("us_yahoo", yahoo_started,
+                        outcome="ok" if parsed is not None else "unavailable",
+                        attempts=yahoo_attempts, rows=len(parsed) if parsed is not None else 0)
+
         # 分析页需要长历史。只要 Yahoo 已返回足够长的序列，就先保留它；
         # 是否落后一个交易日由行情新鲜度层单独标记，不应因此牺牲 300 根历史或阻塞页面。
         min_history = min(max(1, int(days)), max(180, int(max(1, days) * 0.85)))
@@ -704,6 +729,8 @@ class DataFetcher:
         # Yahoo 无法提供足够历史时，先尝试 Stooq 的长历史 CSV。
         # Nasdaq 免费历史通常只有约 15 根，只作为最后的近期行情兜底。
         fallback_frames = []
+        df_s = None
+        stooq_started = time.perf_counter()
         try:
             df_s = self._fetch_stooq(symbol, days)
             if df_s is not None and len(df_s) > 0:
@@ -712,14 +739,23 @@ class DataFetcher:
                     return df_s.tail(days).reset_index(drop=True)
         except Exception as se:
             last_error = f"{last_error}；Stooq: {se}"
+        finally:
+            _log_data_stage("us_stooq", stooq_started,
+                            outcome="ok" if df_s is not None and len(df_s) else "unavailable",
+                            rows=len(df_s) if df_s is not None else 0)
 
         df_n = None
+        nasdaq_started = time.perf_counter()
         try:
             df_n = self._fetch_us_stock_nasdaq(symbol, days)
             if df_n is not None and len(df_n) > 0:
                 fallback_frames.append(df_n)
         except Exception as ne:
             last_error = f"{last_error}；Nasdaq: {ne}"
+        finally:
+            _log_data_stage("us_nasdaq", nasdaq_started,
+                            outcome="ok" if df_n is not None and len(df_n) else "unavailable",
+                            rows=len(df_n) if df_n is not None else 0)
 
         # 优先选择历史更长的数据源，避免把未复权的 Stooq/Nasdaq 价格拼进 Yahoo
         # 的前复权序列；只有同一 Yahoo 序列的最新日期补齐时才追加 Nasdaq 新行。

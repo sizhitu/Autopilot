@@ -47,6 +47,22 @@ Request timing is the first layer only. Once endpoint-level outliers are known, 
 
 Do not log ticker-by-ticker high-cardinality metric labels in production metrics. Use sampled, privacy-safe diagnostic logs if symbol-level tracing becomes necessary.
 
+## Stage timing telemetry
+
+With `API_PERF_LOGGING=1`, the quote and stock-advice paths also emit opt-in stage records:
+
+```text
+api_stage component=quote stage=market_data_fetch outcome=ok duration_ms=1234.56 rows=300
+api_stage component=quote stage=analysis_calculation outcome=ok duration_ms=45.67 rows=300
+api_stage component=quote stage=industry_metadata outcome=ok duration_ms=234.56
+api_stage component=stock_advice stage=history_fetch_300 outcome=ok duration_ms=789.01 rows=300
+data_stage stage=us_yahoo outcome=unavailable duration_ms=16002.34 attempts=2 rows=0
+data_stage stage=us_stooq outcome=ok duration_ms=1234.56 rows=300
+data_stage stage=us_nasdaq outcome=ok duration_ms=567.89 rows=15
+```
+
+These records intentionally omit ticker symbols, URLs, request parameters, credentials, and payloads. Provider timings cover Yahoo's two-domain attempt group, Stooq, and Nasdaq's asset-class fallback group. Use them to distinguish upstream wait from local calculation time; they do not change provider order, timeouts, retry behavior, data selection, cache policy, or API responses.
+
 ## Safety constraints
 
 - No strategy, indicator, valuation, cache TTL, or data-source behavior changes in this baseline PR.
