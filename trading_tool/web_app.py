@@ -2835,7 +2835,6 @@ async def get_profile(symbol: str = Query(..., description="股票代码")):
                 worker.session.close()
 
         def _load_profile_industry():
-            _log_api_stage("profile", "worker_queue_wait", _profile_started, trace_id=trace_id)
             worker = DataFetcher()
             token = set_profile_trace_id(trace_id)
             try:
