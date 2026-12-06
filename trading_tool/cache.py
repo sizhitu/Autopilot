@@ -355,10 +355,22 @@ ACTION_LOG_TTL = int(os.getenv("CACHE_ACTION_LOG_TTL", str(400 * 86400)))
 ACTION_LOG_MAX = 260
 
 
+def _log_action_log_io(operation: str, started: float, outcome: str = "ok") -> None:
+    """Opt-in action-log persistence telemetry; never logs symbols or row contents."""
+    if (os.getenv("API_PERF_LOGGING") or "").strip().lower() not in ("1", "true", "yes", "on"):
+        return
+    print(
+        f"action_log_io operation={operation} outcome={outcome} "
+        f"duration_ms={(time.perf_counter() - started) * 1000:.2f}",
+        flush=True,
+    )
+
+
 def _action_log_from_db(symbol: str) -> list:
     """从持久表 action_logs 加载（service_role）。失败返回空列表。"""
     if not supabase_client.using_supabase():
         return []
+    _started = time.perf_counter()
     try:
         client = supabase_client.get_service_client()
         res = (client.table("action_logs")
@@ -379,8 +391,10 @@ def _action_log_from_db(symbol: str) -> list:
                 "price": r.get("price"),
                 "reason": r.get("reason") or "",
             })
+        _log_action_log_io("read", _started)
         return rows
-    except Exception:
+    except Exception as exc:
+        _log_action_log_io("read", _started, f"error_{type(exc).__name__}")
         return []
 
 
@@ -391,6 +405,7 @@ def _action_log_upsert_db(symbol: str, row: dict) -> None:
     day = str(row.get("date") or "")[:10]
     if not day or _is_watch_action(row.get("action")):
         return
+    _started = time.perf_counter()
     try:
         client = supabase_client.get_service_client()
         payload = {
@@ -406,8 +421,9 @@ def _action_log_upsert_db(symbol: str, row: dict) -> None:
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
         client.table("action_logs").upsert(payload, on_conflict="symbol,bar_date").execute()
-    except Exception:
-        pass
+        _log_action_log_io("write", _started)
+    except Exception as exc:
+        _log_action_log_io("write", _started, f"error_{type(exc).__name__}")
 
 
 def get_action_log(symbol: str):
@@ -444,6 +460,8 @@ def append_action_log(symbol: str, row: dict) -> None:
     # A watch/no-action row is intentionally a no-op. Check before reading
     # remote history so cache-hit watchlist refreshes avoid an unnecessary DB round trip.
     if _is_watch_action(row.get("action")):
+        if (os.getenv("API_PERF_LOGGING") or "").strip().lower() in ("1", "true", "yes", "on"):
+            print("action_log_decision outcome=skip_watch", flush=True)
         return
     existing = [r for r in (get_action_log(symbol) or []) if isinstance(r, dict)]
     new_row = {
@@ -460,6 +478,8 @@ def append_action_log(symbol: str, row: dict) -> None:
     # A repeated refresh with an identical same-day action is already persisted;
     # avoid rewriting the hot cache and issuing a redundant Supabase upsert.
     if len(same_day) == 1 and same_day[0] == new_row:
+        if (os.getenv("API_PERF_LOGGING") or "").strip().lower() in ("1", "true", "yes", "on"):
+            print("action_log_decision outcome=skip_identical_same_day", flush=True)
         return
     rows = [r for r in existing if str(r.get("date") or "")[:10] != day]
     rows.append(new_row)
