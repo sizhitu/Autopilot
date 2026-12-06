@@ -2823,7 +2823,6 @@ async def get_profile(symbol: str = Query(..., description="股票代码")):
         _profile_started = time.perf_counter()
 
         def _load_profile_summary():
-            _log_api_stage("profile", "worker_queue_wait", _profile_started, trace_id=trace_id)
             worker = DataFetcher()
             token = set_profile_trace_id(trace_id)
             try:
@@ -2849,6 +2848,7 @@ async def get_profile(symbol: str = Query(..., description="股票代码")):
                 worker.session.close()
 
         def _load_profile_metadata():
+            _log_api_stage("profile", "worker_queue_wait", _profile_started, trace_id=trace_id)
             # Independent provider requests use separate sessions and run concurrently.
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=2, thread_name_prefix="profile-provider") as pool:
