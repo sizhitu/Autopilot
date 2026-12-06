@@ -1290,6 +1290,14 @@ def get_stock_status(code: str, name: str, days: int = 1250) -> StockStatus:
         status.trend = result.trend.value
         nt_signal = result.signal.value  # 策略原始信号：买入/卖出/持有/加仓/观望
         nt = calc_nine_turn_display(df)
+        # 看板复用分析页最终建议所需的同一份策略结果，不额外拉行情或重复运行策略。
+        status.strategy_signal = nt_signal
+        status.strategy_action = str(result.action or "")
+        status.strategy_layers = (
+            dict(result.layers_consistent)
+            if isinstance(result.layers_consistent, dict) else {}
+        )
+        status.strategy_nine_turn = dict(nt) if isinstance(nt, dict) else {}
 
         # 藤本茂阶梯：近5日相对涨跌触及档位（无成本价时的粗筛）
         buy_ladder_hit = status.change_5d <= -15.0
