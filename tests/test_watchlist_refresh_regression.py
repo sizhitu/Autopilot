@@ -434,12 +434,15 @@ def test_watchlist_refresh_batch_telemetry_is_aggregate_and_redacted():
     end = source.index("\ndef _background_refresh", start)
     body = source[start:end]
 
-    assert "watchlist_refresh_batch total=%d workers=%d force_live=%s duration_ms=%.2f" in body
+    assert '"watchlist_refresh_batch " in body
+    assert "print(" in body
+    assert "flush=True" in body
     assert "worker_ms_median" in body
     assert "worker_ms_p90" in body
     assert "worker_ms_max" in body
     assert "queue_wait_ms_p90" in body
-    assert "sources=%s" in body
+    assert "sources={_source_counts}" in body
+    assert "logger.info(" not in body
     assert "_worker_timings.append((_elapsed_ms, _queue_wait_ms))" in body
     assert "logger.exception(\"[watchlist] 单只股票计算失败\")" in body
     assert "单只股票计算失败: %s" not in body
