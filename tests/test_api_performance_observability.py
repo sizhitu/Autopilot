@@ -159,3 +159,20 @@ def test_cache_backend_io_telemetry_is_sanitized_and_stage_specific():
     ):
         assert marker in source
 
+
+
+def test_quote_strategy_analysis_runs_off_event_loop_with_single_worker_slot():
+    source = WEB_APP.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    functions = _functions_by_name(tree)
+    worker = functions["_run_quote_strategy_analysis"]
+    worker_source = ast.get_source_segment(source, worker)
+    quote = functions["_get_quote_unlocked"]
+    quote_source = ast.get_source_segment(source, quote)
+
+    assert "_QUOTE_STRATEGY_ANALYSIS_SEM.acquire()" in worker_source
+    assert "_QUOTE_STRATEGY_ANALYSIS_SEM.release()" in worker_source
+    assert '_log_api_stage("quote", "strategy_worker_wait"' in worker_source
+    assert "await asyncio.to_thread(" in quote_source
+    assert "_run_quote_strategy_analysis" in quote_source
+    assert "result = strategy.analyze(df)" not in quote_source
