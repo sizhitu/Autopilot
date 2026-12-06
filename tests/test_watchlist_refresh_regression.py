@@ -520,3 +520,68 @@ def test_manual_refresh_does_not_seed_stale_or_incomplete_status_rows():
     assert "not _row_incomplete(prev)" in seed_block
     assert "_row_is_official_close(prev, cu)" in seed_block
     assert "not fl" in seed_block
+
+
+
+def test_append_action_log_skips_identical_same_day_persistence(monkeypatch):
+    import cache as cache_module
+
+    existing = [{
+        "date": "2026-12-04",
+        "action": "关注买入",
+        "strength": 2,
+        "side": "buy",
+        "timing": "回踩",
+        "trend": "多头",
+        "price": 12.5,
+        "reason": "same reason",
+    }]
+    writes = {"cache": 0, "db": 0}
+    monkeypatch.setattr(cache_module, "get_action_log", lambda symbol: existing)
+    monkeypatch.setattr(cache_module, "set_json", lambda *args, **kwargs: writes.__setitem__("cache", writes["cache"] + 1))
+    monkeypatch.setattr(cache_module, "_action_log_upsert_db", lambda *args, **kwargs: writes.__setitem__("db", writes["db"] + 1))
+
+    cache_module.append_action_log("TEST", {
+        "date": "2026-12-04",
+        "action": "关注买入",
+        "strength": 2,
+        "side": "buy",
+        "timing": "回踩",
+        "trend": "多头",
+        "price": 12.5,
+        "reason": "same reason",
+    })
+
+    assert writes == {"cache": 0, "db": 0}
+
+
+def test_append_action_log_persists_changed_same_day_action(monkeypatch):
+    import cache as cache_module
+
+    existing = [{
+        "date": "2026-12-04",
+        "action": "关注买入",
+        "strength": 2,
+        "side": "buy",
+        "timing": "回踩",
+        "trend": "多头",
+        "price": 12.5,
+        "reason": "old reason",
+    }]
+    writes = {"cache": 0, "db": 0}
+    monkeypatch.setattr(cache_module, "get_action_log", lambda symbol: existing)
+    monkeypatch.setattr(cache_module, "set_json", lambda *args, **kwargs: writes.__setitem__("cache", writes["cache"] + 1))
+    monkeypatch.setattr(cache_module, "_action_log_upsert_db", lambda *args, **kwargs: writes.__setitem__("db", writes["db"] + 1))
+
+    cache_module.append_action_log("TEST", {
+        "date": "2026-12-04",
+        "action": "关注买入",
+        "strength": 2,
+        "side": "buy",
+        "timing": "回踩",
+        "trend": "多头",
+        "price": 12.5,
+        "reason": "updated reason",
+    })
+
+    assert writes == {"cache": 1, "db": 1}
