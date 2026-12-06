@@ -71,3 +71,34 @@ def test_stage_timing_helpers_are_opt_in_and_do_not_log_symbols():
     assert '_log_api_stage("quote", "market_data_fetch"' in web_source
     assert '_log_api_stage("quote", "analysis_calculation"' in web_source
     assert '_log_api_stage("stock_advice", "history_fetch_300"' in web_source
+
+
+
+def test_strategy_substage_telemetry_is_opt_in_and_covers_expensive_calculations():
+    source = (ROOT / "trading_tool" / "strategy_engine.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    helper = _functions_by_name(tree)["_strategy_perf_call"]
+    helper_source = ast.get_source_segment(source, helper)
+    assert 'os.getenv("API_PERF_LOGGING")' in helper_source
+    assert "time.perf_counter()" in helper_source
+    assert "strategy_stage stage=" in helper_source
+    assert "flush=True" in helper_source
+    for forbidden in ("symbol=", "req.symbol", "authorization", "request.url", "request.body"):
+        assert forbidden not in helper_source
+
+    for stage in (
+        "fibonacci_bullish", "fibonacci_bearish", "nine_turn",
+        "volume_price_divergence", "volume_convergence", "price_triangle",
+        "fibonacci_signal_history", "fibonacci_swing_detection",
+    ):
+        assert f'"{stage}"' in source
+
+
+def test_quote_response_stages_are_timed_separately():
+    source = WEB_APP.read_text(encoding="utf-8")
+    for stage in (
+        "strategy_analyze", "nine_turn_display", "extra_metrics",
+        "chart_serialization", "response_volume_convergence",
+        "result_serialization", "response_json_conversion",
+    ):
+        assert f'_log_api_stage("quote", "{stage}"' in source
