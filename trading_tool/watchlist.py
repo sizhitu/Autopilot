@@ -2739,6 +2739,15 @@ def _compute_watchlist(items: list = None, user_id: int = None, key=None,
                     fl = False
                 else:
                     fl = True
+                # A manual refresh still reuses a verified complete official-close row
+                # when it is not stale. Seed the process cache so _status_dict_cached
+                # does not fetch the identical persisted row from Supabase again.
+                if (
+                    bust_status_cache and not fl and prev
+                    and not _row_incomplete(prev)
+                    and _row_is_official_close(prev, cu)
+                ):
+                    _STATUS_CACHE[cu] = {"ts": time.time(), "data": dict(prev)}
                 return _status_dict_cached(code, name, 300, force_live=fl)
             finally:
                 _elapsed_ms = (time.perf_counter() - _worker_started) * 1000
