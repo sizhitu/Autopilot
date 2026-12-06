@@ -14,6 +14,7 @@ import re
 import time
 import random
 import os
+import contextvars
 from datetime import datetime, timedelta, timezone
 import pandas as pd
 import numpy as np
@@ -46,6 +47,9 @@ def _log_data_stage(stage: str, started: float, outcome: str = "ok",
         suffix += f" attempts={int(attempts)}"
     if rows is not None:
         suffix += f" rows={int(rows)}"
+    trace_id = _PROFILE_TRACE_ID.get()
+    if trace_id:
+        suffix += f" trace_id={trace_id}"
     print(
         f"data_stage stage={stage} outcome={outcome} duration_ms={duration_ms:.2f}{suffix}",
         flush=True,
@@ -226,6 +230,17 @@ _KLINE_CACHE_MAX = 32  # 最多缓存多少份 DataFrame，防止 OOM
 _PROFILE_META_CACHE = {}
 _PROFILE_META_CACHE_TS = {}
 _PROFILE_META_TTL = 6 * 3600
+
+# Request-scoped opaque correlation ID; asyncio.to_thread propagates ContextVars.
+_PROFILE_TRACE_ID = contextvars.ContextVar("profile_trace_id", default=None)
+
+
+def set_profile_trace_id(trace_id: str):
+    return _PROFILE_TRACE_ID.set(trace_id)
+
+
+def reset_profile_trace_id(token) -> None:
+    _PROFILE_TRACE_ID.reset(token)
 
 # A股上市日期独立缓存：成功结果24小时，失败结果1小时，避免分析页反复请求F10。
 _LISTING_DATE_CACHE = {}

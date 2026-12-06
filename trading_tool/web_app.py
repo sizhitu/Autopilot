@@ -21,6 +21,7 @@ import time
 import logging
 import threading
 import asyncio
+import secrets
 from concurrent.futures import Future
 import pandas as pd
 import numpy as np
@@ -44,7 +45,7 @@ from pydantic import BaseModel
 # 导入策略引擎和数据源
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from strategy_engine import FujimotoStrategy, generate_sample_data, SignalType, TrendType
-from data_fetcher import DataFetcher
+from data_fetcher import DataFetcher, set_profile_trace_id, reset_profile_trace_id
 from backtest import Backtester, result_to_dict as bt_to_dict
 import ai_client
 from watchlist import (
@@ -95,12 +96,14 @@ import ratelimit
 import reports
 import volume_convergence
 
-def _log_api_stage(component: str, stage: str, started: float, outcome: str = "ok", rows: int = None):
+def _log_api_stage(component: str, stage: str, started: float, outcome: str = "ok", rows: int = None, trace_id: str = None):
     """Opt-in, privacy-safe stage timing; never logs symbols, URLs, or user data."""
     if (os.getenv("API_PERF_LOGGING") or "").strip().lower() not in ("1", "true", "yes", "on"):
         return
     duration_ms = (time.perf_counter() - started) * 1000
     suffix = f" rows={int(rows)}" if rows is not None else ""
+    if trace_id:
+        suffix += f" trace_id={trace_id}"
     print(
         f"api_stage component={component} stage={stage} outcome={outcome} "
         f"duration_ms={duration_ms:.2f}{suffix}",
@@ -2813,32 +2816,36 @@ async def run_backtest(req: BacktestRequest, request: Request = None,
 @app.get("/api/profile")
 async def get_profile(symbol: str = Query(..., description="股票代码")):
     """获取公司主营业务简介 + 行业分类（best-effort，失败返回 null）"""
+    trace_id = secrets.token_hex(4)
+    trace_token = set_profile_trace_id(trace_id)
     try:
         _profile_started = time.perf_counter()
 
         def _load_profile_metadata():
             # Separate thread-pool scheduling delay from provider latency.
-            _log_api_stage("profile", "worker_queue_wait", _profile_started)
+            _log_api_stage("profile", "worker_queue_wait", _profile_started, trace_id=trace_id)
             # Preserve the original provider/fallback order while moving blocking I/O off the event loop.
             worker = DataFetcher()
             try:
                 _summary_started = time.perf_counter()
                 summary = worker.fetch_profile(symbol)
-                _log_api_stage("profile", "business_summary_provider", _summary_started)
+                _log_api_stage("profile", "business_summary_provider", _summary_started, trace_id=trace_id)
                 _industry_started = time.perf_counter()
                 industry = worker.fetch_industry(symbol)
-                _log_api_stage("profile", "industry_provider", _industry_started)
+                _log_api_stage("profile", "industry_provider", _industry_started, trace_id=trace_id)
                 return summary, industry
             finally:
                 worker.session.close()
 
         summary, industry = await asyncio.to_thread(_load_profile_metadata)
-        _log_api_stage("profile", "metadata_total", _profile_started)
+        _log_api_stage("profile", "metadata_total", _profile_started, trace_id=trace_id)
         return {"success": True, "symbol": symbol,
                 "business_summary": summary, "industry": industry}
     except Exception:
         return {"success": True, "symbol": symbol,
                 "business_summary": None, "industry": None}
+    finally:
+        reset_profile_trace_id(trace_token)
 
 
 if __name__ == "__main__":
