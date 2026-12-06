@@ -374,9 +374,11 @@ def test_watchlist_user_rows_are_loaded_once_and_offloaded_from_event_loop():
     end = source.index('\n\n@app.', start + 1)
     body = source[start:end]
 
-    assert "await asyncio.to_thread(watchlist_store.get_all, user_id, token or None)" in body
+    assert "await asyncio.to_thread(_read_watchlist_items)" in body
+    assert 'user_list_worker_queue_wait' in body
+    assert "return watchlist_store.get_all(user_id, token or None)" in body
     assert "watchlist_items=items" in body
-    assert body.count("watchlist_store.get_all(") == 0
+    assert body.count("watchlist_store.get_all(") == 1
 
 
 
