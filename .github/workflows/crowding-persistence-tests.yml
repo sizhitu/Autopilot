@@ -88,7 +88,15 @@ jobs:
         shell: bash
         run: |
           changed_files="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
-          fib_validation_inputs="$(printf '%s\n' "$changed_files" | grep -E '^(trading_tool/data_fetcher\.py|scripts/validate_fibonacci_real_market\.py|tests/test_fibonacci_[^/]+\.py)
+          fib_validation_inputs="$(printf '%s\\n' "$changed_files" | grep -E '^(trading_tool/data_fetcher\\.py|scripts/validate_fibonacci_real_market\\.py|tests/test_fibonacci_[^/]+\\.py)$' || true)"
+          fib_engine_logic="$(git diff --unified=0 "$BASE_SHA" "$HEAD_SHA" -- trading_tool/strategy_engine.py | grep -E '^[+-].*(self\\._calc_fibonacci|self\\._calc_fibonacci_bearish|self\\._detect_valid_fib_swing|reaction_signal|signal_date|forward_5d|swing_direction|swing_start|swing_end)' || true)"
+          if [ -n "$fib_validation_inputs" ] || [ -n "$fib_engine_logic" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "Fibonacci calculation logic or real-market validation inputs changed."
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Only non-calculation changes detected; skipping the expensive real-market comparison."
+          fi
 
   fibonacci-real-market-validation:
     needs: detect-fibonacci-changes
