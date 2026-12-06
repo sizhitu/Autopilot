@@ -336,3 +336,35 @@ def test_position_page_keeps_ladder_reference_but_removes_change_calculator():
     assert 'id="calcChange"' not in html
     assert 'id="calcResult"' not in html
     assert "calcLadder" not in html
+
+
+
+def test_watchlist_shows_analysis_final_advice_without_replacing_original_action():
+    watchlist = (ROOT / "trading_tool/watchlist.py").read_text(encoding="utf-8")
+    html = (ROOT / "frontend/index.html").read_text(encoding="utf-8")
+
+    # Reuse the strategy analysis already run for each watchlist row.
+    assert "result = strategy.analyze(df, include_fib_history=False)" in watchlist
+    assert "status.strategy_signal = nt_signal" in watchlist
+    assert "status.strategy_action = str(result.action or \\"\\")" in watchlist
+    assert "dict(result.layers_consistent)" in watchlist
+    assert "status.strategy_nine_turn = dict(nt)" in watchlist
+
+    # The same strategy inputs are serialized and passed to the same decision function as analysis detail.
+    for field in ("strategy_signal", "strategy_action", "strategy_layers", "strategy_nine_turn"):
+        assert f"'{field}':" in watchlist
+        assert f"s.{field}" in html
+    assert "synthesizeDecision(actionText, s.strategy_signal, s.strategy_action, s.strategy_layers, actStr, s.strategy_nine_turn)" in html
+    assert "synthesizeDecision(boardAct, data.signal, data.action, data.layers, boardMeta.strength, nineTurn)" in html
+
+    # Original board action and strength remain visible as the first line.
+    assert "const actionText = s.action || s.signal || '观望';" in html
+    assert "const actStr = Number(s.action_strength || 0);" in html
+    assert "const strengthHtml = (actionText !== '观望' && actStr >= 1)" in html
+    assert "最终：${strategyLabel}" in html
+
+
+def test_legacy_watchlist_cache_is_recomputed_until_strategy_advice_exists():
+    watchlist = (ROOT / "trading_tool/watchlist.py").read_text(encoding="utf-8")
+    assert 'str(cached_row.get("strategy_signal") or "").strip()' in watchlist
+    assert '"strategy_signal")' in watchlist[watchlist.index("def _row_richness"):watchlist.index("def _row_fresher")]
