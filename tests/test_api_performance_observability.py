@@ -90,9 +90,9 @@ def test_strategy_substage_telemetry_is_opt_in_and_covers_expensive_calculations
         "fibonacci_bullish", "fibonacci_bearish", "nine_turn",
         "volume_price_divergence", "volume_convergence", "price_triangle",
         "fibonacci_signal_history", "fibonacci_swing_detection",
-        "fibonacci_history_breakdown",
     ):
         assert f'"{stage}"' in source
+    assert "stage=fibonacci_history_breakdown" in source
 
 
 def test_history_and_watchlist_worker_queue_wait_are_instrumented():
