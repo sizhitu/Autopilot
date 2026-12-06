@@ -1943,8 +1943,8 @@ def _status_dict_cached(code: str, name: str, days: int = 1250, force_live: bool
             except Exception:
                 pass
             return cached_row
-        if (not force_live) and _bar_date_str(cached_row) and _row_is_date_fresh(cached_row, k)
-                and str(cached_row.get("strategy_signal") or "").strip():
+        if ((not force_live) and _bar_date_str(cached_row) and _row_is_date_fresh(cached_row, k)
+                and str(cached_row.get("strategy_signal") or "").strip()):
             cached_row["data_source"] = "status_cache_fresh"
             return cached_row
         if (not force_live) and (now - hit["ts"]) < _STATUS_TTL:
