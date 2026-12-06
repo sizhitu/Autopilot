@@ -8,27 +8,37 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_analysis_panel_only_exposes_indicators_and_fibonacci():
+def test_analysis_page_removes_low_use_backtest_and_sample_ui():
     html = (ROOT / "frontend/index.html").read_text(encoding="utf-8")
-    start = html.index("<!-- 分析结果面板")
-    end = html.index("<!-- /分析模式视图 -->", start)
-    panel = html[start:end]
+    panel_start = html.index("<!-- 分析结果面板")
+    panel_end = html.index("<!-- /分析模式视图 -->", panel_start)
+    panel = html[panel_start:panel_end]
 
-    assert 'switchTab(\'indicators\'' in panel
-    assert 'switchTab(\'fibonacci\'' in panel
-    assert "回测配置" not in panel
-    assert "管理" not in panel
-    assert 'id="tab-backtest"' not in html
-    assert 'id="tab-admin"' not in html
-    assert "const SIDE_PANELS = ['indicators', 'fibonacci'];" in html
-
-    # Backtest execution remains available from the toolbar/chart view,
-    # but no longer depends on controls in the removed config panel.
-    assert 'onclick="runBacktest()"' in html
-    assert 'id="viewBacktest"' in html
-    for removed_id in ("btDays", "btCapital", "btRisk", "btMaxPos", "btCommission", "btWarmup"):
+    # Keep the real-data analysis flow and CSV import; remove synthetic/demo and backtest UI.
+    assert 'onclick="runAnalysis()"' in html
+    assert 'id="csvFile"' in html
+    assert 'onclick="loadSample()"' not in panel
+    assert "模拟数据" not in panel
+    for removed in (
+        "viewBacktest", "backtestView", "btStats", "btEquityCanvas",
+        "btDrawdownCanvas", "tradeTableBody", "runBacktest", "loadSample",
+        "drawBacktest", "drawEquityChart", "drawDrawdownChart",
+    ):
+        assert removed not in html
+    for removed_id in ("capital", "position", "entryPrice"):
         assert f'id="{removed_id}"' not in html
-        assert f"getElementById('{removed_id}')" not in html
+    assert "/api/backtest" not in html
+
+    analysis_js = html[
+        html.index("// === CSV 分析 ==="):
+        html.index("// 分析工具默认真实标的")
+    ]
+    assert "const capital = 100000;" in analysis_js
+    assert "const position = 0;" in analysis_js
+    assert "const entryPrice = 0;" in analysis_js
+    assert "请先搜索并选择股票代码，或上传 CSV 文件" in analysis_js
+    assert "formData.append('use_sample', 'false')" in analysis_js
+    assert "formData.append('use_sample', 'true')" not in analysis_js
 
 
 def test_fibonacci_levels_are_already_saved_inside_analysis_history():
