@@ -33,6 +33,8 @@ on:
       - "tests/test_crowding.py"
       - "tests/test_watchlist_refresh_regression.py"
       - "tests/test_analysis_ui_cleanup.py"
+      - "tests/test_watchlist_authoritative_merge.py"
+      - "trading_tool/analysis_store.py"
       - ".github/workflows/crowding-persistence-tests.yml"
 
 jobs:
@@ -50,7 +52,7 @@ jobs:
           pip install pandas numpy requests pytest
       - name: Compile changed Python modules
         run: |
-          python -m py_compile trading_tool/volume_convergence.py trading_tool/data_fetcher.py trading_tool/market_temperature.py trading_tool/market_temperature_cold_backup.py scripts/archive/archive_market_temperature.py trading_tool/cache.py trading_tool/watchlist.py trading_tool/web_app.py trading_tool/strategy_engine.py scripts/archive/archive_position_advice.py scripts/archive/build_watchlist_snapshot.py
+          python -m py_compile trading_tool/volume_convergence.py trading_tool/data_fetcher.py trading_tool/market_temperature.py trading_tool/market_temperature_cold_backup.py scripts/archive/archive_market_temperature.py trading_tool/cache.py trading_tool/watchlist.py trading_tool/web_app.py trading_tool/analysis_store.py trading_tool/strategy_engine.py scripts/archive/archive_position_advice.py scripts/archive/build_watchlist_snapshot.py
       - name: Run persistence and fallback regression tests
         run: |
           python -m pytest tests/test_volume_convergence.py -q
@@ -60,6 +62,7 @@ jobs:
           PYTHONPATH=trading_tool python -m pytest tests/test_crowding.py -q -k "watchlist_restores_persisted_crowding or position_advice_persists_raw_short_metrics"
           python -m pytest tests/test_watchlist_refresh_regression.py -q
           python -m pytest tests/test_analysis_ui_cleanup.py -q
+          python -m pytest tests/test_watchlist_authoritative_merge.py -q
           python -m pytest tests/test_fibonacci_bearish.py -q
           python -m pytest tests/test_fibonacci_history.py -q
           python -m pytest tests/test_fibonacci_swing.py -q
