@@ -140,3 +140,22 @@ def test_profile_history_and_persistence_stages_are_instrumented():
     )
     for marker in expected:
         assert marker in source
+
+def test_cache_backend_io_telemetry_is_sanitized_and_stage_specific():
+    source = (ROOT / "trading_tool" / "cache.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    helper = _functions_by_name(tree)["_log_cache_io_stage"]
+    helper_source = ast.get_source_segment(source, helper)
+    assert "cache_io component=cache" in helper_source
+    assert 'os.getenv("API_PERF_LOGGING")' in helper_source
+    assert "time.perf_counter()" in helper_source
+    assert "flush=True" in helper_source
+    for forbidden in ("key=", "symbol=", "authorization", "request.url", "request.body", "token="):
+        assert forbidden not in helper_source
+
+    for marker in (
+        '"remote_request"', '"response_decode"', '"client_init"',
+        '"database_query"', '"database_upsert"', '"fallback_request"',
+    ):
+        assert marker in source
+
