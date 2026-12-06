@@ -470,7 +470,7 @@ def test_verify_fresh_skips_redundant_price_fetch_for_current_bar_date():
 def test_watchlist_repeated_force_refresh_does_not_purge_during_active_refresh():
     source = Path("trading_tool/watchlist.py").read_text(encoding="utf-8")
     start = source.index("def get_watchlist_status(")
-    end = source.index("\ndef _compute_watchlist(", start)
+    end = source.index("\ndef _warm_default_watchlist(", start)
     body = source[start:end]
 
     assert "refresh_in_progress = bool(cache and cache.get('refreshing'))" in body
