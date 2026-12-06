@@ -2032,8 +2032,12 @@ def _patch_row_price_date(row: dict, code: str, name: str = "") -> dict:
 
 def verify_and_refresh_symbols(symbols_with_names: list) -> dict:
     """仅校验现价对应交易日是否最新；过旧则只补价/日期，不重算指标。"""
+    _verify_started = time.perf_counter()
     fixed = []
     details = []
+    _fresh_skipped = 0
+    _price_date_fetches = 0
+    _stale_after_fetch = 0
     for item in symbols_with_names or []:
         if isinstance(item, (list, tuple)):
             code, name = item[0], (item[1] if len(item) > 1 else item[0])
@@ -2051,13 +2055,16 @@ def verify_and_refresh_symbols(symbols_with_names: list) -> dict:
             before = dict(hit["data"])
         if before is None and isinstance(item, dict) and item.get("price") not in (None, "", "-"):
             before = dict(item)
-        # 已是最新交易日：原样返回，不打行情、不重算
-        if before and _row_is_official_close(before, code) and not _row_incomplete(before):
+        # 本接口只校验交易日，不负责判断收盘后抓取时间；日期已最新就不重复拉行情。
+        # 看板主计算路径负责盘后收盘数据的强制刷新，避免这里再次逐只失效缓存并串行取数。
+        if before and _row_price_date_fresh(before, code):
             row = dict(before)
             row["data_source"] = row.get("data_source") or "already_fresh"
             row["pending"] = False
             ok = True
+            _fresh_skipped += 1
         else:
+            _price_date_fetches += 1
             base = dict(before) if before else {
                 "code": code, "name": name,
                 "market": "A股" if code.isdigit() else "美股",
@@ -2065,6 +2072,8 @@ def verify_and_refresh_symbols(symbols_with_names: list) -> dict:
             }
             row = _patch_row_price_date(base, code, name)
             ok = _row_is_date_fresh(row, code)
+            if not ok:
+                _stale_after_fetch += 1
             # 写回状态缓存：只合并价/日期字段，保留原有指标
             try:
                 merged = dict(base)
@@ -2085,12 +2094,20 @@ def verify_and_refresh_symbols(symbols_with_names: list) -> dict:
             "bar_stale": bool(row.get("bar_stale")),
         })
         fixed.append(row)
+    _fresh_count = sum(1 for d in details if d.get("fresh"))
+    _stale_count = len(details) - _fresh_count
+    logger.info(
+        "watchlist_verify_fresh total=%d fresh_skipped=%d price_date_fetches=%d "
+        "stale_after_fetch=%d duration_ms=%.2f",
+        len(details), _fresh_skipped, _price_date_fetches, _stale_after_fetch,
+        (time.perf_counter() - _verify_started) * 1000,
+    )
     return {
         "success": True,
         "stocks": fixed,
         "details": details,
-        "fresh_count": sum(1 for d in details if d.get("fresh")),
-        "stale_count": sum(1 for d in details if not d.get("fresh")),
+        "fresh_count": _fresh_count,
+        "stale_count": _stale_count,
         "mode": "price_date_only",
     }
 
