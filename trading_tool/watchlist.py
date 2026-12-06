@@ -3005,17 +3005,20 @@ def get_watchlist_status(user_id=None, force: bool = False, is_admin: bool = Fal
     # 连续手动刷新 ≥2 次：对仍非最新日期的代码强制清缓存
     hard = bool(hard) or (bool(force) and force_streak >= 2)
     hard_purged = []
+    # 同一看板已有后台刷新时，复用该任务；不能再次逐只清 K 线/远端持久化缓存。
+    # 否则重复点击会在计算过程中删除正在更新的状态，并额外串行等待 Supabase。
+    refresh_in_progress = bool(cache and cache.get("refreshing"))
     # 盘后手动刷新：先清掉还不是收盘后抓取的代码，避免只提示不清缓存
-    if force and cache and isinstance(cache.get("data"), dict):
+    if force and cache and isinstance(cache.get("data"), dict) and not refresh_in_progress:
         try:
             hard_purged = _hard_purge_stale_symbols(cache["data"].get("stocks") or items)
         except Exception:
             hard_purged = []
-    if hard and cache and isinstance(cache.get("data"), dict):
+    if hard and cache and isinstance(cache.get("data"), dict) and not refresh_in_progress:
         hard_purged = _hard_purge_stale_symbols(cache["data"].get("stocks") or items)
         if not hard_purged:
             hard_purged = _hard_purge_stale_symbols(items)
-    elif hard:
+    elif hard and not refresh_in_progress:
         hard_purged = _hard_purge_stale_symbols(items)
 
     # 卡死看门狗：refreshing 过久且进度仍为 0，释放状态允许重开后台
