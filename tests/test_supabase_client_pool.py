@@ -33,7 +33,6 @@ def test_shared_httpx_client_is_lazy_and_singleton(monkeypatch):
 
 def test_user_clients_keep_jwt_state_separate_while_sharing_httpx(monkeypatch):
     shared_httpx = object()
-    created_clients = []
     received_options = []
 
     class FakeClientOptions:
@@ -59,9 +58,7 @@ def test_user_clients_keep_jwt_state_separate_while_sharing_httpx(monkeypatch):
         assert url == "https://example.supabase.co"
         assert key == "public-anon-key"
         received_options.append(options)
-        client = FakeClient()
-        created_clients.append(client)
-        return client
+        return FakeClient()
 
     monkeypatch.setattr(supabase_client, "create_client", fake_create_client)
     monkeypatch.setattr(supabase_client, "SUPABASE_URL", "https://example.supabase.co")
@@ -106,3 +103,32 @@ def test_older_supabase_sdk_falls_back_without_custom_httpx(monkeypatch):
     assert isinstance(client, FakeClient)
     assert len(received_options) == 1
     assert isinstance(received_options[0], LegacyClientOptions)
+
+
+def test_real_supabase_sdk_keeps_request_jwts_isolated_with_shared_httpx():
+    import httpx
+    from supabase import ClientOptions, create_client
+
+    observed_authorization = []
+
+    def capture_request(request):
+        observed_authorization.append(request.headers.get("Authorization"))
+        return httpx.Response(200, json=[])
+
+    shared_httpx = httpx.Client(transport=httpx.MockTransport(capture_request))
+    try:
+        options = ClientOptions(httpx_client=shared_httpx)
+        first = create_client("https://example.supabase.co", "public-anon-key", options=options)
+        second = create_client("https://example.supabase.co", "public-anon-key", options=options)
+
+        first.postgrest.auth("user-token-one")
+        second.postgrest.auth("user-token-two")
+        first.table("analysis_history").select("id").execute()
+        second.table("analysis_history").select("id").execute()
+
+        assert observed_authorization == [
+            "Bearer user-token-one",
+            "Bearer user-token-two",
+        ]
+    finally:
+        shared_httpx.close()
