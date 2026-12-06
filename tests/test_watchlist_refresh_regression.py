@@ -524,7 +524,13 @@ def test_manual_refresh_does_not_seed_stale_or_incomplete_status_rows():
 
 
 def test_append_action_log_skips_identical_same_day_persistence(monkeypatch):
-    import cache as cache_module
+    import sys
+
+    sys.path.insert(0, str(Path("trading_tool").resolve()))
+    try:
+        import cache as cache_module
+    finally:
+        sys.path.pop(0)
 
     existing = [{
         "date": "2026-12-04",
@@ -556,7 +562,13 @@ def test_append_action_log_skips_identical_same_day_persistence(monkeypatch):
 
 
 def test_append_action_log_persists_changed_same_day_action(monkeypatch):
-    import cache as cache_module
+    import sys
+
+    sys.path.insert(0, str(Path("trading_tool").resolve()))
+    try:
+        import cache as cache_module
+    finally:
+        sys.path.pop(0)
 
     existing = [{
         "date": "2026-12-04",
