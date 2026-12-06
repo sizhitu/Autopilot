@@ -7,7 +7,7 @@ FRONTEND = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").rea
 def test_successful_server_watchlist_is_authoritative_when_merging_rows():
     assert "function mergeWatchRows(incoming, previous, preserveMissing = true)" in FRONTEND
     assert "if (preserveMissing && !seen[code]) out.push(_lockFresherRow(s));" in FRONTEND
-    assert "mergeWatchRows(stocks, _lastWatchRows, false)" in FRONTEND
+    assert FRONTEND.count("mergeWatchRows(stocks, _lastWatchRows, false)") == 2
 
 
 def test_empty_supabase_watchlist_is_not_replaced_by_stale_local_symbols():
