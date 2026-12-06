@@ -2032,8 +2032,12 @@ def _patch_row_price_date(row: dict, code: str, name: str = "") -> dict:
 
 def verify_and_refresh_symbols(symbols_with_names: list) -> dict:
     """仅校验现价对应交易日是否最新；过旧则只补价/日期，不重算指标。"""
+    _verify_started = time.perf_counter()
     fixed = []
     details = []
+    _fresh_skipped = 0
+    _price_date_fetches = 0
+    _stale_after_fetch = 0
     for item in symbols_with_names or []:
         if isinstance(item, (list, tuple)):
             code, name = item[0], (item[1] if len(item) > 1 else item[0])
@@ -2051,13 +2055,15 @@ def verify_and_refresh_symbols(symbols_with_names: list) -> dict:
             before = dict(hit["data"])
         if before is None and isinstance(item, dict) and item.get("price") not in (None, "", "-"):
             before = dict(item)
-        # 已是最新交易日：原样返回，不打行情、不重算
+        # 保留原有 freshness 语义：必须是官方收盘数据且字段完整才可跳过修复。
         if before and _row_is_official_close(before, code) and not _row_incomplete(before):
             row = dict(before)
             row["data_source"] = row.get("data_source") or "already_fresh"
             row["pending"] = False
             ok = True
+            _fresh_skipped += 1
         else:
+            _price_date_fetches += 1
             base = dict(before) if before else {
                 "code": code, "name": name,
                 "market": "A股" if code.isdigit() else "美股",
@@ -2065,6 +2071,8 @@ def verify_and_refresh_symbols(symbols_with_names: list) -> dict:
             }
             row = _patch_row_price_date(base, code, name)
             ok = _row_is_date_fresh(row, code)
+            if not ok:
+                _stale_after_fetch += 1
             # 写回状态缓存：只合并价/日期字段，保留原有指标
             try:
                 merged = dict(base)
@@ -2085,12 +2093,21 @@ def verify_and_refresh_symbols(symbols_with_names: list) -> dict:
             "bar_stale": bool(row.get("bar_stale")),
         })
         fixed.append(row)
+    _fresh_count = sum(1 for d in details if d.get("fresh"))
+    _stale_count = len(details) - _fresh_count
+    print(
+        "watchlist_verify_fresh "
+        f"total={len(details)} fresh_skipped={_fresh_skipped} "
+        f"price_date_fetches={_price_date_fetches} stale_after_fetch={_stale_after_fetch} "
+        f"duration_ms={(time.perf_counter() - _verify_started) * 1000:.2f}",
+        flush=True,
+    )
     return {
         "success": True,
         "stocks": fixed,
         "details": details,
-        "fresh_count": sum(1 for d in details if d.get("fresh")),
-        "stale_count": sum(1 for d in details if not d.get("fresh")),
+        "fresh_count": _fresh_count,
+        "stale_count": _stale_count,
         "mode": "price_date_only",
     }
 
@@ -2844,15 +2861,16 @@ def _compute_watchlist(items: list = None, user_id: int = None, key=None,
         for _row in done_map.values():
             _source = str((_row or {}).get("data_source") or "unknown")
             _source_counts[_source] = _source_counts.get(_source, 0) + 1
-        logger.info(
-            "watchlist_refresh_batch total=%d workers=%d force_live=%s duration_ms=%.2f "
-            "worker_ms_median=%.2f worker_ms_p90=%.2f worker_ms_max=%.2f "
-            "queue_wait_ms_p90=%.2f failed=%d sources=%s",
-            total, _workers, bool(bust_status_cache),
-            (time.perf_counter() - _refresh_started) * 1000,
-            _percentile(_elapsed, 0.5), _percentile(_elapsed, 0.9),
-            max(_elapsed) if _elapsed else 0.0, _percentile(_queue_wait, 0.9),
-            _failed_count, _source_counts,
+        print(
+            "watchlist_refresh_batch "
+            f"total={total} workers={_workers} force_live={bool(bust_status_cache)} "
+            f"duration_ms={(time.perf_counter() - _refresh_started) * 1000:.2f} "
+            f"worker_ms_median={_percentile(_elapsed, 0.5):.2f} "
+            f"worker_ms_p90={_percentile(_elapsed, 0.9):.2f} "
+            f"worker_ms_max={max(_elapsed) if _elapsed else 0.0:.2f} "
+            f"queue_wait_ms_p90={_percentile(_queue_wait, 0.9):.2f} "
+            f"failed={_failed_count} sources={_source_counts}",
+            flush=True,
         )
     except Exception:
         pass
@@ -2988,17 +3006,20 @@ def get_watchlist_status(user_id=None, force: bool = False, is_admin: bool = Fal
     # 连续手动刷新 ≥2 次：对仍非最新日期的代码强制清缓存
     hard = bool(hard) or (bool(force) and force_streak >= 2)
     hard_purged = []
+    # 同一看板已有后台刷新时，复用该任务；不能再次逐只清 K 线/远端持久化缓存。
+    # 否则重复点击会在计算过程中删除正在更新的状态，并额外串行等待 Supabase。
+    refresh_in_progress = bool(cache and cache.get("refreshing"))
     # 盘后手动刷新：先清掉还不是收盘后抓取的代码，避免只提示不清缓存
-    if force and cache and isinstance(cache.get("data"), dict):
+    if force and cache and isinstance(cache.get("data"), dict) and not refresh_in_progress:
         try:
             hard_purged = _hard_purge_stale_symbols(cache["data"].get("stocks") or items)
         except Exception:
             hard_purged = []
-    if hard and cache and isinstance(cache.get("data"), dict):
+    if hard and cache and isinstance(cache.get("data"), dict) and not refresh_in_progress:
         hard_purged = _hard_purge_stale_symbols(cache["data"].get("stocks") or items)
         if not hard_purged:
             hard_purged = _hard_purge_stale_symbols(items)
-    elif hard:
+    elif hard and not refresh_in_progress:
         hard_purged = _hard_purge_stale_symbols(items)
 
     # 卡死看门狗：refreshing 过久且进度仍为 0，释放状态允许重开后台

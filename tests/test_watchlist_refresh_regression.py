@@ -434,12 +434,15 @@ def test_watchlist_refresh_batch_telemetry_is_aggregate_and_redacted():
     end = source.index("\ndef _background_refresh", start)
     body = source[start:end]
 
-    assert "watchlist_refresh_batch total=%d workers=%d force_live=%s duration_ms=%.2f" in body
+    assert "watchlist_refresh_batch " in body
+    assert "print(" in body
+    assert "flush=True" in body
     assert "worker_ms_median" in body
     assert "worker_ms_p90" in body
     assert "worker_ms_max" in body
     assert "queue_wait_ms_p90" in body
-    assert "sources=%s" in body
+    assert "sources={_source_counts}" in body
+    assert "logger.info(" not in body
     assert "_worker_timings.append((_elapsed_ms, _queue_wait_ms))" in body
     assert "logger.exception(\"[watchlist] 单只股票计算失败\")" in body
     assert "单只股票计算失败: %s" not in body
@@ -449,3 +452,28 @@ def test_watchlist_refresh_batch_telemetry_is_aggregate_and_redacted():
     background = source[background_start:background_end]
     assert "后台看板刷新任务失败 symbols=%s" in background
     assert "key=%s" not in background
+
+
+def test_verify_fresh_skips_redundant_price_fetch_for_current_bar_date():
+    source = Path("trading_tool/watchlist.py").read_text(encoding="utf-8")
+    start = source.index("def verify_and_refresh_symbols(")
+    end = source.index("\ndef _tag_stocks_date_freshness", start)
+    body = source[start:end]
+
+    # Preserve the existing strict official-close and complete-row requirement.
+    assert "if before and _row_is_official_close(before, code) and not _row_incomplete(before):" in body
+    assert "watchlist_verify_fresh " in body
+    assert "flush=True" in body
+    assert "_patch_row_price_date(base, code, name)" in body
+
+
+def test_watchlist_repeated_force_refresh_does_not_purge_during_active_refresh():
+    source = Path("trading_tool/watchlist.py").read_text(encoding="utf-8")
+    start = source.index("def get_watchlist_status(")
+    end = source.index("\ndef _warm_default_watchlist(", start)
+    body = source[start:end]
+
+    assert 'refresh_in_progress = bool(cache and cache.get("refreshing"))' in body
+    assert "and not refresh_in_progress" in body
+    assert "elif hard and not refresh_in_progress:" in body
+    assert "if c2 and c2.get('refreshing'):" in body
