@@ -19,7 +19,9 @@ Supabase 客户端封装
 未配置 SUPABASE_URL 时，using_supabase() 返回 False，db.py 自动回退 SQLite。
 """
 
+import atexit
 import os
+import threading
 from functools import lru_cache
 from typing import Optional
 
@@ -36,6 +38,41 @@ except Exception:  # pragma: no cover
     create_client = None
 
 
+# Supabase Client 仍按请求创建，确保每个用户拥有独立的 Authorization 头。
+# 只复用底层 HTTPX 连接池，避免每次请求重新创建连接池/TLS 状态。
+_SHARED_HTTPX_CLIENT = None
+_SHARED_HTTPX_CLIENT_LOCK = threading.Lock()
+
+
+def _new_httpx_client():
+    """创建共享的同步 HTTPX 连接池；延迟导入以兼容无 Supabase 的本地环境。"""
+    import httpx
+    return httpx.Client()
+
+
+def _get_shared_httpx_client():
+    """返回进程级 HTTPX 连接池。HTTPX Client 可安全地跨线程复用。"""
+    global _SHARED_HTTPX_CLIENT
+    if _SHARED_HTTPX_CLIENT is None:
+        with _SHARED_HTTPX_CLIENT_LOCK:
+            if _SHARED_HTTPX_CLIENT is None:
+                _SHARED_HTTPX_CLIENT = _new_httpx_client()
+    return _SHARED_HTTPX_CLIENT
+
+
+def _close_shared_httpx_client():
+    """进程退出时关闭共享连接池。"""
+    client = _SHARED_HTTPX_CLIENT
+    if client is not None:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+
+atexit.register(_close_shared_httpx_client)
+
+
 def using_supabase() -> bool:
     """是否已配置 Supabase（生产环境为 True）。"""
     return bool(SUPABASE_URL and (SUPABASE_ANON_KEY or SUPABASE_SERVICE_ROLE_KEY))
@@ -47,19 +84,24 @@ def get_jwt_secret() -> str:
 
 
 def _create_supabase(url: str, key: str) -> "Client":
-    """创建客户端；兼容新版 SDK，并抑制 timeout/verify 弃用告警。"""
+    """创建独立 Supabase 客户端，共享 HTTPX 连接池；兼容旧 SDK。"""
     import warnings
     opts = None
     try:
         from supabase import ClientOptions  # type: ignore
         try:
-            # 尽量不传已弃用的 timeout/verify，交给默认 httpx 客户端
-            opts = ClientOptions()
+            # supabase-py >= 2.16 支持注入自定义 HTTPX Client。
+            # 仅共享连接池，不共享 Supabase/PostgREST 客户端或用户 JWT 状态。
+            opts = ClientOptions(httpx_client=_get_shared_httpx_client())
         except TypeError:
+            # 旧版 SDK 不支持自定义 HTTPX Client，保留原有创建路径。
             try:
-                opts = ClientOptions(postgrest_client_timeout=20)
-            except Exception:
-                opts = None
+                opts = ClientOptions()
+            except TypeError:
+                try:
+                    opts = ClientOptions(postgrest_client_timeout=20)
+                except Exception:
+                    opts = None
         except Exception:
             opts = None
     except Exception:
@@ -93,8 +135,8 @@ def get_service_client() -> "Client":
 
 def get_user_client(access_token: str) -> "Client":
     """
-    用户态客户端：注入用户 access_token，PostgREST 据此应用 RLS。
-    注意：用 anon_key 建立连接，仅把用户 token 作为请求鉴权头。
+    用户态客户端：注入 access_token，PostgREST 据此应用 RLS。
+    每个请求创建独立 Supabase 客户端；只复用线程安全的 HTTPX 连接池。
     """
     if create_client is None:
         raise RuntimeError("supabase SDK 未安装")
@@ -103,7 +145,7 @@ def get_user_client(access_token: str) -> "Client":
     key = SUPABASE_ANON_KEY or SUPABASE_SERVICE_ROLE_KEY
     client = _create_supabase(SUPABASE_URL, key)
     if access_token:
-        # 让后续所有 PostgREST 请求携带用户 JWT，从而命中 RLS 策略
+        # 让当前请求的 PostgREST 客户端携带用户 JWT；不修改共享 HTTPX 客户端头。
         try:
             client.postgrest.auth(access_token)
         except Exception:
