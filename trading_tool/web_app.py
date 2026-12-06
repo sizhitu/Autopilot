@@ -2837,12 +2837,20 @@ async def get_profile(symbol: str = Query(..., description="股票代码")):
             finally:
                 worker.session.close()
 
-        # These metadata providers are independent best-effort lookups.
-        # Run them concurrently without blocking the ASGI event loop.
-        summary, industry = await asyncio.gather(
-            asyncio.to_thread(_load_profile_piece, "fetch_profile", "business_summary_provider"),
-            asyncio.to_thread(_load_profile_piece, "fetch_industry", "industry_provider"),
-        )
+        def _load_profile_metadata():
+            # Run independent providers concurrently, each with its own session.
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="profile-provider") as pool:
+                summary_future = pool.submit(
+                    _load_profile_piece, "fetch_profile", "business_summary_provider"
+                )
+                industry_future = pool.submit(
+                    _load_profile_piece, "fetch_industry", "industry_provider"
+                )
+                return summary_future.result(), industry_future.result()
+
+        # Keep the blocking provider work outside the ASGI event loop.
+        summary, industry = await asyncio.to_thread(_load_profile_metadata)
         _log_api_stage("profile", "metadata_total", _profile_started, trace_id=trace_id)
         return {"success": True, "symbol": symbol,
                 "business_summary": summary, "industry": industry}
