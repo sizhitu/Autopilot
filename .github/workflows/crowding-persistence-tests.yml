@@ -54,6 +54,7 @@ jobs:
         run: |
           python -m pytest tests/test_volume_convergence.py -q
           python -m pytest tests/test_market_temperature.py -q
+          python -m pytest tests/test_stock_advice_fetch_dedup.py -q
           python -m pytest tests/test_market_temperature_live.py -q
           PYTHONPATH=trading_tool python -m pytest tests/test_crowding.py -q -k "watchlist_restores_persisted_crowding or position_advice_persists_raw_short_metrics"
           python -m pytest tests/test_watchlist_refresh_regression.py -q
