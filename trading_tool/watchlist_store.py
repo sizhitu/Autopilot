@@ -15,6 +15,20 @@
 
 import db
 import supabase_client
+import os
+import time
+
+
+def _log_watchlist_stage(stage: str, started: float, rows: int = None, outcome: str = "ok") -> None:
+    """Opt-in storage timing; logs no user, symbol, or token identifiers."""
+    if (os.getenv("API_PERF_LOGGING") or "").strip().lower() not in ("1", "true", "yes", "on"):
+        return
+    suffix = f" rows={int(rows)}" if rows is not None else ""
+    print(
+        f"storage_stage component=watchlist stage={stage} outcome={outcome} "
+        f"duration_ms={(time.perf_counter() - started) * 1000:.2f}{suffix}",
+        flush=True,
+    )
 
 
 def _client(access_token: str = None):
@@ -117,7 +131,21 @@ def _sql_set_note(uid: str, symbol: str, note: str) -> None:
 # ---------------------------------------------------------------------------
 def get_all(uid: str, access_token: str = None) -> list:
     if supabase_client.using_supabase():
-        return _sb_get_all(uid, _client(access_token))
+        _client_started = time.perf_counter()
+        try:
+            client = _client(access_token)
+        except Exception as exc:
+            _log_watchlist_stage("client_init", _client_started, outcome=f"error_{type(exc).__name__}")
+            raise
+        _log_watchlist_stage("client_init", _client_started)
+        _read_started = time.perf_counter()
+        try:
+            rows = _sb_get_all(uid, client)
+        except Exception as exc:
+            _log_watchlist_stage("supabase_read", _read_started, outcome=f"error_{type(exc).__name__}")
+            raise
+        _log_watchlist_stage("supabase_read", _read_started, rows=len(rows))
+        return rows
     return _sql_get_all(uid)
 
 
