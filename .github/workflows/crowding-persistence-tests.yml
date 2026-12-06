@@ -23,6 +23,7 @@ on:
       - "tests/test_fibonacci_history.py"
       - "tests/test_fibonacci_swing.py"
       - "tests/test_quote_performance.py"
+      - "tests/test_stock_advice_fetch_dedup.py"
       - "tests/test_api_performance_observability.py"
       - "tests/test_profile_metadata_cache.py"
       - "supabase/migrations/0008_crowding_persistence.sql"
