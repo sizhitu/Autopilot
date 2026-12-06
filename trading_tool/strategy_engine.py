@@ -987,11 +987,11 @@ class FujimotoStrategy:
             if _profile_enabled:
                 _profile["trend_context_ms"] += (time.perf_counter() - _profile_stage_started) * 1000
                 _profile_stage_started = time.perf_counter()
-            bullish, _, _, _ = self._calc_fibonacci(prefix, lookback=lookback, _swing=swing)
+            bullish, _, _, _ = self._calc_fibonacci(prefix, lookback=lookback, _swing=swing or {})
             if _profile_enabled:
                 _profile["bullish_ms"] += (time.perf_counter() - _profile_stage_started) * 1000
                 _profile_stage_started = time.perf_counter()
-            bearish, _, _, _ = self._calc_fibonacci_bearish(prefix, lookback=lookback, _swing=swing)
+            bearish, _, _, _ = self._calc_fibonacci_bearish(prefix, lookback=lookback, _swing=swing or {})
             if _profile_enabled:
                 _profile["bearish_ms"] += (time.perf_counter() - _profile_stage_started) * 1000
             for side, levels in (("bullish", bullish), ("bearish", bearish)):
