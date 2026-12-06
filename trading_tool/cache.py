@@ -28,6 +28,18 @@ import requests
 
 import supabase_client
 
+
+def _log_storage_stage(component: str, stage: str, started: float, rows: int = None) -> None:
+    """Opt-in storage timing; logs no symbols, keys, or user identifiers."""
+    if (os.getenv("API_PERF_LOGGING") or "").strip().lower() not in ("1", "true", "yes", "on"):
+        return
+    suffix = f" rows={int(rows)}" if rows is not None else ""
+    print(
+        f"storage_stage component={component} stage={stage} "
+        f"duration_ms={(time.perf_counter() - started) * 1000:.2f}{suffix}",
+        flush=True,
+    )
+
 UPSTASH_URL = os.getenv("UPSTASH_REDIS_REST_URL", "").strip()
 UPSTASH_TOKEN = os.getenv("UPSTASH_REDIS_REST_TOKEN", "").strip()
 
@@ -422,10 +434,14 @@ def _pos_advice_from_db(symbol: str) -> list:
 
 def get_position_advice(symbol: str) -> list:
     key = f"posadvice:{str(symbol or '').upper()}"
+    _cache_read_started = time.perf_counter()
     raw = get_json(key)
+    _log_storage_stage("position_advice", "cache_read", _cache_read_started)
     cached = raw.get("rows", []) if isinstance(raw, dict) else raw if isinstance(raw, list) else []
     # Supabase 是持久主存储；不能让旧的/不完整热缓存遮住数据库中的完整历史。
+    _db_read_started = time.perf_counter()
     db_rows = _pos_advice_from_db(symbol)
+    _log_storage_stage("position_advice", "database_read", _db_read_started, rows=len(db_rows))
     if db_rows:
         merged = {}
         for row in cached if isinstance(cached, list) else []:
@@ -440,7 +456,9 @@ def get_position_advice(symbol: str) -> list:
                     merged[day] = {**merged.get(day, {}), **{k: v for k, v in row.items() if v is not None}}
         rows = sorted(merged.values(), key=lambda r: str(r.get("bar_date") or r.get("date") or ""), reverse=True)[:200]
         try:
+            _cache_write_started = time.perf_counter()
             set_json(key, {"rows": rows}, POS_ADVICE_TTL)
+            _log_storage_stage("position_advice", "cache_write", _cache_write_started, rows=len(rows))
         except Exception:
             pass
         return rows
@@ -463,7 +481,9 @@ def append_position_advice(symbol: str, row: dict) -> None:
                 continue
     # 写入路径只读热缓存，避免看板每只股票都先 SELECT 一次 Supabase；
     # 持久历史由 get_position_advice() 在读取时与数据库合并。
+    _cache_read_started = time.perf_counter()
     raw_cached = get_json(f"posadvice:{sym}")
+    _log_storage_stage("position_advice", "write_path_cache_read", _cache_read_started)
     cached_rows = raw_cached.get("rows", []) if isinstance(raw_cached, dict) else raw_cached if isinstance(raw_cached, list) else []
     existing = [r for r in cached_rows if isinstance(r, dict)]
     # 同一天覆盖
@@ -503,10 +523,14 @@ def append_position_advice(symbol: str, row: dict) -> None:
     existing.insert(0, new_row)
     existing = existing[:200]
     try:
+        _cache_write_started = time.perf_counter()
         set_json(f"posadvice:{sym}", {"rows": existing}, POS_ADVICE_TTL)
+        _log_storage_stage("position_advice", "cache_write", _cache_write_started, rows=len(existing))
     except Exception:
         pass
     # 双写 Supabase
+    _db_write_started = time.perf_counter()
+    _db_write_outcome = "ok"
     try:
         import supabase_client
         if supabase_client.using_supabase():
@@ -514,4 +538,6 @@ def append_position_advice(symbol: str, row: dict) -> None:
             db_row = {k: v for k, v in new_row.items() if k != "symbol" or v}
             client.table("position_advice_logs").upsert(db_row, on_conflict="symbol,bar_date").execute()
     except Exception:
-        pass
+        _db_write_outcome = "error"
+    finally:
+        _log_storage_stage("position_advice", f"database_write_{_db_write_outcome}", _db_write_started)

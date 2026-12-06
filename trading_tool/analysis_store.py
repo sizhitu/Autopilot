@@ -19,6 +19,20 @@ from datetime import datetime
 
 import db
 import supabase_client
+import os
+import time
+
+
+def _log_history_stage(stage: str, started: float, rows: int = None) -> None:
+    """Opt-in history-storage timing; logs no user or symbol identifiers."""
+    if (os.getenv("API_PERF_LOGGING") or "").strip().lower() not in ("1", "true", "yes", "on"):
+        return
+    suffix = f" rows={int(rows)}" if rows is not None else ""
+    print(
+        f"storage_stage component=analysis_history stage={stage} "
+        f"duration_ms={(time.perf_counter() - started) * 1000:.2f}{suffix}",
+        flush=True,
+    )
 
 
 _logger = logging.getLogger("analysis_store")
@@ -53,7 +67,10 @@ def _sb_list(uid: str, symbol: str, limit: int, offset: int, client) -> list:
          .limit(limit).offset(offset))
     if symbol:
         q = q.eq("symbol", symbol.upper())
-    return q.execute().data or []
+    _started = time.perf_counter()
+    rows = q.execute().data or []
+    _log_history_stage("supabase_read", _started, rows=len(rows))
+    return rows
 
 
 # ---------------------------------------------------------------------------
@@ -72,6 +89,7 @@ def _sql_add(uid: str, symbol: str, name: str, result: dict) -> None:
 
 
 def _sql_list(uid: str, symbol: str, limit: int, offset: int) -> list:
+    _started = time.perf_counter()
     conn = db.get_conn()
     with db.db_lock():
         if symbol:
@@ -86,6 +104,7 @@ def _sql_list(uid: str, symbol: str, limit: int, offset: int) -> list:
                 "WHERE user_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?",
                 (uid, limit, offset),
             ).fetchall()
+    _log_history_stage("sqlite_read", _started, rows=len(rows))
     out = []
     for r in rows:
         d = dict(r)
