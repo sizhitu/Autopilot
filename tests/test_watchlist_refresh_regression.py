@@ -425,3 +425,27 @@ def test_watchlist_force_refresh_reuses_an_active_background_task():
     assert "if start_refresh:" in body
     assert "stuck = bool(c2 and c2.get('refreshing') and force)" not in body
     assert "c2['refreshing'] = False" not in body
+
+
+
+def test_watchlist_refresh_batch_telemetry_is_aggregate_and_redacted():
+    source = Path("trading_tool/watchlist.py").read_text(encoding="utf-8")
+    start = source.index("def _compute_watchlist(")
+    end = source.index("\ndef _background_refresh", start)
+    body = source[start:end]
+
+    assert "watchlist_refresh_batch total=%d workers=%d force_live=%s duration_ms=%.2f" in body
+    assert "worker_ms_median" in body
+    assert "worker_ms_p90" in body
+    assert "worker_ms_max" in body
+    assert "queue_wait_ms_p90" in body
+    assert "sources=%s" in body
+    assert "_worker_timings.append((_elapsed_ms, _queue_wait_ms))" in body
+    assert "logger.exception(\"[watchlist] 单只股票计算失败\")" in body
+    assert "单只股票计算失败: %s" not in body
+
+    background_start = source.index("def _background_refresh(")
+    background_end = source.index("\ndef get_watchlist_status", background_start)
+    background = source[background_start:background_end]
+    assert "后台看板刷新任务失败 symbols=%s" in background
+    assert "key=%s" not in background
