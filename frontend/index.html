@@ -5732,8 +5732,11 @@ function renderWatchlist(stocks) {
     const strategyLabel = strategySyn
       ? (strategySyn.level === 'buy' ? '可关注买入' : (strategySyn.level === 'sell' ? '关注减仓' : '观望'))
       : '待更新';
+    const strategyStrengthText = strategySyn && strategySyn.strength >= 1 && (strategySyn.level !== 'wait' || /偏多/.test(strategySyn.text || ''))
+      ? ' ·' + strategySyn.strength
+      : '';
     const strategyColor = s.bar_stale ? 'var(--orange)' : (strategySyn && strategySyn.level === 'buy' ? 'var(--red)' : (strategySyn && strategySyn.level === 'sell' ? 'var(--green)' : 'var(--gold)'));
-    const strategyAdviceHtml = `<span class="wl-strategy-advice" style="color:${strategyColor};" title="${escapeAttr(strategySyn ? strategySyn.text : '分析页策略结果尚未同步到看板')} ">最终：${strategyLabel}${s.bar_stale ? ' ·延迟' : ''}</span>`;
+    const strategyAdviceHtml = `<span class="wl-strategy-advice" style="color:${strategyColor};" title="${escapeAttr(strategySyn ? strategySyn.text : '分析页策略结果尚未同步到看板')} ">最终：${strategyLabel}${strategyStrengthText}${s.bar_stale ? ' ·延迟' : ''}</span>`;
     const combinedActionTip = [actionTip, strategySyn ? ('分析页最终建议：' + strategySyn.text) : '分析页最终建议待更新'].join(' · ');
     const _ntc = st => st === 'complete' ? 'var(--gold)' : (st === 'completing' ? 'var(--orange)' : 'var(--text-dim)');
     const _dTxt = escapeHtml(s.nine_turn_daily || '');
