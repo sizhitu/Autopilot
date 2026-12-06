@@ -40,11 +40,13 @@ def _log_storage_stage(component: str, stage: str, started: float, rows: int = N
         flush=True,
     )
 
-def _log_cache_io_stage(backend: str, operation: str, stage: str, started: float, outcome: str = "ok", status_code: int = None) -> None:
+def _log_cache_io_stage(backend: str, operation: str, stage: str, started: float, outcome: str = "ok", status_code: int = None, rows: int = None) -> None:
     """Sanitized cache backend timing; never logs cache keys, values, or credentials."""
     if (os.getenv("API_PERF_LOGGING") or "").strip().lower() not in ("1", "true", "yes", "on"):
         return
     suffix = f" status_code={int(status_code)}" if status_code is not None else ""
+    if rows is not None:
+        suffix += f" rows={int(rows)}"
     print(
         f"cache_io component=cache backend={backend} operation={operation} stage={stage} "
         f"outcome={outcome} duration_ms={(time.perf_counter() - started) * 1000:.2f}{suffix}",
@@ -162,7 +164,7 @@ def get_json(key: str) -> Optional[dict]:
         except Exception as exc:
             _log_cache_io_stage(b, "read", "database_query", _query_started, outcome=f"error_{type(exc).__name__}")
             return None
-        _log_cache_io_stage(b, "read", "database_query", _query_started, status_code=len(data or []))
+        _log_cache_io_stage(b, "read", "database_query", _query_started, rows=len(data or []))
         if not data:
             return None
         expires = data[0].get("expires_at")
