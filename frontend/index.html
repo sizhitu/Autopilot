@@ -5197,7 +5197,7 @@ async function _loadWatchlistBody(forceRefresh) {
           });
         }
         watchNotes = {};
-        stocks = mergeWatchRows(stocks, _lastWatchRows);
+        stocks = mergeWatchRows(stocks, _lastWatchRows, false);
         _lastWatchRows = stocks.slice();
         _lastWatchSig = _watchRowsSig(stocks);
         setDemoBanner(true);
@@ -5447,7 +5447,7 @@ async function _loadWatchlistBody(forceRefresh) {
 
     // 全部就绪：合并 → 展示 → 后台二次校验最新交易日
     setWatchUpdatedLabel(json);
-    let merged = mergeWatchRows(stocks, _lastWatchRows);
+    let merged = mergeWatchRows(stocks, _lastWatchRows, false);
     renderWatchlistSummary(json.summary || {});
     renderWatchlist(merged);
     try { leaveSnapshotMode(); } catch (eBan) {}
@@ -6050,7 +6050,7 @@ async function _fetchFibHistoryWithRetry(path) {
     } catch (e) {
       lastError = e;
       const message = String((e && e.message) || e || '');
-      const retryable = /\\bHTTP 5\\d\\d\\b/i.test(message)
+      const retryable = /\bHTTP 5\d\d\b/i.test(message)
         || /failed to fetch|networkerror|load failed|timed? ?out|timeout/i.test(message);
       if (!retryable || attempt > 0 || (e && e.name === 'AbortError')) throw e;
       await new Promise(resolve => setTimeout(resolve, 450));
