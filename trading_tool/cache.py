@@ -605,7 +605,8 @@ def append_position_advice(symbol: str, row: dict) -> None:
     _log_storage_stage("position_advice", "write_path_cache_read", _cache_read_started)
     cached_rows = raw_cached.get("rows", []) if isinstance(raw_cached, dict) else raw_cached if isinstance(raw_cached, list) else []
     existing = [r for r in cached_rows if isinstance(r, dict)]
-    # 同一天覆盖
+    # 同一天完全相同的数据不重复写缓存或 Supabase。
+    same_day = next((r for r in existing if str(r.get("bar_date") or r.get("date") or "")[:10] == day), None)
     existing = [r for r in existing if str(r.get("bar_date") or r.get("date") or "")[:10] != day]
     new_row = {
         "symbol": sym,
@@ -639,6 +640,11 @@ def append_position_advice(symbol: str, row: dict) -> None:
         "listing_exchange": row.get("listing_exchange"),
         "quality_status": row.get("quality_status") or "valid",
     }
+    if same_day:
+        comparable = {k: v for k, v in same_day.items() if k != "updated_at"}
+        candidate = {k: v for k, v in new_row.items() if k != "updated_at"}
+        if comparable == candidate:
+            return
     existing.insert(0, new_row)
     existing = existing[:200]
     try:

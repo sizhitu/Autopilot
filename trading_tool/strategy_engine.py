@@ -776,7 +776,7 @@ class FujimotoStrategy:
             return tested, True, signal, parsed.strftime("%Y-%m-%d")
         return tested, False, "", None
 
-    def _calc_fibonacci(self, df: pd.DataFrame, lookback: int = 60) -> tuple:
+    def _calc_fibonacci(self, df: pd.DataFrame, lookback: int = 60, _swing: Optional[dict] = None) -> tuple:
         """
         计算斐波那契回撤与扩展位
         返回: (fib_levels列表, swing_high, swing_low)
@@ -784,7 +784,7 @@ class FujimotoStrategy:
         recent = df.tail(lookback) if len(df) >= lookback else df
         window_high = float(recent["high"].max())
         window_low = float(recent["low"].min())
-        swing = self._detect_valid_fib_swing(df, lookback=max(lookback, 120))
+        swing = _swing if _swing is not None else self._detect_valid_fib_swing(df, lookback=max(lookback, 120))
         if (not swing or swing["direction"] != "bullish"
                 or not self._is_fib_swing_fresh(df, swing)):
             return [], window_high, window_low, []
@@ -823,7 +823,7 @@ class FujimotoStrategy:
 
         return fib_levels, swing_high, swing_low, target_prices
 
-    def _calc_fibonacci_bearish(self, df: pd.DataFrame, lookback: int = 60) -> tuple:
+    def _calc_fibonacci_bearish(self, df: pd.DataFrame, lookback: int = 60, _swing: Optional[dict] = None) -> tuple:
         """
         下跌侧斐波那契反弹受阻参考信号。
         与上涨侧 _calc_fibonacci 使用相同的回看窗口、Fib 比例、1%触及区间、
@@ -834,7 +834,7 @@ class FujimotoStrategy:
         recent = df.tail(lookback) if len(df) >= lookback else df
         window_high = float(recent["high"].max())
         window_low = float(recent["low"].min())
-        swing = self._detect_valid_fib_swing(df, lookback=max(lookback, 120))
+        swing = _swing if _swing is not None else self._detect_valid_fib_swing(df, lookback=max(lookback, 120))
         if (not swing or swing["direction"] != "bearish"
                 or not self._is_fib_swing_fresh(df, swing)):
             return [], window_high, window_low, []
@@ -987,11 +987,21 @@ class FujimotoStrategy:
             if _profile_enabled:
                 _profile["trend_context_ms"] += (time.perf_counter() - _profile_stage_started) * 1000
                 _profile_stage_started = time.perf_counter()
-            bullish, _, _, _ = self._calc_fibonacci(prefix, lookback=lookback)
+            try:
+                bullish, _, _, _ = self._calc_fibonacci(prefix, lookback=lookback, _swing=swing or {})
+            except TypeError as exc:
+                if "_swing" not in str(exc):
+                    raise
+                bullish, _, _, _ = self._calc_fibonacci(prefix, lookback=lookback)
             if _profile_enabled:
                 _profile["bullish_ms"] += (time.perf_counter() - _profile_stage_started) * 1000
                 _profile_stage_started = time.perf_counter()
-            bearish, _, _, _ = self._calc_fibonacci_bearish(prefix, lookback=lookback)
+            try:
+                bearish, _, _, _ = self._calc_fibonacci_bearish(prefix, lookback=lookback, _swing=swing or {})
+            except TypeError as exc:
+                if "_swing" not in str(exc):
+                    raise
+                bearish, _, _, _ = self._calc_fibonacci_bearish(prefix, lookback=lookback)
             if _profile_enabled:
                 _profile["bearish_ms"] += (time.perf_counter() - _profile_stage_started) * 1000
             for side, levels in (("bullish", bullish), ("bearish", bearish)):
