@@ -349,6 +349,9 @@ def test_watchlist_shows_analysis_final_advice_without_replacing_original_action
     assert 'status.strategy_action = str(result.action or "")' in watchlist
     assert "dict(result.layers_consistent)" in watchlist
     assert "status.strategy_nine_turn = dict(nt)" in watchlist
+    status_start = watchlist.index("def get_stock_status(")
+    status_end = watchlist.find("\\ndef ", status_start + 5)
+    assert "status.strategy_signal = nt_signal" in watchlist[status_start:status_end]
 
     # The same strategy inputs are serialized and passed to the same decision function as analysis detail.
     for field in ("strategy_signal", "strategy_action", "strategy_layers", "strategy_nine_turn"):
