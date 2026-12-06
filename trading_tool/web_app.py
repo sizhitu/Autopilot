@@ -184,9 +184,12 @@ async def api_performance_metrics(request: Request, call_next):
         route = request.scope.get("route")
         route_template = getattr(route, "path", "unmatched")
         duration_ms = (time.perf_counter() - started) * 1000
-        logging.getLogger("autopilot.performance").info(
-            "api_request method=%s route=%s status=%s duration_ms=%.2f",
-            request.method, route_template, status_code, duration_ms,
+        # Print directly to stdout: Render captures stdout, while the root
+        # Python logger may filter INFO messages before they reach its handlers.
+        print(
+            "api_request method=%s route=%s status=%s duration_ms=%.2f"
+            % (request.method, route_template, status_code, duration_ms),
+            flush=True,
         )
 
 
