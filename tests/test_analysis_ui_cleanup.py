@@ -32,8 +32,8 @@ def test_analysis_page_removes_low_use_backtest_and_sample_ui():
     assert "/api/backtest" not in html
 
     analysis_js = html[
-        html.indexOf("// === 真实标的分析 ==="):
-        html.indexOf("// 分析工具默认真实标的")
+        html.index("// === 真实标的分析 ==="):
+        html.index("// 分析工具默认真实标的")
     ]
     assert "if (!currentSymbol)" in analysis_js
     assert "请先搜索并选择股票代码" in analysis_js
