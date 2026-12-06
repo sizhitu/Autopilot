@@ -1085,11 +1085,6 @@ class FujimotoStrategy:
         current_swing = self._detect_valid_fib_swing(df, lookback=max(lookback, 120))
         self._annotate_fibonacci_current_validity(df, result, current_swing)
 
-        sorted_result = sorted(
-            result,
-            key=lambda item: (item["signal_date"], item["side"], item["level"]),
-            reverse=True,
-        )
         if _profile_enabled:
             _postprocess_ms = (time.perf_counter() - _profile_total_started) * 1000 - sum(
                 _profile[key] for key in (
@@ -1109,7 +1104,11 @@ class FujimotoStrategy:
                 f"postprocess_ms={max(0.0, _postprocess_ms):.2f}",
                 flush=True,
             )
-        return sorted_result
+        return sorted(
+            result,
+            key=lambda item: (item["signal_date"], item["side"], item["level"]),
+            reverse=True,
+        )
 
     def _find_fib_buy_point(self, fib_levels: list, close: float) -> Optional[FibLevel]:
         """Select the newest current confirmation, then the nearest tested level."""
