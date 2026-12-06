@@ -3699,7 +3699,7 @@ def _fetch_for_advice(symbol: str):
         if df is not None and len(df) >= 30:
             return df
     except Exception:
-        pass
+        _log_api_stage("stock_advice", "history_fetch_300", _fetch_started, outcome="error")
     # 3) 再试一次更短窗口
     _retry_started = time.perf_counter()
     try:
@@ -3710,7 +3710,7 @@ def _fetch_for_advice(symbol: str):
         if df is not None and len(df) >= 30:
             return df
     except Exception:
-        pass
+        _log_api_stage("stock_advice", "history_fetch_120_retry", _retry_started, outcome="error")
     return None
 
 
