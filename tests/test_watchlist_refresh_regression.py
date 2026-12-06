@@ -449,3 +449,16 @@ def test_watchlist_refresh_batch_telemetry_is_aggregate_and_redacted():
     background = source[background_start:background_end]
     assert "后台看板刷新任务失败 symbols=%s" in background
     assert "key=%s" not in background
+
+
+def test_verify_fresh_skips_redundant_price_fetch_for_current_bar_date():
+    source = Path("trading_tool/watchlist.py").read_text(encoding="utf-8")
+    start = source.index("def verify_and_refresh_symbols(")
+    end = source.index("\\ndef _tag_stocks_date_freshness", start)
+    body = source[start:end]
+
+    # The endpoint promises date freshness, not a second official-close fetch.
+    assert "if before and _row_price_date_fresh(before, code):" in body
+    assert "_row_is_official_close(before, code)" not in body
+    assert "watchlist_verify_fresh total=%d fresh_skipped=%d price_date_fetches=%d" in body
+    assert "_patch_row_price_date(base, code, name)" in body
