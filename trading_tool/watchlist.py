@@ -1991,23 +1991,24 @@ def _patch_row_price_date(row: dict, code: str, name: str = "") -> dict:
     mkt = "cn" if str(code).isdigit() or str(code).upper()[:2] in ("SH", "SZ", "BJ") else "us"
     df = None
     last_d = None
+    # Symbol invalidation is case-insensitive; one purge is sufficient.
+    # A 30-day window already contains enough bars for price/date validation.
+    # Retry with 60 days only when the provider returned no usable frame;
+    # a stale latest date is not fixed by requesting a longer historical window.
+    try:
+        invalidate_kline_cache(code)
+    except Exception:
+        pass
     for days in (30, 60):
-        try:
-            invalidate_kline_cache(code)
-            invalidate_kline_cache(str(code).upper())
-        except Exception:
-            pass
         try:
             df = fetcher.fetch(code, days)
         except Exception:
             df = None
-        if df is None or len(df) < 2:
-            _time.sleep(0.15)
-            continue
-        last_d = _df_last_date(df)
-        if last_d is not None and not _bar_is_stale(last_d, market=mkt):
+        if df is not None and len(df) >= 2:
+            last_d = _df_last_date(df)
             break
-        _time.sleep(0.15)
+        if days == 30:
+            _time.sleep(0.15)
     if df is None or len(df) < 1:
         out["data_source"] = "price_fetch_fail"
         return out
