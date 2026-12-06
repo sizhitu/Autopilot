@@ -1,0 +1,33 @@
+name: Supabase HTTPX pool regression tests
+
+on:
+  pull_request:
+    paths:
+      - "trading_tool/supabase_client.py"
+      - "tests/test_supabase_client_pool.py"
+      - ".github/workflows/supabase-client-pool-tests.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "trading_tool/supabase_client.py"
+      - "tests/test_supabase_client_pool.py"
+      - ".github/workflows/supabase-client-pool-tests.yml"
+
+jobs:
+  supabase-client-pool:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "supabase>=2.16,<3" pytest
+      - name: Compile changed module
+        run: python -m py_compile trading_tool/supabase_client.py
+      - name: Test pool reuse and per-user authorization isolation
+        run: python -m pytest tests/test_supabase_client_pool.py -q -ra
