@@ -454,7 +454,7 @@ def test_watchlist_refresh_batch_telemetry_is_aggregate_and_redacted():
 def test_verify_fresh_skips_redundant_price_fetch_for_current_bar_date():
     source = Path("trading_tool/watchlist.py").read_text(encoding="utf-8")
     start = source.index("def verify_and_refresh_symbols(")
-    end = source.index("\\ndef _tag_stocks_date_freshness", start)
+    end = source.index("\ndef _tag_stocks_date_freshness", start)
     body = source[start:end]
 
     # The endpoint promises date freshness, not a second official-close fetch.
