@@ -74,3 +74,7 @@ def test_slow_sync_io_in_api_routes_is_offloaded_from_event_loop():
     for name in ("get_profile", "get_history", "_get_quote_unlocked"):
         body = ast.get_source_segment(source, functions[name])
         assert "asyncio.to_thread" in body, name
+
+    profile_body = ast.get_source_segment(source, functions["get_profile"])
+    assert "asyncio.gather" in profile_body
+    assert "type(fetcher)()" in profile_body
