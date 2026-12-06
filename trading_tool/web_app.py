@@ -2095,7 +2095,11 @@ async def get_watchlist(refresh: bool = False, hard: bool = False,
         if user_id:
             _watchlist_read_started = time.perf_counter()
             try:
-                items = await asyncio.to_thread(watchlist_store.get_all, user_id, token or None)
+                def _read_watchlist_items():
+                    _log_api_stage("watchlist", "user_list_worker_queue_wait", _watchlist_read_started)
+                    return watchlist_store.get_all(user_id, token or None)
+
+                items = await asyncio.to_thread(_read_watchlist_items)
                 _log_api_stage(
                     "watchlist", "user_list_read", _watchlist_read_started,
                     outcome="empty" if not items else "ok", rows=len(items or []),
@@ -2547,11 +2551,14 @@ async def get_history(user: dict = Depends(auth.get_current_user),
     """返回当前用户的分析历史（按时间倒序）。需登录。"""
     _history_read_started = time.perf_counter()
     try:
-        rows = await asyncio.to_thread(
-            analysis_store.list_for_user,
-            user["id"], symbol=symbol, limit=limit, offset=offset,
-            access_token=_bearer(authorization),
-        )
+        def _read_analysis_history():
+            _log_api_stage("history", "worker_queue_wait", _history_read_started)
+            return analysis_store.list_for_user(
+                user["id"], symbol=symbol, limit=limit, offset=offset,
+                access_token=_bearer(authorization),
+            )
+
+        rows = await asyncio.to_thread(_read_analysis_history)
     except Exception as exc:
         _log_api_stage(
             "history", "analysis_history_read", _history_read_started,
