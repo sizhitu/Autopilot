@@ -2861,15 +2861,16 @@ def _compute_watchlist(items: list = None, user_id: int = None, key=None,
         for _row in done_map.values():
             _source = str((_row or {}).get("data_source") or "unknown")
             _source_counts[_source] = _source_counts.get(_source, 0) + 1
-        logger.info(
-            "watchlist_refresh_batch total=%d workers=%d force_live=%s duration_ms=%.2f "
-            "worker_ms_median=%.2f worker_ms_p90=%.2f worker_ms_max=%.2f "
-            "queue_wait_ms_p90=%.2f failed=%d sources=%s",
-            total, _workers, bool(bust_status_cache),
-            (time.perf_counter() - _refresh_started) * 1000,
-            _percentile(_elapsed, 0.5), _percentile(_elapsed, 0.9),
-            max(_elapsed) if _elapsed else 0.0, _percentile(_queue_wait, 0.9),
-            _failed_count, _source_counts,
+        print(
+            "watchlist_refresh_batch "
+            f"total={total} workers={_workers} force_live={bool(bust_status_cache)} "
+            f"duration_ms={(time.perf_counter() - _refresh_started) * 1000:.2f} "
+            f"worker_ms_median={_percentile(_elapsed, 0.5):.2f} "
+            f"worker_ms_p90={_percentile(_elapsed, 0.9):.2f} "
+            f"worker_ms_max={max(_elapsed) if _elapsed else 0.0:.2f} "
+            f"queue_wait_ms_p90={_percentile(_queue_wait, 0.9):.2f} "
+            f"failed={_failed_count} sources={_source_counts}",
+            flush=True,
         )
     except Exception:
         pass
