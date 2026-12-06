@@ -368,6 +368,10 @@ def test_watchlist_shows_analysis_final_advice_without_replacing_original_action
     assert "const strengthHtml = (actionText !== '观望' && actStr >= 1)" in html
     assert "const strategyStrengthText = strategySyn && strategySyn.strength >= 1" in html
     assert "最终：${strategyLabel}" in html
+    assert 'wl-head-primary">信号校验' in html
+    assert '<span class="wl-board-signal"><span style="color:${actionColor};">' in html
+    assert html.index('<span class="wl-board-signal">') < html.index("${strategyAdviceHtml}</td>")
+    assert "#watchlistTable td:nth-child(7) .wl-strategy-advice" in html
 
 
 def test_legacy_watchlist_cache_is_recomputed_until_strategy_advice_exists():
