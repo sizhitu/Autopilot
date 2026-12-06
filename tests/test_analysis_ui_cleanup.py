@@ -142,7 +142,7 @@ def test_fibonacci_history_keeps_two_sections_and_shows_wave_range_under_price()
     assert "' + waveLow.toFixed(2) + '–' + waveHigh.toFixed(2)" in history_loader
     assert '<span>价格 / 波段区间</span>' in history_loader
     assert "esc(ev.price) + waveRangeHTML" in history_loader
-    assert "apiJSON('/api/history?symbol=' + symbol + '&limit=5')" in history_loader
+    assert "_fetchFibHistoryWithRetry('/api/history?symbol=' + symbol + '&limit=5')" in history_loader
     assert "forward_5d_return_pct" in history_loader
 
     # Historical event payloads already carry the wave endpoints from the signal date.

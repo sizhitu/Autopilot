@@ -1974,7 +1974,7 @@ async function api(path, opts = {}) {
   }
 }
 // 取 JSON（带容错）：401 时先刷新 token 重试一次，避免误踢登录
-async function apiJSON(path, opts = {}, _retried = false) {
+async function apiJSON(path, opts = {}, _retried = false, _quiet = false) {
   try {
     // 写操作前尽量用最新 token
     if (!_retried && opts && opts.method && String(opts.method).toUpperCase() !== 'GET') {
@@ -1986,7 +1986,7 @@ async function apiJSON(path, opts = {}, _retried = false) {
     if (res.status === 401) {
       if (!_retried) {
         const ok = await ensureFreshToken();
-        if (ok) return apiJSON(path, opts, true);
+        if (ok) return apiJSON(path, opts, true, _quiet);
       }
       // 不再自动 doLogout：前端可能仍有有效 supabase 会话，误踢体验极差
       // 仅提示用户重新登录；保留 currentUser，由用户自行点退出或重新登录
@@ -2015,7 +2015,7 @@ async function apiJSON(path, opts = {}, _retried = false) {
     if (!String(e.message).includes('HTTP') && !String(e.message).includes('限流')
         && !String(e.message).includes('频繁') && !String(e.message).includes('登录')
         && !String(e.message).includes('401') && !String(e.message).includes('令牌'))
-      showToast('网络异常，请稍后重试: ' + e.message);
+      if (!_quiet) showToast('网络异常，请稍后重试: ' + e.message);
     throw e;
   }
 }
@@ -4401,12 +4401,12 @@ async function verifyWatchlistFreshness(stocks) {
   }
 }
 
-function mergeWatchRows(incoming, previous) {
+function mergeWatchRows(incoming, previous, preserveMissing = true) {
   if (!previous || !previous.length) {
     return (incoming || []).map(function (s) { return _lockFresherRow(s); });
   }
   if (!incoming || !incoming.length) {
-    return previous.map(function (s) { return _lockFresherRow(s); });
+    return preserveMissing ? previous.map(function (s) { return _lockFresherRow(s); }) : [];
   }
   const prevMap = {};
   previous.forEach(function (s) {
@@ -4424,7 +4424,7 @@ function mergeWatchRows(incoming, previous) {
   previous.forEach(function (s) {
     if (!s || !s.code) return;
     const code = String(s.code).toUpperCase();
-    if (!seen[code]) out.push(_lockFresherRow(s));
+    if (preserveMissing && !seen[code]) out.push(_lockFresherRow(s));
   });
   return out;
 }
@@ -4781,7 +4781,8 @@ function buildMergedByCodeSnap(publicSnap, localSnap) {
 
 /** 自选代码列表来源：SB > 本地缓存 > 内存骨架（绝不回落成公共 2 只） */
 function collectDegradedSymbolItems(sbItems, localSnap) {
-  if (sbItems && sbItems.length) return { items: sbItems, source: 'supabase' };
+  // A successful Supabase read (including []) is authoritative. Only null means unavailable.
+  if (Array.isArray(sbItems)) return { items: sbItems, source: 'supabase' };
   if (localSnap && localSnap.stocks && localSnap.stocks.length) {
     return {
       items: localSnap.stocks.map(function (s) {
@@ -5337,7 +5338,7 @@ async function _loadWatchlistBody(forceRefresh) {
       }
       watchNotes = json.notes || {};
       if (stocks.length) {
-        stocks = forceRefresh ? stocks.map(function (s) { return _lockFresherRow(s); }) : mergeWatchRows(stocks, _lastWatchRows);
+        stocks = forceRefresh ? stocks.map(function (s) { return _lockFresherRow(s); }) : mergeWatchRows(stocks, _lastWatchRows, false);
         usable = stocks.filter(s => s && !s.pending && s.price !== '-' && s.signal !== '计算中');
         setWatchUpdatedLabel(json);
         const sig = _watchRowsSig(stocks);
@@ -5446,7 +5447,7 @@ async function _loadWatchlistBody(forceRefresh) {
 
     // 全部就绪：合并 → 展示 → 后台二次校验最新交易日
     setWatchUpdatedLabel(json);
-    let merged = mergeWatchRows(stocks, _lastWatchRows);
+    let merged = mergeWatchRows(stocks, _lastWatchRows, false);
     renderWatchlistSummary(json.summary || {});
     renderWatchlist(merged);
     try { leaveSnapshotMode(); } catch (eBan) {}
@@ -6039,17 +6040,39 @@ function _formatSynAction(syn) {
 
 // === 更新结果 ===
 // === 读取并合并斐波那契历史强信号 ===
+let _fibHistoryRequestSeq = 0;
+
+async function _fetchFibHistoryWithRetry(path) {
+  let lastError = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await apiJSON(path, {}, false, true);
+    } catch (e) {
+      lastError = e;
+      const message = String((e && e.message) || e || '');
+      const retryable = /\bHTTP 5\d\d\b/i.test(message)
+        || /failed to fetch|networkerror|load failed|timed? ?out|timeout/i.test(message);
+      if (!retryable || attempt > 0 || (e && e.name === 'AbortError')) throw e;
+      await new Promise(resolve => setTimeout(resolve, 450));
+    }
+  }
+  throw lastError || new Error('历史请求失败');
+}
+
 async function loadFibSignalHistory() {
   const box = document.getElementById('fibSignalHistoryBody');
   if (!box) return;
   if (!currentSymbol) { box.textContent = '请选择真实股票代码后查看'; return; }
   if (!authToken) { box.textContent = '登录后可查看已保存的历史强信号'; return; }
+  const requestSeq = ++_fibHistoryRequestSeq;
+  const requestSymbol = String(currentSymbol);
   const previousHTML = box.innerHTML;
   if (!previousHTML || previousHTML.indexOf('fib-history-row') < 0) box.textContent = '读取中…';
   try {
     const symbol = encodeURIComponent(currentSymbol);
     // 保持原有轻量读取上限：同一次请求同时供历史强信号与分析快照复用。
-    let response = await apiJSON('/api/history?symbol=' + symbol + '&limit=5');
+    let response = await _fetchFibHistoryWithRetry('/api/history?symbol=' + symbol + '&limit=5');
+    if (requestSeq !== _fibHistoryRequestSeq || requestSymbol !== String(currentSymbol)) return;
     let items = Array.isArray(response.items) ? response.items : [];
     let events = [];
     const parseRecord = item => { let record=item && item.result_json ? item.result_json : {}; if (typeof record==='string') { try { record=JSON.parse(record); } catch(e) { record={}; } } return record && record.data ? record.data : {}; };
@@ -6114,7 +6137,8 @@ async function loadFibSignalHistory() {
     // 只要最近快照中出现任何旧格式记录，就扩大查询补齐更早的旧记录。
     // 混合新旧格式时也必须扩展，否则第6条以前的legacy事件会被漏掉。
     if (legacyRecords.length > 0) {
-      response = await apiJSON('/api/history?symbol=' + symbol + '&limit=100');
+      response = await _fetchFibHistoryWithRetry('/api/history?symbol=' + symbol + '&limit=100');
+      if (requestSeq !== _fibHistoryRequestSeq || requestSymbol !== String(currentSymbol)) return;
       items = Array.isArray(response.items) ? response.items : [];
       // 扩展结果可能同时包含新旧格式；统一收集并按事件键去重。
       for (const item of items) collectSnapshot(parseRecord(item));
@@ -6141,6 +6165,7 @@ async function loadFibSignalHistory() {
         '<span class="fib-history-level">' + esc(ev.level) + '</span><span class="fib-history-price">' + esc(ev.price) + waveRangeHTML + '</span><span class="fib-history-date">' + esc(ev.date) + '</span><span class="fib-history-performance ' + (ev.forward_5d_return_pct != null && Number.isFinite(ev.forward_5d_return_pct) ? (ev.forward_5d_return_pct > 0 ? 'positive' : (ev.forward_5d_return_pct < 0 ? 'negative' : '')) : '') + '" title="' + esc(ev.forward_5d_return_pct != null && Number.isFinite(ev.forward_5d_return_pct) ? '信号触发日收盘价至第5个交易日收盘价的方向收益' : '暂无完整的5日后行情数据') + '">' + (ev.forward_5d_return_pct != null && Number.isFinite(ev.forward_5d_return_pct) ? ((ev.forward_5d_return_pct > 0 ? '+' : '') + ev.forward_5d_return_pct.toFixed(2) + '%') : (ev.forward_5d_status === 'pending' ? '待观察' : '暂无数据')) + '</span></div>';
     }).join('');
   } catch(e) {
+    if (requestSeq !== _fibHistoryRequestSeq || requestSymbol !== String(currentSymbol)) return;
     if (previousHTML && previousHTML.indexOf('fib-history-row') >= 0) { box.innerHTML=previousHTML; box.insertAdjacentHTML('afterbegin','<div class="fib-history-warning">历史更新失败，保留上次数据</div>'); }
     else box.textContent='历史信号读取失败：' + ((e && e.message) || '请稍后重试');
   }

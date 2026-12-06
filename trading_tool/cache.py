@@ -537,7 +537,7 @@ def append_position_advice(symbol: str, row: dict) -> None:
             client = supabase_client.get_service_client()
             db_row = {k: v for k, v in new_row.items() if k != "symbol" or v}
             client.table("position_advice_logs").upsert(db_row, on_conflict="symbol,bar_date").execute()
-    except Exception:
-        _db_write_outcome = "error"
+    except Exception as exc:
+        _db_write_outcome = f"error_{type(exc).__name__}"
     finally:
         _log_storage_stage("position_advice", f"database_write_{_db_write_outcome}", _db_write_started)

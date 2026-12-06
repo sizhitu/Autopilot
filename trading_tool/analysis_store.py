@@ -23,13 +23,13 @@ import os
 import time
 
 
-def _log_history_stage(stage: str, started: float, rows: int = None) -> None:
-    """Opt-in history-storage timing; logs no user or symbol identifiers."""
+def _log_history_stage(stage: str, started: float, rows: int = None, outcome: str = "ok") -> None:
+    """Opt-in history-storage timing; logs no user, symbol, or exception details."""
     if (os.getenv("API_PERF_LOGGING") or "").strip().lower() not in ("1", "true", "yes", "on"):
         return
     suffix = f" rows={int(rows)}" if rows is not None else ""
     print(
-        f"storage_stage component=analysis_history stage={stage} "
+        f"storage_stage component=analysis_history stage={stage} outcome={outcome} "
         f"duration_ms={(time.perf_counter() - started) * 1000:.2f}{suffix}",
         flush=True,
     )
@@ -68,7 +68,11 @@ def _sb_list(uid: str, symbol: str, limit: int, offset: int, client) -> list:
     if symbol:
         q = q.eq("symbol", symbol.upper())
     _started = time.perf_counter()
-    rows = q.execute().data or []
+    try:
+        rows = q.execute().data or []
+    except Exception as exc:
+        _log_history_stage("supabase_read", _started, outcome=f"error_{type(exc).__name__}")
+        raise
     _log_history_stage("supabase_read", _started, rows=len(rows))
     return rows
 
