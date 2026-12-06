@@ -1,4 +1,4 @@
-"""Regression tests for non-blocking profile metadata and negative caching."""
+"""Regression tests for metadata result semantics and non-blocking API routes."""
 import ast
 from pathlib import Path
 
@@ -17,7 +17,7 @@ def _functions_by_name(tree):
     }
 
 
-def test_missing_profile_metadata_is_negative_cached(monkeypatch):
+def test_missing_profile_metadata_keeps_original_retry_behavior(monkeypatch):
     monkeypatch.setattr(data_fetcher, "_PROFILE_META_CACHE", {})
     monkeypatch.setattr(data_fetcher, "_PROFILE_META_CACHE_TS", {})
     monkeypatch.setattr(data_fetcher, "_yahoo_in_cooldown", lambda: False)
@@ -39,10 +39,10 @@ def test_missing_profile_metadata_is_negative_cached(monkeypatch):
     fetcher = object.__new__(data_fetcher.DataFetcher)
     assert fetcher.fetch_profile("ZZZ_CACHE_TEST") is None
     assert fetcher.fetch_profile("ZZZ_CACHE_TEST") is None
-    assert calls == {"nasdaq": 1, "yahoo": 1}
+    assert calls == {"nasdaq": 2, "yahoo": 2}
 
 
-def test_missing_industry_metadata_is_negative_cached(monkeypatch):
+def test_missing_industry_metadata_keeps_original_retry_behavior(monkeypatch):
     monkeypatch.setattr(data_fetcher, "_PROFILE_META_CACHE", {})
     monkeypatch.setattr(data_fetcher, "_PROFILE_META_CACHE_TS", {})
     monkeypatch.setattr(data_fetcher, "_yahoo_in_cooldown", lambda: False)
@@ -64,10 +64,36 @@ def test_missing_industry_metadata_is_negative_cached(monkeypatch):
     fetcher = object.__new__(data_fetcher.DataFetcher)
     assert fetcher.fetch_industry("ZZZ_CACHE_TEST") is None
     assert fetcher.fetch_industry("ZZZ_CACHE_TEST") is None
-    assert calls == {"nasdaq": 1, "yahoo": 1}
+    assert calls == {"nasdaq": 2, "yahoo": 2}
 
 
-def test_slow_sync_io_in_api_routes_is_offloaded_from_event_loop():
+def test_successful_metadata_cache_behavior_is_unchanged(monkeypatch):
+    monkeypatch.setattr(data_fetcher, "_PROFILE_META_CACHE", {})
+    monkeypatch.setattr(data_fetcher, "_PROFILE_META_CACHE_TS", {})
+    monkeypatch.setattr(data_fetcher, "_yahoo_in_cooldown", lambda: False)
+    monkeypatch.setattr(data_fetcher.DataFetcher, "_is_cn_stock", lambda self, symbol: False)
+
+    calls = {"profile": 0, "industry": 0}
+
+    def profile(self, symbol):
+        calls["profile"] += 1
+        return "fixture business summary"
+
+    def industry(self, symbol):
+        calls["industry"] += 1
+        return "fixture industry"
+
+    monkeypatch.setattr(data_fetcher.DataFetcher, "_fetch_nasdaq_profile", profile)
+    monkeypatch.setattr(data_fetcher.DataFetcher, "_fetch_nasdaq_industry", industry)
+
+    fetcher = object.__new__(data_fetcher.DataFetcher)
+    expected = ("fixture business summary", "fixture industry")
+    assert (fetcher.fetch_profile("ZZZ_CACHE_TEST"), fetcher.fetch_industry("ZZZ_CACHE_TEST")) == expected
+    assert (fetcher.fetch_profile("ZZZ_CACHE_TEST"), fetcher.fetch_industry("ZZZ_CACHE_TEST")) == expected
+    assert calls == {"profile": 1, "industry": 1}
+
+
+def test_sync_api_io_is_offloaded_without_changing_profile_call_order():
     source = WEB_APP.read_text(encoding="utf-8")
     functions = _functions_by_name(ast.parse(source))
 
@@ -76,5 +102,10 @@ def test_slow_sync_io_in_api_routes_is_offloaded_from_event_loop():
         assert "asyncio.to_thread" in body, name
 
     profile_body = ast.get_source_segment(source, functions["get_profile"])
-    assert "asyncio.gather" in profile_body
-    assert "type(fetcher)()" in profile_body
+    assert "asyncio.to_thread(_load_profile_metadata)" in profile_body
+    assert profile_body.index("worker.fetch_profile(symbol)") < profile_body.index("worker.fetch_industry(symbol)")
+    assert "asyncio.gather" not in profile_body
+
+    quote_body = ast.get_source_segment(source, functions["_get_quote_unlocked"])
+    assert "worker = DataFetcher()" in quote_body
+    assert "asyncio.to_thread(_fetch_industry)" in quote_body
