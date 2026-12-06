@@ -2601,6 +2601,10 @@ def _row_usable(s: dict) -> bool:
 def _compute_watchlist(items: list = None, user_id: int = None, key=None,
                        bust_status_cache: bool = False) -> dict:
     """并行计算看板；刷新时以旧行为底图逐只替换，并控制内存。"""
+    _refresh_started = time.perf_counter()
+    _worker_timings = []
+    _worker_timing_lock = threading.Lock()
+    _failed_count = 0
     if items is None:
         items = resolve_watchlist_items(user_id)
     total = len(items)
@@ -2693,35 +2697,44 @@ def _compute_watchlist(items: list = None, user_id: int = None, key=None,
     _batch = 1 if total <= 8 else 3
     _done_n = 0
     _workers = min(2, max(1, len(items)))  # Render 免费实例：最多 2 路并行，防分析页并发时 OOM
+    _workers_submitted_at = time.perf_counter()
     with ThreadPoolExecutor(max_workers=_workers) as ex:
         def _one(code, name):
-            cu = str(code).upper()
-            prev = base.get(cu) if base else None
-            if not prev or _row_incomplete(prev):
-                persisted = _load_persisted_status(cu)
-                if persisted:
-                    prev = persisted
-            # 收盘后的最新价才跳过。盘中快照在手动刷新时重拉收盘价。
-            if bust_status_cache:
-                fl = True
-                if prev and (not _row_incomplete(prev)) and _row_is_official_close(prev, cu):
-                    try:
-                        fl = _row_close_is_stale(prev, cu)
-                    except Exception:
-                        fl = True
-            elif prev and (not _row_incomplete(prev)) and _row_is_official_close(prev, cu):
-                fl = False
-            elif prev and (not _row_incomplete(prev)) and _row_price_date_fresh(prev, cu):
-                fl = False
-            else:
-                fl = True
-            return _status_dict_cached(code, name, 300, force_live=fl)
+            _worker_started = time.perf_counter()
+            try:
+                cu = str(code).upper()
+                prev = base.get(cu) if base else None
+                if not prev or _row_incomplete(prev):
+                    persisted = _load_persisted_status(cu)
+                    if persisted:
+                        prev = persisted
+                # 收盘后的最新价才跳过。盘中快照在手动刷新时重拉收盘价。
+                if bust_status_cache:
+                    fl = True
+                    if prev and (not _row_incomplete(prev)) and _row_is_official_close(prev, cu):
+                        try:
+                            fl = _row_close_is_stale(prev, cu)
+                        except Exception:
+                            fl = True
+                elif prev and (not _row_incomplete(prev)) and _row_is_official_close(prev, cu):
+                    fl = False
+                elif prev and (not _row_incomplete(prev)) and _row_price_date_fresh(prev, cu):
+                    fl = False
+                else:
+                    fl = True
+                return _status_dict_cached(code, name, 300, force_live=fl)
+            finally:
+                _elapsed_ms = (time.perf_counter() - _worker_started) * 1000
+                _queue_wait_ms = max(0.0, (_worker_started - _workers_submitted_at) * 1000)
+                with _worker_timing_lock:
+                    _worker_timings.append((_elapsed_ms, _queue_wait_ms))
         futs = {ex.submit(_one, code, name): code for code, name in items}
         for fut in as_completed(futs):
             code = futs[fut]
             try:
                 row = fut.result()
             except Exception:
+                _failed_count += 1
                 logger.exception("[watchlist] 单只股票计算失败: %s", code)
                 row = {
                     'code': code, 'name': name_of.get(str(code), code),
@@ -2818,6 +2831,29 @@ def _compute_watchlist(items: list = None, user_id: int = None, key=None,
     try:
         import gc
         gc.collect()
+    except Exception:
+        pass
+    try:
+        _elapsed = sorted(x[0] for x in _worker_timings)
+        _queue_wait = sorted(x[1] for x in _worker_timings)
+        def _percentile(values, p):
+            if not values:
+                return 0.0
+            return values[min(len(values) - 1, int((len(values) - 1) * p))]
+        _source_counts = {}
+        for _row in done_map.values():
+            _source = str((_row or {}).get("data_source") or "unknown")
+            _source_counts[_source] = _source_counts.get(_source, 0) + 1
+        logger.info(
+            "watchlist_refresh_batch total=%d workers=%d force_live=%s duration_ms=%.2f "
+            "worker_ms_median=%.2f worker_ms_p90=%.2f worker_ms_max=%.2f "
+            "queue_wait_ms_p90=%.2f failed=%d sources=%s",
+            total, _workers, bool(bust_status_cache),
+            (time.perf_counter() - _refresh_started) * 1000,
+            _percentile(_elapsed, 0.5), _percentile(_elapsed, 0.9),
+            max(_elapsed) if _elapsed else 0.0, _percentile(_queue_wait, 0.9),
+            _failed_count, _source_counts,
+        )
     except Exception:
         pass
     return final
