@@ -796,6 +796,15 @@ body.help-open { overflow: hidden; touch-action: none; }
 .act-log-row:last-child { border-bottom:none; }
 
 #watchlistTable td:nth-child(7) { padding-left: 3px !important; padding-right: 3px !important; white-space: nowrap; }
+#watchlistTable td:nth-child(7) .wl-strategy-advice {
+  display:block;
+  margin-top:3px;
+  font-size:9px;
+  line-height:1.2;
+  font-weight:600;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
 #watchlistTable td:nth-child(7) .wl-act-str {
   display: inline-block;
   min-width: 12px;
@@ -5716,6 +5725,16 @@ function renderWatchlist(stocks) {
     const strengthHtml = (actionText !== '观望' && actStr >= 1)
       ? `<span class="wl-act-str" style="color:${actionColor};" title="${actSide==='buy'?'买侧':'卖侧'}强度 ${actStr}/5（5最强）">·${actStr}</span>`
       : '';
+    // 与分析页调用同一 synthesizeDecision：保留原操盘动作/强度，另显示最终策略建议。
+    const strategySyn = s.strategy_signal
+      ? synthesizeDecision(actionText, s.strategy_signal, s.strategy_action, s.strategy_layers, actStr, s.strategy_nine_turn)
+      : null;
+    const strategyLabel = strategySyn
+      ? (strategySyn.level === 'buy' ? '可关注买入' : (strategySyn.level === 'sell' ? '关注减仓' : '观望'))
+      : '待更新';
+    const strategyColor = s.bar_stale ? 'var(--orange)' : (strategySyn && strategySyn.level === 'buy' ? 'var(--red)' : (strategySyn && strategySyn.level === 'sell' ? 'var(--green)' : 'var(--gold)'));
+    const strategyAdviceHtml = `<span class="wl-strategy-advice" style="color:${strategyColor};" title="${escapeAttr(strategySyn ? strategySyn.text : '分析页策略结果尚未同步到看板')} ">最终：${strategyLabel}${s.bar_stale ? ' ·延迟' : ''}</span>`;
+    const combinedActionTip = [actionTip, strategySyn ? ('分析页最终建议：' + strategySyn.text) : '分析页最终建议待更新'].join(' · ');
     const _ntc = st => st === 'complete' ? 'var(--gold)' : (st === 'completing' ? 'var(--orange)' : 'var(--text-dim)');
     const _dTxt = escapeHtml(s.nine_turn_daily || '');
     const _mTxt = escapeHtml(s.nine_turn_monthly || '');
@@ -5805,7 +5824,7 @@ function renderWatchlist(stocks) {
       <td style="padding:5px 6px;color:${chgColor};font-weight:600;">${chgText}</td>
       <td style="padding:5px 6px;white-space:normal;line-height:1.25;"><span style="color:${timingColor};font-weight:600;">${escapeHtml(timingText)}</span>${ntSub}</td>
       <td style="padding:5px 6px;"><span style="color:${trendColor};font-weight:600;">${escapeHtml(trendText)}</span></td>
-      <td title="${escapeAttr(actionTip)}"><span style="color:${actionColor};font-weight:700;font-size:11px;">${escapeHtml(actionText)}</span>${strengthHtml}</td>
+      <td title="${escapeAttr(combinedActionTip)}"><span style="color:${actionColor};font-weight:700;font-size:11px;">${escapeHtml(actionText)}</span>${strengthHtml}${strategyAdviceHtml}</td>
       <td style="padding:5px 6px;font-size:11px;">${hlHtml}</td>
       <td style="padding:5px 6px;font-size:11px;text-align:center;white-space:nowrap;">${analystHtml}</td>
       <td style="padding:5px 4px;font-size:11px;text-align:center;white-space:nowrap;" title="${escapeAttr(s.crowding_source || '')}">${(function(){
