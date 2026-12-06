@@ -1499,7 +1499,8 @@ async def search_stocks(q: str = Query(..., description="股票代码或名称�
     """搜索股票代码"""
     _require_pro(authorization)
     _rate_check(authorization, request, "search", 60, 60)
-    results = fetcher.search(q)
+    # Search providers use synchronous HTTP clients; keep them off the event loop.
+    results = await asyncio.to_thread(fetcher.search, q)
     return {"success": True, "results": results, "count": len(results)}
 
 
@@ -2821,23 +2822,24 @@ async def get_profile(symbol: str = Query(..., description="股票代码")):
     try:
         _profile_started = time.perf_counter()
 
-        def _load_profile_metadata():
-            # Separate thread-pool scheduling delay from provider latency.
+        def _load_profile_piece(method_name, stage_name):
+            # Separate sessions avoid sharing requests.Session across worker threads.
             _log_api_stage("profile", "worker_queue_wait", _profile_started, trace_id=trace_id)
-            # Preserve the original provider/fallback order while moving blocking I/O off the event loop.
             worker = DataFetcher()
             try:
-                _summary_started = time.perf_counter()
-                summary = worker.fetch_profile(symbol)
-                _log_api_stage("profile", "business_summary_provider", _summary_started, trace_id=trace_id)
-                _industry_started = time.perf_counter()
-                industry = worker.fetch_industry(symbol)
-                _log_api_stage("profile", "industry_provider", _industry_started, trace_id=trace_id)
-                return summary, industry
+                started = time.perf_counter()
+                value = getattr(worker, method_name)(symbol)
+                _log_api_stage("profile", stage_name, started, trace_id=trace_id)
+                return value
             finally:
                 worker.session.close()
 
-        summary, industry = await asyncio.to_thread(_load_profile_metadata)
+        # These metadata providers are independent best-effort lookups.
+        # Run them concurrently without blocking the ASGI event loop.
+        summary, industry = await asyncio.gather(
+            asyncio.to_thread(_load_profile_piece, "fetch_profile", "business_summary_provider"),
+            asyncio.to_thread(_load_profile_piece, "fetch_industry", "industry_provider"),
+        )
         _log_api_stage("profile", "metadata_total", _profile_started, trace_id=trace_id)
         return {"success": True, "symbol": symbol,
                 "business_summary": summary, "industry": industry}
