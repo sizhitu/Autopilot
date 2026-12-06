@@ -9,6 +9,27 @@
 
 import numpy as np
 import pandas as pd
+import os
+import time
+
+
+def _strategy_perf_call(stage: str, fn, *args, **kwargs):
+    """Opt-in timing for expensive strategy sub-stages; logs no symbol or payload."""
+    if (os.getenv("API_PERF_LOGGING") or "").strip().lower() not in ("1", "true", "yes", "on"):
+        return fn(*args, **kwargs)
+    started = time.perf_counter()
+    outcome = "ok"
+    try:
+        return fn(*args, **kwargs)
+    except Exception:
+        outcome = "error"
+        raise
+    finally:
+        print(
+            f"strategy_stage stage={stage} outcome={outcome} "
+            f"duration_ms={(time.perf_counter() - started) * 1000:.2f}",
+            flush=True,
+        )
 from dataclasses import dataclass, field
 from typing import Optional
 from enum import Enum
@@ -1137,8 +1158,8 @@ class FujimotoStrategy:
         indicators = [rsi_res, macd_res, atr_res, vol_res]
 
         # === 工具层 ===
-        fib_result = self._calc_fibonacci(df)
-        fib_bearish_levels, _, _, _ = self._calc_fibonacci_bearish(df)
+        fib_result = _strategy_perf_call("fibonacci_bullish", self._calc_fibonacci, df)
+        fib_bearish_levels, _, _, _ = _strategy_perf_call("fibonacci_bearish", self._calc_fibonacci_bearish, df)
         if len(fib_result) == 4:
             fib_levels, swing_high, swing_low, target_prices = fib_result
         else:
@@ -1156,7 +1177,7 @@ class FujimotoStrategy:
         nt = None
         if calc_nine_turn is not None:
             try:
-                nt = calc_nine_turn(df, unit="天")
+                nt = _strategy_perf_call("nine_turn", calc_nine_turn, df, unit="天")
             except Exception:
                 nt = None
 
@@ -1167,7 +1188,7 @@ class FujimotoStrategy:
         vp_div = {"divergence": "none", "label": "未检测", "detail": "", "patterns": []}
         if detect_volume_price_divergence is not None:
             try:
-                vp_div = detect_volume_price_divergence(df)
+                vp_div = _strategy_perf_call("volume_price_divergence", detect_volume_price_divergence, df)
             except Exception:
                 pass
 
@@ -1185,7 +1206,7 @@ class FujimotoStrategy:
         conv_info = {"converging": False, "status": "未检测", "tape": "", "summary": ""}
         if (not _lite) and compute_volume_convergence is not None:
             try:
-                vc = compute_volume_convergence(df)
+                vc = _strategy_perf_call("volume_convergence", compute_volume_convergence, df)
                 w = vc.get("weekly") or {}
                 tape = vc.get("weekly_tape") or {}
                 conv_info = {
@@ -1202,7 +1223,7 @@ class FujimotoStrategy:
         price_tri = {"forming": False, "status": "未检测", "label": "—", "breakout": "none"}
         if (not _lite) and detect_price_triangle is not None:
             try:
-                price_tri = detect_price_triangle(df)
+                price_tri = _strategy_perf_call("price_triangle", detect_price_triangle, df)
             except Exception:
                 pass
 
@@ -1439,7 +1460,7 @@ class FujimotoStrategy:
             risk_warning = (risk_warning + "；" + note) if risk_warning else note
 
         # 图表数据：保留有效波段锚点，并附加顺势/逆势背景，不参与交易门槛。
-        fib_swing = self._detect_valid_fib_swing(df)
+        fib_swing = _strategy_perf_call("fibonacci_swing_detection", self._detect_valid_fib_swing, df)
         if fib_swing and self._is_fib_swing_fresh(df, fib_swing):
             fib_swing.update(self._fib_trend_context(df, fib_swing["direction"]))
         else:
@@ -1450,7 +1471,7 @@ class FujimotoStrategy:
             "fib_levels": fib_levels,
             "fib_bearish_levels": fib_bearish_levels,
             "fib_signal_history": (
-                self._build_fibonacci_signal_history(df)
+                _strategy_perf_call("fibonacci_signal_history", self._build_fibonacci_signal_history, df)
                 if include_fib_history and not _lite else []
             ),
             "fib_swing": fib_swing,

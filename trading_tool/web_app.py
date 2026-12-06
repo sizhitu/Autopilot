@@ -1505,7 +1505,9 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
     _rate_check(authorization, request, "quote", 20, 60)
     # 命中短时分析结果缓存：直接返回（同一标的重复打开详情页秒开）
     # 若缓存 K 线过少（旧逻辑/残缺数据），忽略缓存并重新拉取
+    _quote_cache_started = time.perf_counter()
     cached_hit = cache.get_quote_cache(req.symbol)
+    _log_api_stage("quote", "quote_cache_read", _quote_cache_started)
     _force = bool(getattr(req, "force", False))
     if (cached_hit and not _force
             and isinstance(cached_hit, dict)
@@ -1593,7 +1595,9 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
     # 实时成功时，把每日 K 线写入缓存层（供回测 / 指标分析 / 容错）
     if source == "live" and df is not None and (len(df) >= 180 or _quote_df_has_complete_ipo_history(df, req.symbol)):
         try:
+            _daily_store_started = time.perf_counter()
             daily_store.store_daily_bars(req.symbol, df, source=source)
+            _log_api_stage("quote", "daily_bars_cache_write", _daily_store_started)
         except Exception:
             pass
 
@@ -1604,8 +1608,15 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
     _analysis_started = time.perf_counter()
     strategy = FujimotoStrategy(total_capital=100000)
     result = strategy.analyze(df)
+    _log_api_stage("quote", "strategy_analyze", _analysis_started, rows=len(df))
+
+    _nine_started = time.perf_counter()
     nine_turn = calc_nine_turn_display(df)
+    _log_api_stage("quote", "nine_turn_display", _nine_started, rows=len(df))
+
+    _extra_started = time.perf_counter()
     extra = _extra_metrics(df, req.symbol)
+    _log_api_stage("quote", "extra_metrics", _extra_started, rows=len(df))
     _log_api_stage("quote", "analysis_calculation", _analysis_started, rows=len(df))
 
     # 本地映射行业/简介：随 quote 一并返回，避免前端再等一轮 /api/profile
@@ -1635,16 +1646,29 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
     _log_api_stage("quote", "industry_metadata", _metadata_started,
                    outcome="ok" if _ind or _biz else "fallback_or_empty")
 
+    _chart_started = time.perf_counter()
+    chart_payload = df_to_chart_json(df, result, show_last=CHART_BARS)
+    _log_api_stage("quote", "chart_serialization", _chart_started, rows=len(df))
+    _volume_started = time.perf_counter()
+    volume_payload = _safe_volume_convergence(df)
+    _log_api_stage("quote", "response_volume_convergence", _volume_started, rows=len(df))
+    _data_started = time.perf_counter()
+    result_payload = result_to_dict(result)
+    _log_api_stage("quote", "result_serialization", _data_started, rows=len(df))
+    _serialize_started = time.perf_counter()
+    _action_log_started = time.perf_counter()
+    action_log_payload = _action_log_payload(req.symbol)
+    _log_api_stage("quote", "action_log_read", _action_log_started)
     payload = _to_jsonable({
         "success": True,
         "symbol": req.symbol,
         "stale": stale,
-        "data": result_to_dict(result),
-        "chart": df_to_chart_json(df, result, show_last=CHART_BARS),
+        "data": result_payload,
+        "chart": chart_payload,
         "nine_turn": nine_turn,
         "high_low": extra["high_low"],
         "valuation": extra["valuation"],
-        "volume_convergence": _safe_volume_convergence(df),
+        "volume_convergence": volume_payload,
         "industry": _ind,
         "business_summary": _biz,
         "meta": {
@@ -1654,8 +1678,9 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
             "end_date": df['date'].iloc[-1].strftime('%Y-%m-%d') if 'date' in df.columns else "",
             "listing_date": (getattr(df, "attrs", {}) or {}).get("listing_date"),
         },
-        "action_log": _action_log_payload(req.symbol),
+        "action_log": action_log_payload,
     })
+    _log_api_stage("quote", "response_json_conversion", _serialize_started, rows=len(df))
 
     payload = _clamp_quote_chart(payload)
 
@@ -1664,7 +1689,9 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
         try:
             _cn = len(((payload.get("chart") or {}).get("candles")) or [])
             if _cn >= 250 or _quote_payload_has_complete_ipo_history(payload):
+                _quote_cache_write_started = time.perf_counter()
                 cache.set_quote_cache(req.symbol, payload)
+                _log_api_stage("quote", "quote_cache_write", _quote_cache_write_started)
             else:
                 cache.delete_quote_cache(req.symbol)
         except Exception:
@@ -1682,7 +1709,9 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
                 "valuation": payload["valuation"],
                 "meta": payload["meta"],
             }
+            _history_write_started = time.perf_counter()
             analysis_store.add(user["id"], req.symbol, "", record, _bearer(authorization))
+            _log_api_stage("quote", "analysis_history_write", _history_write_started)
         except Exception:
             pass
 
@@ -2507,11 +2536,13 @@ async def get_history(user: dict = Depends(auth.get_current_user),
                       limit: int = Query(20, ge=1, le=100),
                       offset: int = Query(0, ge=0)):
     """返回当前用户的分析历史（按时间倒序）。需登录。"""
+    _history_read_started = time.perf_counter()
     rows = await asyncio.to_thread(
         analysis_store.list_for_user,
         user["id"], symbol=symbol, limit=limit, offset=offset,
         access_token=_bearer(authorization),
     )
+    _log_api_stage("history", "analysis_history_read", _history_read_started, rows=len(rows))
     return {"success": True, "items": rows, "count": len(rows)}
 
 
@@ -2746,13 +2777,19 @@ async def get_profile(symbol: str = Query(..., description="股票代码")):
             # Preserve the original provider/fallback order while moving blocking I/O off the event loop.
             worker = DataFetcher()
             try:
+                _summary_started = time.perf_counter()
                 summary = worker.fetch_profile(symbol)
+                _log_api_stage("profile", "business_summary_provider", _summary_started)
+                _industry_started = time.perf_counter()
                 industry = worker.fetch_industry(symbol)
+                _log_api_stage("profile", "industry_provider", _industry_started)
                 return summary, industry
             finally:
                 worker.session.close()
 
+        _profile_started = time.perf_counter()
         summary, industry = await asyncio.to_thread(_load_profile_metadata)
+        _log_api_stage("profile", "metadata_total", _profile_started)
         return {"success": True, "symbol": symbol,
                 "business_summary": summary, "industry": industry}
     except Exception:
@@ -3734,7 +3771,9 @@ async def stock_position_advice(symbol: str = "", authorization: Optional[str] =
         if is_us:
             try:
                 from watchlist import _get_cached_short, _short_composite_level
+                _short_started = time.perf_counter()
                 si = _get_cached_short(sym)
+                _log_api_stage("stock_advice", "short_interest_lookup", _short_started)
                 if si and si.get("status") not in (None, "ok"):
                     short_interest_note = si.get("message") or "当前没有可用的官方空头持仓数据。"
                 if si and si.get("status") == "ok":
@@ -3834,7 +3873,9 @@ async def stock_position_advice(symbol: str = "", authorization: Optional[str] =
             df = df_hist_for_advice
             if df is None:
                 df = await asyncio.to_thread(_fetch_for_advice, sym)
+            _volume_started = time.perf_counter()
             volume_metrics = _compute_crowding_from_df(df) if df is not None else {}
+            _log_api_stage("stock_advice", "volume_fallback_calculation", _volume_started, rows=len(df) if df is not None else 0)
             if df is not None and len(df):
                 try:
                     raw_date = df["date"].iloc[-1] if "date" in df.columns else df.index[-1]
@@ -3904,11 +3945,15 @@ async def stock_position_advice(symbol: str = "", authorization: Optional[str] =
                 "quality_status": "partial" if metrics.get("metric_type") == "short_interest_incomplete" else "valid",
             }
             try:
+                _advice_write_started = time.perf_counter()
                 _cache.append_position_advice(sym, row)
+                _log_api_stage("stock_advice", "advice_snapshot_write", _advice_write_started)
             except Exception:
                 pass
         import cache as _cache
+        _advice_read_started = time.perf_counter()
         timeline = _cache.get_position_advice(sym) or []
+        _log_api_stage("stock_advice", "advice_timeline_read", _advice_read_started, rows=len(timeline))
         # 本次外部数据源不可用/指标缺失时，恢复最后一份有效持久化快照。
         # 明确标记为历史回退，绝不把旧数据伪装成实时数据。
         if not metrics or (metrics.get("percentile") is None and metrics.get("score") is None):
