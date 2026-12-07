@@ -192,3 +192,10 @@ def test_minimal_safe_fallback_is_itself_a_valid_published_result():
     assert valid, reason
     assert "基本面资料不足" in html
     assert "不推断需求与供给约束" in html
+
+
+
+def test_exchange_prefixed_china_ticker_resolves_to_same_issuer():
+    assert reports._report_symbol_key("SH600887") == "600887"
+    assert reports._report_symbol_key("600887.SS") == "600887"
+    assert reports._industry_family("unknown", "", "", "SH600887") == "dairy"
