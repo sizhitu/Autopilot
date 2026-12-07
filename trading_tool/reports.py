@@ -392,7 +392,7 @@ def _focus_facts(a: dict) -> dict:
         "analyst_upside_pct": a.get("analyst_upside_pct"),
         "role": a.get("role"),
         "bucket": a.get("bucket"),
-        "industry": a.get("industry") or "",
+        "industry": _report_entity_context(a)[0] or a.get("industry") or "",
         "business_summary": a.get("business_summary") or "",
     }
 
@@ -649,7 +649,7 @@ def _generate_validated_ai_html(system: str, user: str, classified: dict) -> str
     logger.warning("报告内容质量闸门未通过 stage=ai reason=%s", reason)
     repair_prompt = (
         user
-        + "\\n\\n上一次输出未通过质量校验（"
+        + "\n\n上一次输出未通过质量校验（"
         + reason
         + "）。请重新生成完整 HTML，逐只严格对应 JSON 中的证券代码和公司业务；"
         + "不得跨标的复用行业叙事，不得使用占位符、省略号或截断内容。"
@@ -679,7 +679,7 @@ def _fallback_deep(a: dict) -> str:
     side_c = C_GREEN if a.get("bucket") == "up" else C_RED
     th, sup, qual = _structural_thesis(industry, biz, name, code)
     # Keep the provider description intact; quality gating rejects truncated source text.
-    biz_one = biz if biz and len(biz) <= 1200 else ""
+    biz_one = biz if biz and len(biz) <= 1200 and not any(mark in biz for mark in ("…", "...", "……")) else ""
 
     return (
         f"<div style='margin:0 0 28px;padding:0 0 20px;border-bottom:1px solid {C_BORDER};'>"
