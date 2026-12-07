@@ -11,9 +11,11 @@ AI 观察报告流水线（周报 / 月报）
 
 from __future__ import annotations
 
+import html as html_lib
 import json
 import logging
 import os
+import re
 from datetime import datetime
 import time
 from typing import List, Dict, Any, Tuple
@@ -409,11 +411,92 @@ LAYER_QUOTE = (
 )
 
 
-def _structural_thesis(industry: str, biz: str, name: str) -> tuple:
+_REPORT_ENTITY_OVERRIDES = {
+    "FCX": {"industry": "铜矿与金属矿业", "family": "mining"},
+    "600887": {"industry": "乳制品", "family": "dairy"},
+    "BRK-B": {"industry": "多元化控股与保险", "family": "conglomerate"},
+    "BRK.B": {"industry": "多元化控股与保险", "family": "conglomerate"},
+}
+
+
+def _report_symbol_key(symbol: str) -> str:
+    key = re.sub(r"[^A-Z0-9.\-]", "", str(symbol or "").upper())
+    return key
+
+
+def _industry_family(industry: str, biz: str = "", name: str = "", symbol: str = "") -> str:
+    """Resolve a conservative business family; conflicting source fields fail closed."""
+    override = _REPORT_ENTITY_OVERRIDES.get(_report_symbol_key(symbol))
+    if override:
+        return override["family"]
+
+    def family(value: str) -> str:
+        value = str(value or "").lower()
+        if any(k in value for k in ("乳制品", "乳业", "奶制品", "奶粉", "乳品", "dairy", "yili")):
+            return "dairy"
+        if any(k in value for k in ("矿业", "铜", "有色", "金属", "矿山", "采矿", "mining", "copper", "metals")):
+            return "mining"
+        if any(k in value for k in ("伯克希尔", "berkshire", "多元化控股", "conglomerate", "保险控股")):
+            return "conglomerate"
+        if any(k in value for k in ("广告", "互联网", "搜索", "社交", "电商", "platform", "advertising")):
+            return "internet"
+        if any(k in value for k in ("半导体", "芯片", "gpu", "存储", "晶圆", "光刻")):
+            return "semiconductor"
+        if any(k in value for k in ("医疗", "健康", "制药", "生物", "pharma", "healthcare")):
+            return "healthcare"
+        if any(k in value for k in ("航天", "卫星", "发射", "space", "satellite")):
+            return "aerospace"
+        if any(k in value for k in ("etf", "指数", "基金")):
+            return "fund"
+        if any(k in value for k in ("电力", "电气", "电网", "能源", "风电", "utility", "power")):
+            return "power"
+        return ""
+
+    fields = [family(industry), family(biz), family(name)]
+    known = [item for item in fields if item]
+    if not known:
+        return ""
+    # Industry/profile/name disagreeing is a data-quality problem, not a reason to guess.
+    if len(set(known)) > 1:
+        return "conflict"
+    return known[0]
+
+
+def _report_entity_context(a: dict) -> tuple:
+    symbol = str(a.get("code") or a.get("symbol") or "")
+    override = _REPORT_ENTITY_OVERRIDES.get(_report_symbol_key(symbol))
+    industry = override["industry"] if override else str(a.get("industry") or "")
+    family = _industry_family(industry, a.get("business_summary") or "", a.get("name") or "", symbol)
+    return industry, family
+
+
+def _structural_thesis(industry: str, biz: str, name: str, symbol: str = "") -> tuple:
     """
     参考优质研报骨架：旧地图→新需求→供给约束→质地锚点。
     返回 (叙事锚点, 供需/瓶颈, 质地要点) —— 不编造具体财报数字。
     """
+    override = _REPORT_ENTITY_OVERRIDES.get(_report_symbol_key(symbol))
+    if override:
+        industry = override["industry"]
+    family = _industry_family(industry, biz, name, symbol)
+    if family == "conflict" or not family:
+        return (
+            "基本面资料不足或公司/行业信息不一致，暂不形成公司级投资叙事。",
+            "公司主营业务与行业归属尚未可靠确认；不推断需求驱动、供给瓶颈或竞争格局。",
+            "暂不评价护城河、成本优势或资产负债表质量，待核实公司资料后再补充。",
+        )
+    if family == "dairy":
+        return (
+            "乳制品企业的核心变量是居民消费、产品结构升级与渠道效率，而不是互联网流量变现。",
+            "需求观察常温奶、低温奶、奶粉及功能营养品的消费变化；供给与竞争约束来自原奶成本、产能利用率、渠道库存和冷链覆盖。",
+            "质地重点看品牌信任、全国渠道与供应链效率；同时检查原奶价格波动、促销强度、库存周转和现金流。",
+        )
+    if family == "conglomerate":
+        return (
+            "伯克希尔的价值框架不是单一行业景气，而是资本配置平台：保险浮存金、全资经营企业、公开市场持股与现金储备共同决定长期复利。",
+            "重点观察保险承保纪律与浮存金成本、主要经营子公司的盈利韧性、投资组合集中度，以及现金部署相对资本回报率的机会成本。",
+            "质地重点看管理层资本配置、保险风险定价、子公司现金上缴能力、资产负债表韧性与对关键管理人的依赖。",
+        )
     t = f"{industry} {biz} {name}"
     # AI / 算力 / 半导体
     if any(k in t for k in ("半导体", "AI芯片", "GPU", "存储", "光通信", "Chiplet", "晶圆", "光刻")):
@@ -481,7 +564,7 @@ def _build_prompts(period: str, email: str, classified: dict) -> tuple:
     # 预置结构提纲，帮助模型对齐研报思路且保持短
     for f in focus:
         th, sup, qual = _structural_thesis(
-            f.get("industry") or "", f.get("business_summary") or "", f.get("name") or ""
+            f.get("industry") or "", f.get("business_summary") or "", f.get("name") or "", f.get("code") or ""
         )
         f["thesis_hint"] = th
         f["supply_demand_hint"] = sup
@@ -517,11 +600,75 @@ def _build_prompts(period: str, email: str, classified: dict) -> tuple:
     return system, user
 
 
+def _validate_deep_html(deep_html: str, focus: list) -> tuple:
+    """Deterministic publish gate for placeholders, truncation and cross-company leakage."""
+    if not isinstance(deep_html, str) or not deep_html.strip():
+        return False, "empty_output"
+    plain = html_lib.unescape(re.sub(r"<[^>]+>", " ", deep_html))
+    plain = re.sub(r"\s+", " ", plain).strip()
+    if any(token in plain for token in ("相关行业", "待补充", "公司名称待确认", "业务画像：…", "……")):
+        return False, "placeholder"
+    if "…" in plain or "..." in plain:
+        return False, "truncated_output"
+    for item in focus or []:
+        symbol = str(item.get("code") or item.get("symbol") or "").strip()
+        if symbol and symbol not in deep_html:
+            return False, "missing_symbol_section"
+        industry, family = _report_entity_context(item)
+        if family == "conflict":
+            return False, "source_industry_conflict"
+        if not family:
+            # Unknown business identity must never be filled with a guessed sector story.
+            if "基本面资料不足" not in plain:
+                return False, "unverified_business_identity"
+            continue
+        start = deep_html.find(symbol) if symbol else -1
+        if start >= 0:
+            next_start = deep_html.find("<h3", start + len(symbol))
+            section = deep_html[start:next_start if next_start >= 0 else len(deep_html)]
+        else:
+            section = deep_html
+        section_plain = html_lib.unescape(re.sub(r"<[^>]+>", " ", section)).lower()
+        if family == "dairy" and any(k in section_plain for k in ("流量入口", "广告加载率", "广告预算", "用户时长", "平台变现")):
+            return False, "cross_industry_contamination"
+        if family == "conglomerate":
+            if not any(k in section_plain for k in ("伯克希尔", "保险", "浮存金", "资本配置", "经营企业", "现金储备")):
+                return False, "missing_business_specific_content"
+        if family == "mining" and any(k in section_plain for k in ("广告加载率", "流量入口", "用户时长")):
+            return False, "cross_industry_contamination"
+    return True, "ok"
+
+
+def _generate_validated_ai_html(system: str, user: str, classified: dict) -> str:
+    """One normal generation plus one repair attempt only when deterministic QA fails."""
+    focus = classified.get("focus") or []
+    candidate = ai_client.chat(system, user, max_tokens=3500, temperature=0.3)
+    valid, reason = _validate_deep_html(candidate, focus)
+    if valid:
+        return candidate.strip()
+    logger.warning("报告内容质量闸门未通过 stage=ai reason=%s", reason)
+    repair_prompt = (
+        user
+        + "\\n\\n上一次输出未通过质量校验（"
+        + reason
+        + "）。请重新生成完整 HTML，逐只严格对应 JSON 中的证券代码和公司业务；"
+        + "不得跨标的复用行业叙事，不得使用占位符、省略号或截断内容。"
+    )
+    repaired = ai_client.chat(system, repair_prompt, max_tokens=3500, temperature=0.2)
+    valid, reason = _validate_deep_html(repaired, focus)
+    if valid:
+        logger.info("报告内容质量闸门通过 stage=ai_retry")
+        return repaired.strip()
+    logger.warning("报告内容质量闸门未通过 stage=ai_retry reason=%s; use_safe_fallback=true", reason)
+    return ""
+
+
 def _fallback_deep(a: dict) -> str:
     """短版研报骨架：叙事→供需→质地→信号→证伪。"""
     code = a.get("code") or ""
     name = a.get("name") or ""
-    industry = (a.get("industry") or "").strip() or "相关行业"
+    industry, _family = _report_entity_context(a)
+    industry = industry.strip()
     biz = (a.get("business_summary") or "").strip()
     val = a.get("valuation") or "—"
     val_d = a.get("valuation_detail") or ""
@@ -530,10 +677,9 @@ def _fallback_deep(a: dict) -> str:
     action = a.get("action") or "—"
     side = "上涨侧" if a.get("bucket") == "up" else "下跌侧"
     side_c = C_GREEN if a.get("bucket") == "up" else C_RED
-    th, sup, qual = _structural_thesis(industry, biz, name)
-    biz_one = biz if biz else ""
-    if biz_one and len(biz_one) > 70:
-        biz_one = biz_one[:70] + "…"
+    th, sup, qual = _structural_thesis(industry, biz, name, code)
+    # Keep the provider description intact; quality gating rejects truncated source text.
+    biz_one = biz if biz and len(biz) <= 1200 else ""
 
     return (
         f"<div style='margin:0 0 28px;padding:0 0 20px;border-bottom:1px solid {C_BORDER};'>"
@@ -713,18 +859,22 @@ def build_report_html(uid: str, email: str, period: str = "weekly") -> "str | No
     if ai_client.available():
         try:
             system, user = _build_prompts(period, email, classified)
-            deep_html = ai_client.chat(system, user, max_tokens=3500, temperature=0.3)
-            if deep_html:
-                deep_html = deep_html.strip()
-                if deep_html.startswith("```"):
-                    deep_html = deep_html.strip("`")
-                    if deep_html.startswith("html"):
-                        deep_html = deep_html[4:].lstrip()
+            deep_html = _generate_validated_ai_html(system, user, classified)
+            if deep_html and deep_html.startswith("```"):
+                deep_html = deep_html.strip("`")
+                if deep_html.startswith("html"):
+                    deep_html = deep_html[4:].lstrip()
         except Exception as e:
             logger.warning("AI 生成失败，降级: %s", e)
             deep_html = ""
 
     if not deep_html:
+        fallback = _fallback_html(period, email, classified)
+        return fallback
+
+    valid, reason = _validate_deep_html(deep_html, classified.get("focus") or [])
+    if not valid:
+        logger.warning("报告内容质量闸门未通过 stage=final reason=%s; use_safe_fallback=true", reason)
         return _fallback_html(period, email, classified)
 
     # AI 只负责深度分析段；看板表由模板保证彩色与可滚动
