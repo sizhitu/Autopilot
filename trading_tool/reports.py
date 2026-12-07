@@ -201,6 +201,11 @@ def analyze_symbol(symbol: str, name: str = "") -> dict:
             f = _get_fetcher()
             d["industry"] = f.fetch_industry(symbol) or ""
             d["business_summary"] = f.fetch_profile(symbol) or ""
+            override = _REPORT_ENTITY_OVERRIDES.get(_report_symbol_key(symbol))
+            if override:
+                d["name"] = override["name"]
+                d["industry"] = override["industry"]
+                d["business_summary"] = override["business_summary"]
         except Exception:
             d["industry"] = ""
             d["business_summary"] = ""
@@ -393,7 +398,7 @@ def _focus_facts(a: dict) -> dict:
         "role": a.get("role"),
         "bucket": a.get("bucket"),
         "industry": _report_entity_context(a)[0] or a.get("industry") or "",
-        "business_summary": a.get("business_summary") or "",
+        "business_summary": _report_business_summary(a),
     }
 
 
@@ -412,10 +417,10 @@ LAYER_QUOTE = (
 
 
 _REPORT_ENTITY_OVERRIDES = {
-    "FCX": {"industry": "铜矿与金属矿业", "family": "mining"},
-    "600887": {"industry": "乳制品", "family": "dairy"},
-    "BRK-B": {"industry": "多元化控股与保险", "family": "conglomerate"},
-    "BRK.B": {"industry": "多元化控股与保险", "family": "conglomerate"},
+    "FCX": {"name": "Freeport-McMoRan", "industry": "铜矿与金属矿业", "family": "mining", "business_summary": "铜矿与金属矿业公司，围绕铜及其他金属资源的开采、加工和销售开展业务；具体产品占比、矿山产量和财务数据以最新公司披露为准。"},
+    "600887": {"name": "伊利股份", "industry": "乳制品", "family": "dairy", "business_summary": "乳制品企业，围绕液态奶、奶粉及相关乳制品的生产、销售和品牌渠道经营；产品结构与经营数据以最新公司披露为准。"},
+    "BRK-B": {"name": "伯克希尔·哈撒韦", "industry": "多元化控股与保险", "family": "conglomerate", "business_summary": "多元化控股公司，重点观察保险业务、全资经营企业、公开市场投资组合与现金储备；具体子公司经营情况以最新年报为准。"},
+    "BRK.B": {"name": "伯克希尔·哈撒韦", "industry": "多元化控股与保险", "family": "conglomerate", "business_summary": "多元化控股公司，重点观察保险业务、全资经营企业、公开市场投资组合与现金储备；具体子公司经营情况以最新年报为准。"},
 }
 
 
@@ -468,6 +473,13 @@ def _report_entity_context(a: dict) -> tuple:
     industry = override["industry"] if override else str(a.get("industry") or "")
     family = _industry_family(industry, a.get("business_summary") or "", a.get("name") or "", symbol)
     return industry, family
+
+
+def _report_business_summary(a: dict) -> str:
+    override = _REPORT_ENTITY_OVERRIDES.get(
+        _report_symbol_key(str(a.get("code") or a.get("symbol") or ""))
+    )
+    return override["business_summary"] if override else str(a.get("business_summary") or "")
 
 
 def _structural_thesis(industry: str, biz: str, name: str, symbol: str = "") -> tuple:
@@ -632,8 +644,11 @@ def _validate_deep_html(deep_html: str, focus: list) -> tuple:
         if family == "conglomerate":
             if not any(k in section_plain for k in ("伯克希尔", "保险", "浮存金", "资本配置", "经营企业", "现金储备")):
                 return False, "missing_business_specific_content"
-        if family == "mining" and any(k in section_plain for k in ("广告加载率", "流量入口", "用户时长")):
-            return False, "cross_industry_contamination"
+        if family == "mining":
+            if any(k in section_plain for k in ("广告加载率", "流量入口", "用户时长")):
+                return False, "cross_industry_contamination"
+            if not any(k in section_plain for k in ("矿", "铜", "金属", "品位", "冶炼")):
+                return False, "missing_business_specific_content"
     return True, "ok"
 
 
@@ -667,7 +682,7 @@ def _fallback_deep(a: dict) -> str:
     name = a.get("name") or ""
     industry, _family = _report_entity_context(a)
     industry = industry.strip()
-    biz = (a.get("business_summary") or "").strip()
+    biz = _report_business_summary(a).strip()
     val = a.get("valuation") or "—"
     val_d = a.get("valuation_detail") or ""
     timing = a.get("timing") or "—"
