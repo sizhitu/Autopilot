@@ -819,12 +819,41 @@ def _wrap_email(period_cn: str, email: str, classified: dict, deep_html: str) ->
 </body></html>"""
 
 
+def _safe_insufficient_deep(a: dict) -> str:
+    code = str(a.get("code") or a.get("symbol") or "")
+    name = str(a.get("name") or code)
+    side = "上涨侧" if a.get("bucket") == "up" else "下跌侧"
+    side_color = C_GREEN if a.get("bucket") == "up" else C_RED
+    return (
+        f"<div style='margin:0 0 28px;padding:0 0 20px;border-bottom:1px solid {C_BORDER};'>"
+        f"<h3 style='color:{C_GOLD};font-size:15px;'>{code} {name} · {side}</h3>"
+        f"<ul style='color:{C_TEXT};font-size:13px;line-height:1.85;'>"
+        "<li><strong>叙事</strong>：基本面资料不足，暂不形成公司级投资叙事。</li>"
+        "<li><strong>供需瓶颈</strong>：公司主营业务尚未可靠确认，不推断需求与供给约束。</li>"
+        "<li><strong>质地</strong>：暂不评价护城河、成本优势或资产负债表质量。</li>"
+        f"<li><strong>信号交叉</strong>：九转 {a.get('timing') or '—'}；趋势 {a.get('trend_filter') or a.get('trend') or '—'}；"
+        f"动作 {a.get('action') or '—'}。这仅是量化状态，不替代基本面判断。</li>"
+        "<li><strong>证伪</strong>：待核实公司身份与主营业务后再设定公司特定证伪条件；技术结构失效单独判断。</li>"
+        "</ul></div>"
+    )
+
+
 def _fallback_html(period: str, email: str, classified: dict) -> str:
     period_cn = "周报" if period == "weekly" else "月报"
-    if not classified.get("focus"):
+    focus = classified.get("focus") or []
+    if not focus:
         deep = f"<p style='color:{C_DIM};'>本期无明确上涨/下跌标签标的，故无重点展开。</p>"
     else:
-        deep = "".join(_fallback_deep(a) for a in classified["focus"])
+        deep = "".join(_fallback_deep(a) for a in focus)
+        valid, reason = _validate_deep_html(deep, focus)
+        if not valid:
+            logger.warning("报告内容质量闸门未通过 stage=fallback reason=%s; use_minimal_safe_output=true", reason)
+            deep = "".join(_safe_insufficient_deep(a) for a in focus)
+            valid, reason = _validate_deep_html(deep, focus)
+            if not valid:
+                logger.error("报告安全降级仍未通过质量校验 reason=%s; omit_deep_analysis=true", reason)
+                deep = f"<p style='color:{C_DIM};'>本期重点分析未通过质量校验，已隐藏基本面叙事，请稍后重试。</p>"
+    logger.info("报告质量闭环 stage=fallback focus_count=%d quality_pass=%s", len(focus), bool(focus) and valid if focus else True)
     return _wrap_email(period_cn, email, classified, deep)
 
 
