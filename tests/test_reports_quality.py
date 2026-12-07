@@ -167,3 +167,18 @@ def test_generic_falsification_sentence_is_rejected_even_when_other_sections_are
     valid, reason = reports._validate_deep_html(generic, [item])
     assert not valid
     assert reason == "generic_falsification"
+
+
+
+def test_ai_prompt_receives_canonical_issuer_context_not_provider_mismatch():
+    item = _item("600887", "伊利股份", "互联网广告", "平台流量与广告变现")
+    facts = reports._focus_facts(item)
+    assert facts["industry"] == "乳制品"
+    assert "乳制品企业" in facts["business_summary"]
+    assert "平台流量" not in facts["business_summary"]
+
+    classified = {"focus": [item], "up_count": 0, "down_count": 1}
+    _, prompt = reports._build_prompts("weekly", "", classified)
+    assert '"industry": "乳制品"' in prompt
+    assert '"falsification_hint"' in prompt
+    assert "原奶成本" in prompt
