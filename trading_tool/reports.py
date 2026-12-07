@@ -658,6 +658,8 @@ def _validate_deep_html(deep_html: str, focus: list) -> tuple:
         company_name = str(item.get("name") or "").strip()
         if company_name and company_name.lower() not in section_plain:
             return False, "missing_company_name"
+        if "基本面资料不足" in section_plain and "暂不形成公司级投资叙事" in section_plain:
+            continue
         if family in ("conflict", ""):
             # Unknown or conflicting identity is acceptable only as an explicit safe downgrade.
             if "基本面资料不足" not in section_plain:
