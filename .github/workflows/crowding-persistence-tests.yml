@@ -36,6 +36,8 @@ on:
       - "tests/test_analysis_ui_cleanup.py"
       - "tests/test_watchlist_authoritative_merge.py"
       - "trading_tool/analysis_store.py"
+      - "trading_tool/reports.py"
+      - "tests/test_reports_quality.py"
       - ".github/workflows/crowding-persistence-tests.yml"
 
 jobs:
@@ -63,6 +65,7 @@ jobs:
           PYTHONPATH=trading_tool python -m pytest tests/test_crowding.py -q -k "watchlist_restores_persisted_crowding or position_advice_persists_raw_short_metrics"
           python -m pytest tests/test_watchlist_refresh_regression.py -q
           python -m pytest tests/test_analysis_ui_cleanup.py -q
+          PYTHONPATH=trading_tool python -m pytest tests/test_reports_quality.py -q -ra
           python -m pytest tests/test_watchlist_authoritative_merge.py -q
           python -m pytest tests/test_fibonacci_bearish.py -q
           python -m pytest tests/test_fibonacci_history.py -q
