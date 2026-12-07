@@ -154,3 +154,16 @@ def test_falsification_conditions_are_business_specific():
     assert "原奶" in dairy and "渠道库存" in dairy
     assert "承保纪律" in berkshire and "浮存金" in berkshire
     assert mining != dairy != berkshire
+
+
+
+def test_generic_falsification_sentence_is_rejected_even_when_other_sections_are_valid():
+    item = _item("600887", "伊利股份", "乳制品", "乳制品企业")
+    valid_template = reports._fallback_deep(item)
+    generic = valid_template.replace(
+        reports._falsification_condition("dairy"),
+        "若行业资本开支/政策或需求主线被公开数据证伪，原叙事需降权。",
+    )
+    valid, reason = reports._validate_deep_html(generic, [item])
+    assert not valid
+    assert reason == "generic_falsification"
