@@ -678,11 +678,19 @@ def _validate_deep_html(deep_html: str, focus: list) -> tuple:
                 return False, "cross_industry_contamination"
             if not any(k in section_plain for k in ("矿", "铜", "金属", "品位", "冶炼")):
                 return False, "missing_business_specific_content"
-        if any(k in section_plain for k in ("若行业资本开支/政策", "行业资本开支/政策或需求主线")):
-            return False, "generic_falsification"
         required_labels = ("叙事", "供需瓶颈", "质地", "信号交叉", "证伪")
         if any(label not in section_plain for label in required_labels):
             return False, "missing_report_section"
+        falsification = section_plain.rsplit("证伪", 1)[-1]
+        if any(k in falsification for k in ("若行业资本开支/政策", "行业资本开支/政策或需求主线")):
+            return False, "generic_falsification"
+        falsification_terms = {
+            "mining": ("铜", "矿山", "现金成本", "品位", "冶炼"),
+            "dairy": ("原奶", "渠道库存", "终端动销", "现金回款"),
+            "conglomerate": ("保险", "浮存金", "承保", "资本配置"),
+        }.get(family)
+        if falsification_terms and not any(term in falsification for term in falsification_terms):
+            return False, "non_specific_falsification"
     return True, "ok"
 
 
@@ -945,13 +953,16 @@ def build_report_html(uid: str, email: str, period: str = "weekly") -> "str | No
             deep_html = ""
 
     if not deep_html:
-        fallback = _fallback_html(period, email, classified)
-        return fallback
+        return _fallback_html(period, email, classified)
 
     valid, reason = _validate_deep_html(deep_html, classified.get("focus") or [])
     if not valid:
         logger.warning("报告内容质量闸门未通过 stage=final reason=%s; use_safe_fallback=true", reason)
         return _fallback_html(period, email, classified)
+    logger.info(
+        "报告质量闭环 stage=ai outcome=pass focus_count=%d",
+        len(classified.get("focus") or []),
+    )
 
     # AI 只负责深度分析段；看板表由模板保证彩色与可滚动
     if "免责" not in deep_html and "不构成" not in deep_html:
