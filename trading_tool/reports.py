@@ -655,13 +655,19 @@ def _validate_deep_html(deep_html: str, focus: list) -> tuple:
         else:
             section = deep_html
         section_plain = html_lib.unescape(re.sub(r"<[^>]+>", " ", section)).lower()
+        company_name = str(item.get("name") or "").strip()
+        if company_name and company_name.lower() not in section_plain:
+            return False, "missing_company_name"
         if family in ("conflict", ""):
             # Unknown or conflicting identity is acceptable only as an explicit safe downgrade.
             if "基本面资料不足" not in section_plain:
                 return False, "unverified_business_identity"
             continue
-        if family == "dairy" and any(k in section_plain for k in ("流量入口", "广告加载率", "广告预算", "用户时长", "平台变现")):
-            return False, "cross_industry_contamination"
+        if family == "dairy":
+            if any(k in section_plain for k in ("流量入口", "广告加载率", "广告预算", "用户时长", "平台变现")):
+                return False, "cross_industry_contamination"
+            if not any(k in section_plain for k in ("乳制品", "原奶", "液态奶", "奶粉", "渠道库存")):
+                return False, "missing_business_specific_content"
         if family == "conglomerate":
             if not any(k in section_plain for k in ("伯克希尔", "保险", "浮存金", "资本配置", "经营企业", "现金储备")):
                 return False, "missing_business_specific_content"
@@ -670,6 +676,11 @@ def _validate_deep_html(deep_html: str, focus: list) -> tuple:
                 return False, "cross_industry_contamination"
             if not any(k in section_plain for k in ("矿", "铜", "金属", "品位", "冶炼")):
                 return False, "missing_business_specific_content"
+        if any(k in section_plain for k in ("若行业资本开支/政策", "行业资本开支/政策或需求主线")):
+            return False, "generic_falsification"
+        required_labels = ("叙事", "供需瓶颈", "质地", "信号交叉", "证伪")
+        if any(label not in section_plain for label in required_labels):
+            return False, "missing_report_section"
     return True, "ok"
 
 
