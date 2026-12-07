@@ -209,6 +209,11 @@ def analyze_symbol(symbol: str, name: str = "") -> dict:
         except Exception:
             d["industry"] = ""
             d["business_summary"] = ""
+        override = _REPORT_ENTITY_OVERRIDES.get(_report_symbol_key(symbol))
+        if override:
+            d["name"] = override["name"]
+            d["industry"] = override["industry"]
+            d["business_summary"] = override["business_summary"]
         return d
     except Exception as e:
         return {"symbol": symbol, "code": symbol, "name": name, "error": str(e)[:80]}
