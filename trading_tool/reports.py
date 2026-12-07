@@ -426,6 +426,10 @@ _REPORT_ENTITY_OVERRIDES = {
 
 def _report_symbol_key(symbol: str) -> str:
     key = re.sub(r"[^A-Z0-9.\-]", "", str(symbol or "").upper())
+    if key.startswith(("SH", "SZ", "BJ")) and key[2:].isdigit():
+        key = key[2:]
+    if key.endswith((".SS", ".SZ")):
+        key = key[:-3]
     return key
 
 
