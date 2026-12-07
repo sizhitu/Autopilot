@@ -689,7 +689,7 @@ def _validate_deep_html(deep_html: str, focus: list) -> tuple:
                 return False, "missing_business_specific_content"
         if any(label not in section_plain for label in required_labels):
             return False, "missing_report_section"
-        falsification = section_plain.rsplit("证伪", 1)[-1]
+        falsification = section_plain.split("证伪", 1)[-1]
         if any(k in falsification for k in ("若行业资本开支/政策", "行业资本开支/政策或需求主线")):
             return False, "generic_falsification"
         falsification_terms = {
