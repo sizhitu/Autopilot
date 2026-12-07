@@ -99,3 +99,48 @@ def test_conflicting_company_fields_only_pass_when_explicitly_downgraded():
     safe_html = reports._fallback_deep(item)
     valid, reason = reports._validate_deep_html(safe_html, [item])
     assert valid, reason
+
+
+
+def test_ai_output_is_retried_once_after_quality_failure(monkeypatch):
+    item = _item("600887", "伊利股份", "乳制品", "乳制品企业")
+    bad = (
+        "<h3>600887 伊利股份</h3><ul>"
+        "<li>平台价值取决于流量入口与变现闭环。</li></ul>"
+    )
+    good = reports._fallback_deep(item)
+    calls = []
+
+    def fake_chat(system, user, max_tokens=3500, temperature=0.3):
+        calls.append((user, temperature))
+        return bad if len(calls) == 1 else good
+
+    monkeypatch.setattr(reports.ai_client, "chat", fake_chat)
+    classified = {"focus": [item]}
+    result = reports._generate_validated_ai_html("system", "user", classified)
+    assert result == good
+    assert len(calls) == 2
+    assert calls[1][1] == 0.2
+    assert "质量校验" in calls[1][0]
+
+
+def test_ai_output_falls_back_after_second_quality_failure(monkeypatch):
+    item = _item("600887", "伊利股份", "乳制品", "乳制品企业")
+    bad = "<h3>600887 伊利股份</h3><p>平台流量入口和广告加载率。</p>"
+    calls = []
+
+    def fake_chat(system, user, max_tokens=3500, temperature=0.3):
+        calls.append(user)
+        return bad
+
+    monkeypatch.setattr(reports.ai_client, "chat", fake_chat)
+    result = reports._generate_validated_ai_html("system", "user", {"focus": [item]})
+    assert result == ""
+    assert len(calls) == 2
+
+
+def test_company_profile_is_not_cut_off_with_an_ellipsis():
+    item = _item("FCX", "Freeport-McMoRan", "铜矿与金属矿业", "铜矿业务。" * 80)
+    html = reports._fallback_deep(item)
+    assert item["business_summary"] in html
+    assert "…" not in html
