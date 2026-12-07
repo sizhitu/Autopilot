@@ -201,11 +201,6 @@ def analyze_symbol(symbol: str, name: str = "") -> dict:
             f = _get_fetcher()
             d["industry"] = f.fetch_industry(symbol) or ""
             d["business_summary"] = f.fetch_profile(symbol) or ""
-            override = _REPORT_ENTITY_OVERRIDES.get(_report_symbol_key(symbol))
-            if override:
-                d["name"] = override["name"]
-                d["industry"] = override["industry"]
-                d["business_summary"] = override["business_summary"]
         except Exception:
             d["industry"] = ""
             d["business_summary"] = ""
