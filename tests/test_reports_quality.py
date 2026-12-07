@@ -140,7 +140,17 @@ def test_ai_output_falls_back_after_second_quality_failure(monkeypatch):
 
 
 def test_company_profile_is_not_cut_off_with_an_ellipsis():
-    item = _item("FCX", "Freeport-McMoRan", "铜矿与金属矿业", "铜矿业务。" * 80)
+    item = _item("SCCO", "Southern Copper", "铜矿与金属矿业", "铜矿业务。" * 80)
     html = reports._fallback_deep(item)
     assert item["business_summary"] in html
     assert "…" not in html
+
+
+def test_falsification_conditions_are_business_specific():
+    mining = reports._falsification_condition("mining")
+    dairy = reports._falsification_condition("dairy")
+    berkshire = reports._falsification_condition("conglomerate")
+    assert "铜" in mining and "矿山" in mining
+    assert "原奶" in dairy and "渠道库存" in dairy
+    assert "承保纪律" in berkshire and "浮存金" in berkshire
+    assert mining != dairy != berkshire
