@@ -182,3 +182,13 @@ def test_ai_prompt_receives_canonical_issuer_context_not_provider_mismatch():
     assert '"industry": "乳制品"' in prompt
     assert '"falsification_hint"' in prompt
     assert "原奶成本" in prompt
+
+
+
+def test_minimal_safe_fallback_is_itself_a_valid_published_result():
+    item = _item("UNKNOWN", "Unknown Co", "", "")
+    html = reports._safe_insufficient_deep(item)
+    valid, reason = reports._validate_deep_html(html, [item])
+    assert valid, reason
+    assert "基本面资料不足" in html
+    assert "不推断需求与供给约束" in html
