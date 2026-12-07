@@ -482,6 +482,25 @@ def _report_business_summary(a: dict) -> str:
     return override["business_summary"] if override else str(a.get("business_summary") or "")
 
 
+def _falsification_condition(family: str) -> str:
+    """Return a falsifiable, business-specific condition; never reuse one sector's risks."""
+    conditions = {
+        "mining": "若铜等核心产品实现价格持续低于边际现金成本、矿山品位/产量恶化或关键项目资本开支失控，供给约束与盈利弹性逻辑需要下修。",
+        "dairy": "若原奶成本上升而产品提价无法传导、渠道库存持续累积且终端动销和现金回款同步转弱，品牌与渠道优势的判断需要下修。",
+        "conglomerate": "若保险承保纪律持续恶化、浮存金成本上升，或主要经营子公司盈利与资本配置回报长期下降，应重新评估其复利能力。",
+        "internet": "若用户活跃与留存下滑、广告加载/转化效率下降或监管改变核心变现模式，平台网络效应和盈利质量判断需要下修。",
+        "semiconductor": "若关键产品份额、客户认证或毛利率持续下滑，且库存与资本开支上升未转化为现金流，技术卡位逻辑需要下修。",
+        "healthcare": "若核心产品临床/注册进展受阻、支付与报销条件恶化，或获客费用持续快于收入增长，增长质量判断需要下修。",
+        "aerospace": "若发射/交付里程碑持续延期、合同无法转化为现金回款或融资需求显著上升，商业化兑现逻辑需要下修。",
+        "fund": "若指数成分、跟踪规则或流动性发生实质变化，或费用与跟踪误差持续扩大，应重新评估该工具是否仍匹配原配置目标。",
+        "power": "若订单取消、交付周期缩短伴随价格竞争加剧，且产能利用率和现金回款同步恶化，电网/电气化瓶颈溢价逻辑需要下修。",
+    }
+    return conditions.get(
+        family,
+        "在公司主营业务与资料来源核实前，不设置公司特定的基本面证伪条件；价格结构失效仅说明技术判断需要重估。",
+    )
+
+
 def _structural_thesis(industry: str, biz: str, name: str, symbol: str = "") -> tuple:
     """
     参考优质研报骨架：旧地图→新需求→供给约束→质地锚点。
@@ -581,6 +600,8 @@ def _build_prompts(period: str, email: str, classified: dict) -> tuple:
         f["thesis_hint"] = th
         f["supply_demand_hint"] = sup
         f["quality_hint"] = qual
+        _industry, _family = _report_entity_context(f)
+        f["falsification_hint"] = _falsification_condition(_family)
     payload = {
         "period": period_cn,
         "focus": focus,
@@ -712,8 +733,8 @@ def _fallback_deep(a: dict) -> str:
         f"动作 <span style='color:{_color_for_action(a)};font-weight:700;'>{action}</span>；"
         f"{_analyst_line(a)}。"
         f"同向则价格行为与结构叙事较一致；背离则优先降低单标签权重。</li>"
-        f"<li style='margin:0;'><strong style='color:{C_DIM};'>证伪</strong>：若行业资本开支/政策或需求主线被公开数据证伪，"
-        f"或价格跌破关键均线区且放量反向，原「瓶颈溢价」叙事需降权。</li>"
+        f"<li style='margin:0;'><strong style='color:{C_DIM};'>证伪</strong>：{_falsification_condition(_report_entity_context(a)[1])} "
+        f"价格跌破关键结构且放量反向时，技术判断另行失效。</li>"
         f"</ul></div>"
     )
 
