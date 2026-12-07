@@ -615,13 +615,6 @@ def _validate_deep_html(deep_html: str, focus: list) -> tuple:
         if symbol and symbol not in deep_html:
             return False, "missing_symbol_section"
         industry, family = _report_entity_context(item)
-        if family == "conflict":
-            return False, "source_industry_conflict"
-        if not family:
-            # Unknown business identity must never be filled with a guessed sector story.
-            if "基本面资料不足" not in plain:
-                return False, "unverified_business_identity"
-            continue
         start = deep_html.find(symbol) if symbol else -1
         if start >= 0:
             next_start = deep_html.find("<h3", start + len(symbol))
@@ -629,6 +622,11 @@ def _validate_deep_html(deep_html: str, focus: list) -> tuple:
         else:
             section = deep_html
         section_plain = html_lib.unescape(re.sub(r"<[^>]+>", " ", section)).lower()
+        if family in ("conflict", ""):
+            # Unknown or conflicting identity is acceptable only as an explicit safe downgrade.
+            if "基本面资料不足" not in section_plain:
+                return False, "unverified_business_identity"
+            continue
         if family == "dairy" and any(k in section_plain for k in ("流量入口", "广告加载率", "广告预算", "用户时长", "平台变现")):
             return False, "cross_industry_contamination"
         if family == "conglomerate":
