@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "trading_tool"))
+
+import reports
+
+
+def _item(code: str, name: str, industry: str = "", business_summary: str = "") -> dict:
+    return {
+        "code": code,
+        "symbol": code,
+        "name": name,
+        "industry": industry,
+        "business_summary": business_summary,
+        "bucket": "down",
+        "valuation": "估值位置",
+        "timing": "上涨九转·卖点",
+        "trend_filter": "震荡整理",
+        "action": "关注卖出",
+    }
+
+
+def test_yili_uses_dairy_context_even_if_provider_industry_is_wrong():
+    thesis = reports._structural_thesis(
+        "互联网广告", "乳制品企业，主营乳品生产和销售", "伊利股份", "600887"
+    )
+    combined = " ".join(thesis)
+    assert "乳制品" in combined
+    assert "原奶成本" in combined
+    assert "广告加载率" not in combined
+    assert "流量入口" not in combined
+
+
+def test_berkshire_uses_capital_allocation_and_insurance_context():
+    thesis = reports._structural_thesis("相关行业", "", "伯克希尔", "BRK-B")
+    combined = " ".join(thesis)
+    assert "资本配置" in combined
+    assert "浮存金" in combined
+    assert "保险" in combined
+
+
+def test_unknown_company_fails_closed_instead_of_using_generic_sector_story():
+    thesis = reports._structural_thesis("", "", "Unknown Co", "UNKNOWN")
+    assert "基本面资料不足" in thesis[0]
+    assert "不推断" in thesis[1]
+
+
+def test_fallback_report_sections_pass_quality_gate_for_known_companies():
+    samples = [
+        _item("FCX", "Freeport-McMoRan", "铜矿与金属矿业", "国际金属矿业公司"),
+        _item("600887", "伊利股份", "互联网广告", "乳制品企业"),
+        _item("BRK-B", "伯克希尔", "相关行业", ""),
+    ]
+    for item in samples:
+        html = reports._fallback_deep(item)
+        valid, reason = reports._validate_deep_html(html, [item])
+        assert valid, (item["code"], reason)
+        assert "…" not in html
+        assert "..." not in html
+
+
+def test_yili_cross_industry_ai_output_is_rejected():
+    item = _item("600887", "伊利股份", "乳制品", "乳制品企业")
+    bad_html = (
+        "<h3>600887 伊利股份</h3><ul>"
+        "<li>平台价值取决于流量入口与变现闭环。</li>"
+        "<li>质地看用户时长和广告加载率。</li></ul>"
+    )
+    valid, reason = reports._validate_deep_html(bad_html, [item])
+    assert not valid
+    assert reason == "cross_industry_contamination"
+
+
+def test_berkshire_generic_template_is_rejected():
+    item = _item("BRK-B", "伯克希尔", "多元化控股与保险", "")
+    bad_html = "<h3>BRK-B 伯克希尔</h3><ul><li>相关行业需求与供给瓶颈。</li></ul>"
+    valid, reason = reports._validate_deep_html(bad_html, [item])
+    assert not valid
+    assert reason in ("placeholder", "missing_business_specific_content")
+
+
+def test_truncated_or_placeholder_output_is_rejected():
+    item = _item("FCX", "Freeport-McMoRan", "铜矿与金属矿业", "矿业公司")
+    for bad_html in (
+        "<h3>FCX</h3><p>业务画像：……</p>",
+        "<h3>FCX</h3><p>矿山供给仍然受限…</p>",
+        "<h3>FCX</h3><p>相关行业供需。</p>",
+    ):
+        valid, _ = reports._validate_deep_html(bad_html, [item])
+        assert not valid
+
+
+def test_conflicting_company_fields_only_pass_when_explicitly_downgraded():
+    item = _item("UNKNOWN", "Unknown Co", "互联网广告", "乳制品企业")
+    safe_html = reports._fallback_deep(item)
+    valid, reason = reports._validate_deep_html(safe_html, [item])
+    assert valid, reason
