@@ -24,7 +24,7 @@ def test_us_bar_one_missed_trading_day_is_stale(monkeypatch):
 
 def test_stale_long_yahoo_history_still_tries_fresh_fallback(monkeypatch):
     dates = pd.date_range(end="2026-11-11", periods=100, freq="B")
-    timestamps = [int(ts.timestamp()) for ts in dates]
+    timestamps = [int(ts.tz_localize("America/New_York").timestamp()) for ts in dates]
     quote = {
         "open": [100.0] * len(dates),
         "high": [101.0] * len(dates),
