@@ -45,7 +45,7 @@ from pydantic import BaseModel
 # 导入策略引擎和数据源
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from strategy_engine import FujimotoStrategy, generate_sample_data, SignalType, TrendType
-from data_fetcher import DataFetcher, set_profile_trace_id, reset_profile_trace_id
+from data_fetcher import DataFetcher, invalidate_kline_cache, set_profile_trace_id, reset_profile_trace_id
 from backtest import Backtester, result_to_dict as bt_to_dict
 import ai_client
 from watchlist import (
@@ -1569,6 +1569,13 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
                     cache.set_quote_cache(req.symbol, None)
                 except Exception:
                     pass
+    # force 刷新不仅要绕过分析结果缓存，还必须清除 DataFetcher 的短时 K 线缓存。
+    # 否则 fetch() 可能在 120 秒 TTL 内直接返回旧的同日价格，造成“强制更新”仍显示旧价。
+    if _force:
+        invalidate_kline_cache(req.symbol)
+        _log_api_stage("quote", "kline_memory_cache_invalidated", time.perf_counter(),
+                       outcome="force", rows=0)
+
     def _quote_fetch_df():
         _days = CHART_BARS
         df0 = fetcher.fetch(req.symbol, _days)
