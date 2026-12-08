@@ -761,6 +761,8 @@ class DataFetcher:
                 # —— 解析（两域名共用）——
                 data = result[0]
                 df = _parse_yahoo_chart_frame(data)
+                if len(df) > days:
+                    df = df.tail(days).reset_index(drop=True)
                 parsed = df
                 break
             except Exception as e:
