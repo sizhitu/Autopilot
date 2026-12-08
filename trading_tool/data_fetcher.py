@@ -498,6 +498,27 @@ def _bar_is_stale(last_date, market: str = "us", grace_days: int = 0) -> bool:
     except Exception:
         return True
 
+def quote_cache_is_fresh(end_date, symbol: str) -> bool:
+    """判断分析缓存最后一根日线是否达到该市场最近应有的正式收盘日。"""
+    try:
+        parsed = pd.to_datetime(str(end_date or "").strip()[:10], errors="coerce")
+        if pd.isna(parsed):
+            return False
+        raw = str(symbol or "").strip().lower()
+        cn_indices = {
+            "000001", "000300", "399300", "399001", "399006", "399005",
+            "sh000001", "sh000300", "sz399300", "sz399001", "sz399006", "sz399005",
+        }
+        suffix = raw[2:] if raw.startswith(("sh", "sz", "bj")) else raw
+        is_cn_stock = (
+            (raw.startswith(("sh", "sz", "bj")) and raw not in cn_indices)
+            or (suffix.isdigit() and len(suffix) == 6 and suffix not in cn_indices)
+        )
+        market = "cn" if is_cn_stock else "us"
+        return not _bar_is_stale(parsed.date(), market=market)
+    except Exception:
+        return False
+
 
 def _pick_freshest(frames):
     """日期优先，但禁止用 <90 根的新片段替换已有长序列。"""
