@@ -320,6 +320,90 @@ def _df_last_date(df):
         return None
 
 
+def _yahoo_exchange_date(timestamp, exchange_timezone="America/New_York"):
+    """将 Yahoo epoch 转为交易所本地自然日；美股缺少时区元数据时按纽约时间处理。"""
+    try:
+        tz = ZoneInfo(str(exchange_timezone or "America/New_York"))
+    except Exception:
+        tz = ZoneInfo("America/New_York")
+    return datetime.fromtimestamp(int(timestamp), tz=tz).date().isoformat()
+
+
+def _parse_yahoo_chart_frame(data):
+    """解析 Yahoo 日线；不将扩展时段报价或未复权报价混入复权日线。"""
+    import pandas as pd
+
+    meta = data.get("meta") or {}
+    exchange_tz = meta.get("exchangeTimezoneName") or "America/New_York"
+    timestamps = data.get("timestamp") or []
+    quote = (data.get("indicators", {}).get("quote") or [{}])[0] or {}
+    adj_indicator = (data.get("indicators", {}).get("adjclose") or [])
+    has_adjusted_close = bool(adj_indicator)
+    adj_values = (adj_indicator[0] or {}).get("adjclose") if has_adjusted_close else None
+
+    def aligned(values):
+        values = values or []
+        return list(values[:len(timestamps)]) + [None] * max(0, len(timestamps) - len(values))
+
+    raw_close = aligned(quote.get("close"))
+    close_values = aligned(adj_values) if has_adjusted_close else raw_close
+    dates = [_yahoo_exchange_date(ts, exchange_tz) for ts in timestamps]
+    df = pd.DataFrame({
+        "date": dates,
+        "open": aligned(quote.get("open")),
+        "high": aligned(quote.get("high")),
+        "low": aligned(quote.get("low")),
+        "close": close_values,
+        "volume": aligned(quote.get("volume")),
+    })
+
+    # 仅在原始（未复权）日线中，且 regularMarketTime 与最后一根日线属于
+    # 同一交易所自然日时，才允许用 regularMarketPrice 补齐缺失 close。
+    # 有 adjclose 序列时不能用未复权 RMP 填洞，否则会破坏整个复权序列。
+    if len(df) and not has_adjusted_close:
+        try:
+            rmp = meta.get("regularMarketPrice")
+            rmt = meta.get("regularMarketTime")
+            last_bar_day = dates[-1] if dates else None
+            rmt_day = _yahoo_exchange_date(rmt, exchange_tz) if rmt else None
+            if rmp is not None and rmt_day == last_bar_day:
+                last_i = df.index[-1]
+                if _is_missing_num(df.loc[last_i, "close"]) or df.loc[last_i, "close"] == 0:
+                    df.loc[last_i, "close"] = float(rmp)
+                    for col in ("open", "high", "low"):
+                        if _is_missing_num(df.loc[last_i, col]) or df.loc[last_i, col] == 0:
+                            df.loc[last_i, col] = float(rmp)
+        except (TypeError, ValueError, OverflowError):
+            pass
+
+    # OHLC 与 adjclose 使用同一复权因子；缺失值不推断因子。
+    if has_adjusted_close and len(raw_close) == len(close_values):
+        for i, (raw, adjusted) in enumerate(zip(raw_close, close_values)):
+            if (not _is_missing_num(raw) and not _is_missing_num(adjusted)
+                    and float(raw) > 0 and float(adjusted) > 0):
+                ratio = float(adjusted) / float(raw)
+                for col in ("open", "high", "low"):
+                    value = df.loc[i, col]
+                    if not _is_missing_num(value):
+                        df.loc[i, col] = float(value) * ratio
+
+    df = df.dropna(subset=["close"])
+    df = df[df["close"] > 0].reset_index(drop=True)
+    if len(df):
+        df["open"] = df["open"].fillna(df["close"])
+        df["high"] = df["high"].fillna(df["close"])
+        df["low"] = df["low"].fillna(df["close"])
+    df["volume"] = df["volume"].fillna(0).astype(float)
+    first_trade_ts = meta.get("firstTradeDate")
+    if first_trade_ts:
+        try:
+            df.attrs["listing_date"] = _yahoo_exchange_date(first_trade_ts, exchange_tz)
+        except (TypeError, ValueError, OverflowError):
+            pass
+    df.attrs["price_basis"] = "adjusted" if has_adjusted_close else "raw"
+    return df
+
+
 def is_complete_ipo_history(frame, market: str = "us", min_bars: int = 20) -> bool:
     """仅在行情源明确提供上市日、且K线覆盖上市首日至最新交易日时接受短历史。"""
     try:
@@ -676,65 +760,7 @@ class DataFetcher:
 
                 # —— 解析（两域名共用）——
                 data = result[0]
-                timestamps = data.get('timestamp', [])
-                quote = data.get('indicators', {}).get('quote', [{}])[0]
-                ohlcv = data.get('indicators', {}).get('adjclose', [{}])[0] if 'adjclose' in data.get('indicators', {}) else {}
-                opens = quote.get('open', []); highs = quote.get('high', [])
-                lows = quote.get('low', []); closes = quote.get('close', [])
-                volumes = quote.get('volume', [])
-                adj_closes = ohlcv.get('adjclose', []) if ohlcv else closes
-
-                df = pd.DataFrame({
-                    'date': [datetime.fromtimestamp(t).strftime('%Y-%m-%d') for t in timestamps],
-                    'open': opens, 'high': highs, 'low': lows,
-                    'close': adj_closes,  # 使用前复权收盘价
-                    'volume': volumes,
-                })
-                # Yahoo 常在收盘后数小时内把「当日 bar」的 close 留空，只写在 meta.regularMarketPrice。
-                # dropna 会丢掉这一天，看板就会停在前一交易日并标「延」。
-                try:
-                    meta = data.get('meta') or {}
-                    rmp = meta.get('regularMarketPrice')
-                    if rmp is not None and len(df) > 0:
-                        last_i = df.index[-1]
-                        c0 = df.loc[last_i, 'close']
-                        if _is_missing_num(c0) or c0 == 0:
-                            df.loc[last_i, 'close'] = float(rmp)
-                            for col in ('open', 'high', 'low'):
-                                v = df.loc[last_i, col]
-                                if _is_missing_num(v) or v == 0:
-                                    df.loc[last_i, col] = float(rmp)
-                except Exception:
-                    pass
-                df = df.dropna(subset=['close'])
-                df = df[df['close'] > 0].reset_index(drop=True)
-                df['open'] = df['open'].fillna(df['close'])
-                df['high'] = df['high'].fillna(df['close'])
-                df['low'] = df['low'].fillna(df['close'])
-                df['volume'] = df['volume'].fillna(0).astype(float)
-                if ohlcv and len(adj_closes) == len(closes):
-                    for i in range(len(df)):
-                        if (not _is_missing_num(closes[i])) and closes[i] > 0:
-                            ratio = adj_closes[i] / closes[i]
-                            if not _is_missing_num(df.loc[i, 'open']):
-                                df.loc[i, 'open'] = df.loc[i, 'open'] * ratio
-                            if not _is_missing_num(df.loc[i, 'high']):
-                                df.loc[i, 'high'] = df.loc[i, 'high'] * ratio
-                            if not _is_missing_num(df.loc[i, 'low']):
-                                df.loc[i, 'low'] = df.loc[i, 'low'] * ratio
-                df['date'] = pd.to_datetime(df['date'])
-                # Yahoo chart meta.firstTradeDate 是源站明确提供的上市首日元数据。
-                # 不可用时保持 None；不能从当前返回K线的起点猜上市日期。
-                try:
-                    first_trade_ts = (data.get("meta") or {}).get("firstTradeDate")
-                    if first_trade_ts:
-                        df.attrs["listing_date"] = datetime.fromtimestamp(
-                            int(first_trade_ts), tz=timezone.utc
-                        ).date().isoformat()
-                except Exception:
-                    pass
-                if len(df) > days:
-                    df = df.tail(days).reset_index(drop=True)
+                df = _parse_yahoo_chart_frame(data)
                 parsed = df
                 break
             except Exception as e:
@@ -788,20 +814,12 @@ class DataFetcher:
                             outcome="ok" if df_n is not None and len(df_n) else "unavailable",
                             rows=len(df_n) if df_n is not None else 0)
 
-        # 优先选择历史更长的数据源，避免把未复权的 Stooq/Nasdaq 价格拼进 Yahoo
-        # 的前复权序列；只有同一 Yahoo 序列的最新日期补齐时才追加 Nasdaq 新行。
-        best = parsed.copy() if parsed is not None and len(parsed) > 0 else None
-        long_fallback = max(fallback_frames, key=len) if fallback_frames else None
-        if long_fallback is not None and (best is None or len(long_fallback) > len(best)):
-            best = long_fallback.copy()
-        elif best is not None and df_n is not None and len(df_n) > 0:
-            base_last = _df_last_date(best)
-            part = df_n.copy()
-            part["date"] = pd.to_datetime(part["date"])
-            if base_last is not None:
-                part = part[part["date"].dt.date > base_last]
-            if len(part):
-                best = _merge_ohlc_frames([best, part])
+        # 不跨供应商拼接日线：Yahoo adjclose 与 Stooq/Nasdaq 原始 close
+        # 可能采用不同复权基准；即使日期不重叠，拼接也会污染收益率与指标。
+        # 选择历史覆盖最长的单一来源，避免制造看似完整但价格口径不一致的序列。
+        candidates = [frame for frame in [parsed, *fallback_frames]
+                      if frame is not None and len(frame) > 0]
+        best = max(candidates, key=len).copy() if candidates else None
 
         if best is not None and len(best) > 0:
             if parsed is not None and (getattr(parsed, "attrs", {}) or {}).get("listing_date"):
