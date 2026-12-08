@@ -292,16 +292,17 @@ def test_quote_analysis_cache_freshness_uses_regular_us_close_boundary(monkeypat
     assert data_fetcher.quote_cache_is_fresh("2026-12-09", "ETN")
 
 
-def test_force_quote_refresh_invalidates_kline_memory_cache(monkeypatch):
-    import web_app
+def test_invalidate_kline_cache_clears_only_requested_symbol():
+    data_fetcher._KLINE_CACHE.clear()
+    data_fetcher._KLINE_CACHE_TS.clear()
+    data_fetcher._KLINE_CACHE[("OUST", 300)] = pd.DataFrame({"close": [28.94]})
+    data_fetcher._KLINE_CACHE_TS[("OUST", 300)] = 1.0
+    data_fetcher._KLINE_CACHE[("ETN", 300)] = pd.DataFrame({"close": [350.0]})
+    data_fetcher._KLINE_CACHE_TS[("ETN", 300)] = 1.0
 
-    calls = []
-    monkeypatch.setattr(
-        data_fetcher, "invalidate_kline_cache",
-        lambda symbol=None: calls.append(symbol),
-    )
+    data_fetcher.invalidate_kline_cache("OUST")
 
-    assert web_app._invalidate_quote_kline_cache("OUST", force=True)
-    assert calls == ["OUST"]
-    assert not web_app._invalidate_quote_kline_cache("OUST", force=False)
-    assert calls == ["OUST"]
+    assert ("OUST", 300) not in data_fetcher._KLINE_CACHE
+    assert ("OUST", 300) not in data_fetcher._KLINE_CACHE_TS
+    assert ("ETN", 300) in data_fetcher._KLINE_CACHE
+    assert ("ETN", 300) in data_fetcher._KLINE_CACHE_TS
