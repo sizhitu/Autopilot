@@ -290,3 +290,18 @@ def test_quote_analysis_cache_freshness_uses_regular_us_close_boundary(monkeypat
     )
     assert not data_fetcher.quote_cache_is_fresh("2026-12-08", "ETN")
     assert data_fetcher.quote_cache_is_fresh("2026-12-09", "ETN")
+
+
+def test_force_quote_refresh_invalidates_kline_memory_cache(monkeypatch):
+    import web_app
+
+    calls = []
+    monkeypatch.setattr(
+        data_fetcher, "invalidate_kline_cache",
+        lambda symbol=None: calls.append(symbol),
+    )
+
+    assert web_app._invalidate_quote_kline_cache("OUST", force=True)
+    assert calls == ["OUST"]
+    assert not web_app._invalidate_quote_kline_cache("OUST", force=False)
+    assert calls == ["OUST"]
