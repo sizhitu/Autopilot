@@ -278,14 +278,15 @@ def test_quote_analysis_cache_requires_latest_expected_session_date(monkeypatch)
 def test_quote_analysis_cache_freshness_uses_regular_us_close_boundary(monkeypatch):
     before_close = datetime(2026, 12, 9, 15, 59, tzinfo=ZoneInfo("America/New_York"))
     after_close = datetime(2026, 12, 9, 16, 1, tzinfo=ZoneInfo("America/New_York"))
+    expected_session_date = data_fetcher._expected_session_date
     monkeypatch.setattr(
         data_fetcher, "_expected_session_date",
-        lambda market="us": data_fetcher._expected_session_date("us", before_close),
+        lambda market="us": expected_session_date("us", before_close),
     )
     assert data_fetcher.quote_cache_is_fresh("2026-12-08", "ETN")
     monkeypatch.setattr(
         data_fetcher, "_expected_session_date",
-        lambda market="us": data_fetcher._expected_session_date("us", after_close),
+        lambda market="us": expected_session_date("us", after_close),
     )
     assert not data_fetcher.quote_cache_is_fresh("2026-12-08", "ETN")
     assert data_fetcher.quote_cache_is_fresh("2026-12-09", "ETN")
