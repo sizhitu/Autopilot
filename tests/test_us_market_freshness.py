@@ -306,3 +306,23 @@ def test_invalidate_kline_cache_clears_only_requested_symbol():
     assert ("OUST", 300) not in data_fetcher._KLINE_CACHE_TS
     assert ("ETN", 300) in data_fetcher._KLINE_CACHE
     assert ("ETN", 300) in data_fetcher._KLINE_CACHE_TS
+
+
+def test_quote_handler_does_not_shadow_module_cache_invalidator():
+    import ast
+    from pathlib import Path
+
+    source = Path("trading_tool/web_app.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    quote_handler = next(
+        node for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "_get_quote_unlocked"
+    )
+    local_imports = [
+        alias.name
+        for node in ast.walk(quote_handler)
+        if isinstance(node, ast.ImportFrom) and node.module == "data_fetcher"
+        for alias in node.names
+    ]
+    assert "invalidate_kline_cache" not in local_imports
