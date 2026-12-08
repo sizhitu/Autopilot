@@ -1520,6 +1520,18 @@ class QuoteRequest(BaseModel):
     force: bool = False
 
 
+def _invalidate_quote_kline_cache(symbol: str, force: bool = False) -> bool:
+    """强制刷新时同时失效底层 K 线内存缓存，避免复用旧的同日价格。"""
+    if not force:
+        return False
+    try:
+        from data_fetcher import invalidate_kline_cache
+        invalidate_kline_cache(symbol)
+        return True
+    except Exception:
+        return False
+
+
 async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
                     authorization: Optional[str] = Header(None)):
     """
@@ -1569,6 +1581,13 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
                     cache.set_quote_cache(req.symbol, None)
                 except Exception:
                     pass
+    # force 刷新不仅要绕过分析结果缓存，还必须清除 DataFetcher 的短时 K 线缓存。
+    # 否则 fetch() 可能在 120 秒 TTL 内直接返回旧的同日价格，造成“强制更新”仍显示旧价。
+    if _force:
+        if _invalidate_quote_kline_cache(req.symbol, force=True):
+            _log_api_stage("quote", "kline_memory_cache_invalidated", time.perf_counter(),
+                           outcome="force", rows=0)
+
     def _quote_fetch_df():
         _days = CHART_BARS
         df0 = fetcher.fetch(req.symbol, _days)
