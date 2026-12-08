@@ -1581,7 +1581,6 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
         df0 = fetcher.fetch(req.symbol, _days)
         if df0 is None or (len(df0) < 200 and not _quote_df_has_complete_ipo_history(df0, req.symbol)):
             try:
-                from data_fetcher import invalidate_kline_cache
                 invalidate_kline_cache(req.symbol)
             except Exception:
                 pass
