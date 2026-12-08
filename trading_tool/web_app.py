@@ -1520,18 +1520,6 @@ class QuoteRequest(BaseModel):
     force: bool = False
 
 
-def _invalidate_quote_kline_cache(symbol: str, force: bool = False) -> bool:
-    """强制刷新时同时失效底层 K 线内存缓存，避免复用旧的同日价格。"""
-    if not force:
-        return False
-    try:
-        from data_fetcher import invalidate_kline_cache
-        invalidate_kline_cache(symbol)
-        return True
-    except Exception:
-        return False
-
-
 async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
                     authorization: Optional[str] = Header(None)):
     """
