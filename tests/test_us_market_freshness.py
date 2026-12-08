@@ -171,3 +171,83 @@ def test_stooq_long_history_is_preferred_before_short_nasdaq_fallback(monkeypatc
 
     assert len(result) == 270
     assert data_fetcher._df_last_date(result) == date(2026, 11, 12)
+
+
+def _yahoo_payload(timestamp, *, close=None, adjclose=None, regular_price=123.0,
+                   regular_time=None, timezone_name="America/New_York"):
+    quote = {
+        "open": [120.0],
+        "high": [125.0],
+        "low": [119.0],
+        "close": [close],
+        "volume": [1000],
+    }
+    meta = {
+        "exchangeTimezoneName": timezone_name,
+        "regularMarketPrice": regular_price,
+    }
+    if regular_time is not None:
+        meta["regularMarketTime"] = regular_time
+    indicators = {"quote": [quote]}
+    if adjclose is not None:
+        indicators["adjclose"] = [{"adjclose": [adjclose]}]
+    return {"timestamp": [timestamp], "indicators": indicators, "meta": meta}
+
+
+def test_yahoo_epoch_uses_exchange_timezone_for_us_daily_bar():
+    # 01:00 UTC on Dec 9 is still Dec 8 in New York (20:00 ET).
+    ts = int(datetime(2026, 12, 9, 1, 0, tzinfo=ZoneInfo("UTC")).timestamp())
+    assert data_fetcher._yahoo_exchange_date(ts, "America/New_York") == "2026-12-08"
+
+
+def test_regular_market_price_only_fills_matching_regular_session_day():
+    bar_ts = int(datetime(2026, 12, 9, 21, 0, tzinfo=ZoneInfo("UTC")).timestamp())
+    matching_rmt = int(datetime(2026, 12, 9, 21, 30, tzinfo=ZoneInfo("UTC")).timestamp())
+    stale_rmt = int(datetime(2026, 12, 10, 1, 30, tzinfo=ZoneInfo("UTC")).timestamp())
+
+    matching = data_fetcher._parse_yahoo_chart_frame(
+        _yahoo_payload(bar_ts, close=None, regular_time=matching_rmt)
+    )
+    stale = data_fetcher._parse_yahoo_chart_frame(
+        _yahoo_payload(bar_ts, close=None, regular_time=stale_rmt)
+    )
+
+    assert len(matching) == 1
+    assert matching.iloc[-1]["close"] == 123.0
+    assert len(stale) == 0
+
+
+def test_adjusted_close_missing_is_not_filled_with_unadjusted_regular_price():
+    bar_ts = int(datetime(2026, 12, 9, 21, 0, tzinfo=ZoneInfo("UTC")).timestamp())
+    matching_rmt = int(datetime(2026, 12, 9, 21, 30, tzinfo=ZoneInfo("UTC")).timestamp())
+    payload = _yahoo_payload(
+        bar_ts, close=120.0, adjclose=None, regular_price=123.0,
+        regular_time=matching_rmt,
+    )
+    # Presence of adjclose indicator with a missing value must not be confused
+    # with absence of an adjusted series.
+    payload["indicators"]["adjclose"] = [{"adjclose": [None]}]
+    frame = data_fetcher._parse_yahoo_chart_frame(payload)
+    assert len(frame) == 0
+
+
+def test_adjusted_ohlc_uses_same_adjustment_factor_as_adjusted_close():
+    bar_ts = int(datetime(2026, 12, 9, 21, 0, tzinfo=ZoneInfo("UTC")).timestamp())
+    payload = _yahoo_payload(bar_ts, close=100.0, adjclose=80.0)
+    frame = data_fetcher._parse_yahoo_chart_frame(payload)
+
+    assert frame.iloc[-1]["close"] == 80.0
+    assert frame.iloc[-1]["open"] == 96.0
+    assert frame.iloc[-1]["high"] == 100.0
+    assert frame.iloc[-1]["low"] == 95.2
+
+
+def test_us_overnight_and_20_to_21_pause_do_not_move_daily_session_boundary():
+    zone = ZoneInfo("America/New_York")
+    before_close = datetime(2026, 12, 9, 15, 59, tzinfo=zone)
+    pause = datetime(2026, 12, 9, 20, 30, tzinfo=zone)
+    overnight = datetime(2026, 12, 9, 22, 0, tzinfo=zone)
+
+    assert data_fetcher._expected_session_date("us", before_close) == date(2026, 12, 8)
+    assert data_fetcher._expected_session_date("us", pause) == date(2026, 12, 9)
+    assert data_fetcher._expected_session_date("us", overnight) == date(2026, 12, 9)
