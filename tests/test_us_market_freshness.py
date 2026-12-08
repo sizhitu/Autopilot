@@ -92,7 +92,7 @@ def test_stale_yahoo_history_does_not_splice_different_provider_prices(monkeypat
 
 def test_stale_full_yahoo_history_returns_without_slow_fallback(monkeypatch):
     dates = pd.date_range(end="2026-11-11", periods=270, freq="B")
-    timestamps = [int(ts.timestamp()) for ts in dates]
+    timestamps = [int(ts.tz_localize("America/New_York").timestamp()) for ts in dates]
     quote = {
         "open": [100.0] * len(dates),
         "high": [101.0] * len(dates),
