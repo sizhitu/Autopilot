@@ -398,7 +398,7 @@ def _parse_yahoo_chart_frame(data):
     first_trade_ts = meta.get("firstTradeDate")
     if first_trade_ts:
         try:
-            df.attrs["listing_date"] = _yahoo_exchange_date(first_trade_ts, exchange_tz)
+            df.attrs["listing_date"] = datetime.fromtimestamp(int(first_trade_ts), tz=timezone.utc).date().isoformat()
         except (TypeError, ValueError, OverflowError):
             pass
     df.attrs["price_basis"] = "adjusted" if has_adjusted_close else "raw"
