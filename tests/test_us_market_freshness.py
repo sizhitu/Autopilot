@@ -22,7 +22,7 @@ def test_us_bar_one_missed_trading_day_is_stale(monkeypatch):
     assert not data_fetcher._bar_is_stale(date(2026, 11, 12), "us")
 
 
-def test_stale_long_yahoo_history_still_tries_fresh_fallback(monkeypatch):
+def test_stale_yahoo_history_does_not_splice_different_provider_prices(monkeypatch):
     dates = pd.date_range(end="2026-11-11", periods=100, freq="B")
     timestamps = [int(ts.tz_localize("America/New_York").timestamp()) for ts in dates]
     quote = {
@@ -85,8 +85,8 @@ def test_stale_long_yahoo_history_still_tries_fresh_fallback(monkeypatch):
     result = fetcher.fetch_us_stock("AAPL", days=300)
 
     assert called["nasdaq"] == 1
-    assert data_fetcher._df_last_date(result) == date(2026, 11, 12)
-    assert len(result) == 101
+    assert data_fetcher._df_last_date(result) == date(2026, 11, 11)
+    assert len(result) == 100
 
 
 
