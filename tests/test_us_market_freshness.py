@@ -194,6 +194,16 @@ def _yahoo_payload(timestamp, *, close=None, adjclose=None, regular_price=123.0,
     return {"timestamp": [timestamp], "indicators": indicators, "meta": meta}
 
 
+def test_yahoo_chart_frame_preserves_datetime_date_dtype():
+    bar_ts = int(datetime(2026, 12, 9, 21, 0, tzinfo=ZoneInfo("UTC")).timestamp())
+    frame = data_fetcher._parse_yahoo_chart_frame(
+        _yahoo_payload(bar_ts, close=120.0, adjclose=120.0)
+    )
+
+    assert pd.api.types.is_datetime64_any_dtype(frame["date"])
+    assert frame["date"].iloc[0].strftime("%Y-%m-%d") == "2026-12-09"
+
+
 def test_yahoo_epoch_uses_exchange_timezone_for_us_daily_bar():
     # 01:00 UTC on Dec 9 is still Dec 8 in New York (20:00 ET).
     ts = int(datetime(2026, 12, 9, 1, 0, tzinfo=ZoneInfo("UTC")).timestamp())
