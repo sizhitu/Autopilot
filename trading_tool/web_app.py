@@ -1587,7 +1587,18 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
         _log_api_stage("quote", "market_data_fetch", _fetch_started,
                        outcome="ok", rows=len(df) if df is not None else 0)
         source = "live"
-        stale = False
+        try:
+            _last_bar_date = df["date"].iloc[-1] if df is not None and len(df) and "date" in df.columns else None
+            from data_fetcher import quote_cache_is_fresh
+            stale = not quote_cache_is_fresh(_last_bar_date, req.symbol)
+            _log_api_stage(
+                "quote", "market_data_freshness", time.perf_counter(),
+                outcome="stale" if stale else "fresh", rows=len(df) if df is not None else 0,
+            )
+        except Exception:
+            stale = True
+            _log_api_stage("quote", "market_data_freshness", time.perf_counter(),
+                           outcome="unknown_stale")
     except Exception as e:
         _log_api_stage("quote", "market_data_fetch", _fetch_started, outcome="error")
         # 第一层兜底：直接用此前缓存的完整行情分析结果
@@ -1630,7 +1641,7 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
             pass
 
     # 实时成功时，把每日 K 线写入缓存层（供回测 / 指标分析 / 容错）
-    if source == "live" and df is not None and (len(df) >= 180 or _quote_df_has_complete_ipo_history(df, req.symbol)):
+    if source == "live" and not stale and df is not None and (len(df) >= 180 or _quote_df_has_complete_ipo_history(df, req.symbol)):
         try:
             _daily_store_started = time.perf_counter()
             daily_store.store_daily_bars(req.symbol, df, source=source)
@@ -1726,7 +1737,7 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
     payload = _clamp_quote_chart(payload)
 
     # 常规历史缓存阈值仍为250根；可信且完整的新股历史允许少于250根缓存。
-    if source == "live":
+    if source == "live" and not stale:
         try:
             _cn = len(((payload.get("chart") or {}).get("candles")) or [])
             if _cn >= 250 or _quote_payload_has_complete_ipo_history(payload):
