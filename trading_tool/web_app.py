@@ -1635,7 +1635,6 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
     # 常规标的继续补足长历史；已确认完整的新股历史不因根数不足而重复强拉
     if len(df) < 250 and not _quote_df_has_complete_ipo_history(df, req.symbol):
         try:
-            from data_fetcher import invalidate_kline_cache
             invalidate_kline_cache(req.symbol)
             cache.delete_quote_cache(req.symbol)
         except Exception:
