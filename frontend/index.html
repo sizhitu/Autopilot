@@ -5920,7 +5920,7 @@ function renderActionLogList(code, remote, keepRemote) {
     }).join('');
     window._actionLogView = chrono;
   }
-  box.innerHTML = '<div class="act-log-headrow"><span>日期</span><span>动作</span><span>现价</span></div>' + rows.map(r => {
+  box.innerHTML = '<div class="act-log-headrow"><span>日期</span><span>动作</span><span title="信号触发时记录的价格，并非当日收盘价">信号价</span></div>' + rows.map(r => {
     const act = r.action || '观望';
     const str = (act !== '观望' && Number(r.strength) >= 1) ? (' ·' + r.strength) : '';
     const tone = _actTone(act);
