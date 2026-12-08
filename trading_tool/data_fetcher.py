@@ -349,8 +349,12 @@ def _parse_yahoo_chart_frame(data):
     raw_close = aligned(quote.get("close"))
     close_values = aligned(adj_values) if has_adjusted_close else raw_close
     dates = [_yahoo_exchange_date(ts, exchange_tz) for ts in timestamps]
+    # Downstream quote serialization and strategy code expect pandas timestamps,
+    # not ISO strings. Keep the exchange-local calendar date while restoring the
+    # established datetime64[ns] DataFrame contract.
+    date_values = pd.to_datetime(dates, errors="coerce")
     df = pd.DataFrame({
-        "date": dates,
+        "date": date_values,
         "open": aligned(quote.get("open")),
         "high": aligned(quote.get("high")),
         "low": aligned(quote.get("low")),
