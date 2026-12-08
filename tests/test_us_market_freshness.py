@@ -261,3 +261,31 @@ def test_us_overnight_and_20_to_21_pause_do_not_move_daily_session_boundary():
     assert data_fetcher._expected_session_date("us", before_close) == date(2026, 12, 8)
     assert data_fetcher._expected_session_date("us", pause) == date(2026, 12, 9)
     assert data_fetcher._expected_session_date("us", overnight) == date(2026, 12, 9)
+
+
+def test_quote_analysis_cache_requires_latest_expected_session_date(monkeypatch):
+    monkeypatch.setattr(
+        data_fetcher, "_expected_session_date",
+        lambda market="us": date(2026, 12, 9) if market == "us" else date(2026, 12, 8),
+    )
+
+    assert data_fetcher.quote_cache_is_fresh("2026-12-09", "ASTS")
+    assert not data_fetcher.quote_cache_is_fresh("2026-12-08", "ASTS")
+    assert data_fetcher.quote_cache_is_fresh("2026-12-08", "600519")
+    assert not data_fetcher.quote_cache_is_fresh("not-a-date", "ASTS")
+
+
+def test_quote_analysis_cache_freshness_uses_regular_us_close_boundary(monkeypatch):
+    before_close = datetime(2026, 12, 9, 15, 59, tzinfo=ZoneInfo("America/New_York"))
+    after_close = datetime(2026, 12, 9, 16, 1, tzinfo=ZoneInfo("America/New_York"))
+    monkeypatch.setattr(
+        data_fetcher, "_expected_session_date",
+        lambda market="us": data_fetcher._expected_session_date("us", before_close),
+    )
+    assert data_fetcher.quote_cache_is_fresh("2026-12-08", "ETN")
+    monkeypatch.setattr(
+        data_fetcher, "_expected_session_date",
+        lambda market="us": data_fetcher._expected_session_date("us", after_close),
+    )
+    assert not data_fetcher.quote_cache_is_fresh("2026-12-08", "ETN")
+    assert data_fetcher.quote_cache_is_fresh("2026-12-09", "ETN")
