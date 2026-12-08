@@ -203,7 +203,7 @@ def test_yahoo_epoch_uses_exchange_timezone_for_us_daily_bar():
 def test_regular_market_price_only_fills_matching_regular_session_day():
     bar_ts = int(datetime(2026, 12, 9, 21, 0, tzinfo=ZoneInfo("UTC")).timestamp())
     matching_rmt = int(datetime(2026, 12, 9, 21, 30, tzinfo=ZoneInfo("UTC")).timestamp())
-    stale_rmt = int(datetime(2026, 12, 10, 1, 30, tzinfo=ZoneInfo("UTC")).timestamp())
+    stale_rmt = int(datetime(2026, 12, 10, 5, 30, tzinfo=ZoneInfo("UTC")).timestamp())
 
     matching = data_fetcher._parse_yahoo_chart_frame(
         _yahoo_payload(bar_ts, close=None, regular_time=matching_rmt)
