@@ -241,8 +241,8 @@ class Backtester:
                     or (sys_ok and tool_ok)
                     or (sys_ok and time_ok)
                     or (tool_ok and time_ok)
-                    or (sig in (SignalType.BUY, SignalType.ADD) and any(
-                        k in action_txt for k in ("买入", "加仓", "建仓", "九转", "三层", "时机主导", "试探")
+                    or (sig in (SignalType.BUY, SignalType.ADD, SignalType.LIGHT_BUY) and any(
+                        k in action_txt for k in ("买入", "加仓", "建仓", "九转", "三层", "时机主导", "试探", "试错")
                     ))
                 )
                 _wait_txt = "观望" in action_txt and not any(
