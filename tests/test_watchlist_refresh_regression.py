@@ -719,3 +719,20 @@ def test_sell_strength_uses_sell_flag_when_both_timing_sides_pass():
     strength, detail = adjust(3, layers, "sell")
     assert strength == 4
     assert "时机层同向通过" in detail
+
+
+def test_every_nine_turn_action_branch_uses_three_layer_strength_adjustment():
+    source = Path("trading_tool/watchlist.py").read_text(encoding="utf-8")
+    compute_start = source.index("def compute_stock_status_from_df(")
+    compute_end = source.index("\\ndef get_stock_status(", compute_start)
+    compute_body = source[compute_start:compute_end]
+    status_start = source.index("def get_stock_status(")
+    status_end = source.index("\\ndef _warm_default_watchlist(", status_start)
+    status_body = source[status_start:status_end]
+
+    # The watchlist has separate dataframe and cached-status calculation paths.
+    # Every Nine-turn branch in both paths must use the same layer-aware adjuster.
+    assert compute_body.count("_adjust_nine_turn_strength(") == 5
+    assert status_body.count("_adjust_nine_turn_strength(") == 4
+    assert "status.action_strength = 5 if nt_complete" not in compute_body + status_body
+    assert "status.action_strength = 4 if nt_complete" not in compute_body + status_body
