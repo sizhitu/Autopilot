@@ -33,6 +33,7 @@ on:
       - "frontend/index.html"
       - "tests/test_crowding.py"
       - "tests/test_watchlist_refresh_regression.py"
+      - "scripts/validate_nine_turn_strength_real_market.py"
       - "tests/test_analysis_ui_cleanup.py"
       - "tests/test_watchlist_authoritative_merge.py"
       - "trading_tool/analysis_store.py"
@@ -64,6 +65,7 @@ jobs:
           python -m pytest tests/test_market_temperature_live.py -q
           PYTHONPATH=trading_tool python -m pytest tests/test_crowding.py -q -k "watchlist_restores_persisted_crowding or position_advice_persists_raw_short_metrics"
           python -m pytest tests/test_watchlist_refresh_regression.py -q
+          python scripts/validate_nine_turn_strength_real_market.py
           python -m pytest tests/test_analysis_ui_cleanup.py -q
           PYTHONPATH=trading_tool python -m pytest tests/test_reports_quality.py -q -ra
           python -m pytest tests/test_watchlist_authoritative_merge.py -q
@@ -77,6 +79,12 @@ jobs:
           python -m pytest tests/test_profile_metadata_cache.py -q
           PYTHONPATH=trading_tool python -m pytest tests/test_us_market_freshness.py -q
           python -m pytest tests/test_ipo_kline_cache.py -q
+      - name: Upload real-market Nine-turn strength report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nine-turn-strength-real-market-validation
+          path: reports/nine_turn_strength_real_market_validation.json
 
   detect-fibonacci-changes:
     runs-on: ubuntu-latest
