@@ -34,6 +34,13 @@ def _adjust_nine_turn_strength(base_strength: int, layers: dict, side: str) -> t
     system_state = str(system.get("状态") or "")
     system_ok = bool(system.get("通过"))
     timing_ok = bool(timing.get("通过"))
+    timing_state = str(timing.get("状态") or "")
+    # 引擎的时机层「通过」是买/卖侧 OR 汇总；强度必须再次核对方向，
+    # 避免买侧九转借用卖侧确认加分，或卖侧九转借用买侧确认加分。
+    timing_aligned = timing_ok and (
+        (side == "buy" and timing_state.startswith("买侧确认："))
+        or (side == "sell" and timing_state.startswith("卖侧确认："))
+    )
     tool_ok = bool(tool.get("通过"))
 
     # 系统层必须与九转方向一致；空头系统层不能给买侧九转加分，反之亦然。
@@ -50,15 +57,15 @@ def _adjust_nine_turn_strength(base_strength: int, layers: dict, side: str) -> t
     score = int(base_strength)
     score += 1 if system_aligned else -1
     score += 1 if tool_aligned else 0
-    score += 1 if timing_ok else -1
+    score += 1 if timing_aligned else -1
 
     # 买侧只有三层全部通过才允许达到 5/5；卖侧当前缺少对称的 Fib 卖侧层，封顶 4/5。
-    all_buy_layers = side == "buy" and system_aligned and tool_aligned and timing_ok
+    all_buy_layers = side == "buy" and system_aligned and tool_aligned and timing_aligned
     score = max(1, min(5 if all_buy_layers else 4, score))
     detail = (
         f"三层强度修正：系统层{'通过' if system_aligned else '未确认/方向不符'}，"
         f"工具层{'通过' if tool_aligned else ('卖侧暂不计分' if side == 'sell' else '未确认')}，"
-        f"时机层{'通过' if timing_ok else '未通过'}"
+        f"时机层{'同向通过' if timing_aligned else ('方向不符' if timing_ok else '未通过')}"
     )
     return score, detail
 
