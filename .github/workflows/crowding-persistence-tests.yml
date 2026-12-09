@@ -70,6 +70,7 @@ jobs:
           python -m pytest tests/test_fibonacci_bearish.py -q
           python -m pytest tests/test_fibonacci_history.py -q
           python -m pytest tests/test_fibonacci_swing.py -q
+          python -m pytest tests/test_trend_classification.py -q
           python -m pytest tests/test_quote_performance.py -q
           python -m pytest tests/test_api_performance_observability.py -q
           python -m pytest tests/test_profile_trace_correlation.py -q
