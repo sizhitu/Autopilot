@@ -42,3 +42,13 @@ def test_high_atr_is_neutral_not_a_bearish_direction_or_sell_instruction():
     assert result.signal == "中性"
     assert "波动极高" in result.detail
     assert "建议减仓" not in result.detail
+
+
+def test_normal_atr_keeps_original_buy_signal_unchanged():
+    signal, action, multiplier, reason = _apply_atr_risk_overlay(
+        SignalType.BUY, "原有买入动作", 4.9, 0.0
+    )
+    assert signal is SignalType.BUY
+    assert action == "原有买入动作"
+    assert multiplier == 1.0
+    assert reason is None
