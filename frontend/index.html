@@ -761,7 +761,7 @@ body.help-open { overflow: hidden; touch-action: none; }
 .action-log-list { max-height:176px; overflow-y:auto; -webkit-overflow-scrolling:touch; }
 .act-log-headrow, .act-log-row {
   display:grid;
-  grid-template-columns: 64px minmax(0,1fr) 56px;
+  grid-template-columns: 64px minmax(0,1fr) 58px 58px;
   gap:8px;
   align-items:center;
   padding:6px 0;
@@ -5920,13 +5920,16 @@ function renderActionLogList(code, remote, keepRemote) {
     }).join('');
     window._actionLogView = chrono;
   }
-  box.innerHTML = '<div class="act-log-headrow"><span>日期</span><span>动作</span><span title="信号触发时记录的价格，并非当日收盘价">信号价</span></div>' + rows.map(r => {
+  box.innerHTML = '<div class="act-log-headrow"><span>日期</span><span>动作</span><span title="信号触发时记录的价格">信号价</span><span title="对应交易日的日K收盘价；未缓存时显示横线">收盘价</span></div>' + rows.map(r => {
     const act = r.action || '观望';
     const str = (act !== '观望' && Number(r.strength) >= 1) ? (' ·' + r.strength) : '';
     const tone = _actTone(act);
-    return '<div class="act-log-row"><span style="color:var(--text-dim);">' + escapeHtml(String(r.date||'').slice(5)) + '</span>'
-      + '<span style="color:' + tone.col + ';font-weight:700;">' + escapeHtml(act) + str + '</span>'
-      + '<span style="color:var(--text-dim);text-align:right;">' + (r.price!=null?escapeHtml(String(r.price)):'') + '</span></div>';
+    const closePrice = r.close_price != null && Number.isFinite(Number(r.close_price))
+      ? Number(r.close_price).toFixed(2) : '—';
+    return '<div class="act-log-row"><span style="color:var(--text-dim);flex:0 0 56px;">' + escapeHtml(String(r.date||'').slice(5)) + '</span>'
+      + '<span style="color:' + tone.col + ';font-weight:700;flex:1;min-width:0;">' + escapeHtml(act) + str + '</span>'
+      + '<span style="color:var(--text-dim);text-align:right;flex:0 0 58px;">' + (r.price!=null?escapeHtml(String(r.price)):'') + '</span>'
+      + '<span style="color:var(--text-dim);text-align:right;flex:0 0 58px;">' + closePrice + '</span></div>';
   }).join('');
 }
 
