@@ -127,7 +127,7 @@ for code in SYMS:
         rd = result_to_dict(res)
         chart = df_to_chart_json(df, res)
         strat_ok = (res.trend.value in {"多头趋势","空头趋势","震荡"} and
-                    res.signal.value in {"买入","卖出","持有","观望","加仓"} and
+                    res.signal.value in {"买入","卖出","持有","观望","加仓","轻仓试错"} and
                     isinstance(rd.get("position_pct"),(int,float)) and
                     chart.get("count",0)>0 and len(chart.get("candles",[]))>0 and
                     len(rd.get("indicators",[]))>=4)
