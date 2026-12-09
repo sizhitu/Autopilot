@@ -656,7 +656,7 @@ def test_nine_turn_signal_remains_visible_but_strength_is_downgraded_on_layer_co
     strength, detail = adjust(3, layers, "buy")
     assert strength == 3
     assert "系统层" in detail
-    assert "时机层通过" in detail
+    assert "时机层同向通过" in detail
 
 
 def test_nine_turn_strength_does_not_award_buy_five_when_any_layer_fails():
