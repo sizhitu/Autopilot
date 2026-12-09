@@ -250,6 +250,11 @@ class Backtester:
                 )
                 if _wait_txt or (sig == SignalType.WAIT and not all_pass and "三层一致" not in action_txt):
                     high_weight_buy = False
+                # Backtest must honor the final ATR risk overlay, not bypass it via raw layer confirmations.
+                if "暂停新开仓" in action_txt:
+                    all_pass = False
+                    high_weight_buy = False
+                    _wait_txt = True
 
             # 相对成本的盈亏（阶梯/加仓一律用均价，避免高位加仓后仍按旧低成本「上涨45%卖出」）
             cost_basis = avg_cost if (shares > 0 and avg_cost > 0) else first_price
@@ -383,7 +388,7 @@ class Backtester:
                         last_sell_price = float(close)
 
             # 3) 买/加仓：空仓可用三层建仓；已有仓默认持有，仅九转买点或成本下/深回调才加
-            if action is None and cooled and (sig != SignalType.WAIT or high_weight_buy or all_pass):
+            if action is None and cooled and "暂停新开仓" not in action_txt and "暂停加仓" not in action_txt and (sig != SignalType.WAIT or high_weight_buy or all_pass):
                 buy_pct = 0.0
                 do_buy = False
                 is_flat = position_pct < 0.01
@@ -401,14 +406,19 @@ class Backtester:
                     # 九转买入、时机层、或三层中任意高权重组合通过即可建仓
                     nt_entry = bool(nt_buy)
                     if (high_weight_buy or nt_entry) and not _wait_txt:
-                        do_buy = True
                         buy_pct = float(result.position_pct or 0)
-                        if buy_pct < 0.05:
-                            buy_pct = min(self.max_position, max(0.12, self.max_position * 0.4))
+                        if sig == SignalType.LIGHT_BUY:
+                            # 轻仓试错必须保留 ATR 已折半的仓位，不套用常规建仓最低仓位。
+                            do_buy = buy_pct > 0
+                            buy_pct = min(max(buy_pct, 0.0), self.max_position * 0.15)
+                        else:
+                            do_buy = True
+                            if buy_pct < 0.05:
+                                buy_pct = min(self.max_position, max(0.12, self.max_position * 0.4))
+                            buy_pct = min(max(buy_pct, 0.05), self.max_position)
                         # 震荡/时机主导略减仓
                         if "时机主导" in action_txt or "轻仓" in action_txt:
                             buy_pct = min(buy_pct, self.max_position * 0.35)
-                        buy_pct = min(max(buy_pct, 0.05), self.max_position)
                         parts = []
                         try:
                             for k, v in (layers or {}).items():
