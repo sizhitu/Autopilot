@@ -67,6 +67,7 @@ def main():
             buy_probe, buy_detail = adjust(3, layers, "buy")
             sell_probe, sell_detail = adjust(3, layers, "sell")
             side = None
+            actual_action = "无九转动作"
             actual_score = None
             actual_detail = ""
             if not nt.get("conflict") and (nt.get("is_complete") or nt.get("is_completing")):
@@ -74,9 +75,24 @@ def main():
                     side = "buy"
                 elif nt.get("direction") == "up":
                     side = "sell"
-                if side:
+                if side == "buy" and result.trend.value == "空头趋势":
+                    actual_action = "观望（九转买点与空头趋势背离）"
+                elif side == "sell" and result.trend_label in ("强势多头", "震荡多头", "多头回调"):
+                    actual_action = "观望（九转卖点与多头趋势背离）"
+                elif side == "buy":
+                    actual_action = "关注买入"
+                elif side == "sell":
+                    actual_action = "关注卖出"
+                if actual_action in ("关注买入", "关注卖出"):
                     base = 3 if nt.get("is_complete") else 2
                     actual_score, actual_detail = adjust(base, layers, side)
+
+            change_5d = None
+            if len(df) >= 6 and float(df["close"].iloc[-6]) > 0:
+                change_5d = round(
+                    (float(df["close"].iloc[-1]) / float(df["close"].iloc[-6]) - 1) * 100,
+                    2,
+                )
 
             system = layers.get("系统层（趋势+指标）") or {}
             tool = layers.get("工具层（斐波那契反应）") or {}
@@ -98,6 +114,7 @@ def main():
                 "latest_bar": pd.to_datetime(df["date"].iloc[-1]).strftime("%Y-%m-%d"),
                 "bars": int(len(df)),
                 "close": round(float(df["close"].iloc[-1]), 4),
+                "change_5d_pct": change_5d,
                 "trend": result.trend.value,
                 "trend_label": getattr(result, "trend_label", ""),
                 "strategy_signal": result.signal.value,
@@ -112,6 +129,7 @@ def main():
                 "timing_buy_pass": bool(timing.get("买侧通过")),
                 "timing_sell_pass": bool(timing.get("卖侧通过")),
                 "actual_nine_turn_side": side,
+                "actual_nine_turn_action": actual_action,
                 "actual_nine_turn_strength": actual_score,
                 "actual_strength_detail": actual_detail,
                 "buy_strength_probe_base_3": buy_probe,
@@ -123,7 +141,7 @@ def main():
                 f"REAL_MARKET {symbol} date={rows[-1]['latest_bar']} bars={len(df)} "
                 f"trend={result.trend_label} nine_turn={nt.get('direction')}/"
                 f"{nt.get('count')} buy_probe={buy_probe} sell_probe={sell_probe} "
-                f"actual={actual_score}",
+                f"action={actual_action} actual_strength={actual_score} 5d={change_5d}",
                 flush=True,
             )
         except Exception as exc:
