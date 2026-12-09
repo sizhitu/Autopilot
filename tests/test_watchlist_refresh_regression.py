@@ -679,3 +679,27 @@ def test_sell_strength_does_not_treat_buy_only_fibonacci_layer_as_sell_confirmat
     strength, detail = adjust(3, layers, "sell")
     assert strength == 4
     assert "卖侧暂不计分" in detail
+
+
+def test_buy_strength_does_not_borrow_sell_side_timing_confirmation():
+    adjust = _load_nine_turn_strength_adjuster()
+    layers = {
+        "系统层（趋势+指标）": {"通过": True, "状态": "趋势=多头趋势"},
+        "工具层（斐波那契反应）": {"通过": True, "状态": "买点确认=True"},
+        "时机层（九转+量价+Fib）": {"通过": True, "状态": "卖侧确认：上涨九转9 + 量价支持"},
+    }
+    strength, detail = adjust(3, layers, "buy")
+    assert strength == 3
+    assert "时机层方向不符" in detail
+
+
+def test_sell_strength_does_not_borrow_buy_side_timing_confirmation():
+    adjust = _load_nine_turn_strength_adjuster()
+    layers = {
+        "系统层（趋势+指标）": {"通过": True, "状态": "趋势=空头趋势"},
+        "工具层（斐波那契反应）": {"通过": False, "状态": "买点未确认"},
+        "时机层（九转+量价+Fib）": {"通过": True, "状态": "买侧确认：下跌九转9 + 量价支持"},
+    }
+    strength, detail = adjust(3, layers, "sell")
+    assert strength == 3
+    assert "时机层方向不符" in detail
