@@ -1412,6 +1412,11 @@ class FujimotoStrategy:
         # 系统层状态：区分「仅均线多头」与「系统层通过」
         if sys_bull or sys_bear:
             sys_status = f"趋势={trend.value}，{trend_detail}；{sys_wdetail}"
+        elif trend_label == "多头回调":
+            sys_status = (
+                f"趋势识别=多头回调；{trend_detail}；短期均线转弱且收盘低于MA10，系统层暂不通过；{sys_wdetail}"
+                "。中期多头结构尚未等同于当前买入条件。"
+            )
         elif trend == TrendType.BULL:
             sys_status = (
                 f"均线已偏多（{trend_detail}），但加权指标未达阈值，系统层未通过；{sys_wdetail}"
