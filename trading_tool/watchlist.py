@@ -983,6 +983,7 @@ def compute_stock_status_from_df(code: str, name: str, df) -> StockStatus:
         # 看板只展示当前 Fib 位与当前信号；逐日历史重放由分析页单独负责。
         result = strategy.analyze(df, include_fib_history=False)
         status.trend = result.trend.value
+        trend_label = getattr(result, "trend_label", "区间震荡") or "区间震荡"
         nt_signal = result.signal.value
         nt = calc_nine_turn_display(df)
 
@@ -1011,22 +1012,20 @@ def compute_stock_status_from_df(code: str, name: str, df) -> StockStatus:
         trend = status.trend or "震荡"
         sys_layer = (result.layers_consistent if isinstance(getattr(result, "layers_consistent", None), dict) else {}).get("系统层（趋势+指标）") or {}
         sys_ok = bool(sys_layer.get("通过"))
-        if trend == "多头趋势":
-            if sys_ok:
-                status.trend_filter = "多头趋势"
-                status.trend_filter_color = "green"
-            else:
-                status.trend_filter = "多·指标未齐"
-                status.trend_filter_color = "orange"
-        elif trend == "空头趋势":
-            if sys_ok:
-                status.trend_filter = "空头趋势"
-                status.trend_filter_color = "red"
-            else:
-                status.trend_filter = "空·指标未齐"
-                status.trend_filter_color = "orange"
+        if trend_label == "强势多头":
+            status.trend_filter = trend_label if sys_ok else "震荡多头"
+            status.trend_filter_color = "green" if sys_ok else "orange"
+        elif trend_label == "震荡多头":
+            status.trend_filter = trend_label
+            status.trend_filter_color = "green" if sys_ok else "orange"
+        elif trend_label == "多头回调":
+            status.trend_filter = trend_label
+            status.trend_filter_color = "orange"
+        elif trend_label == "空头趋势":
+            status.trend_filter = trend_label
+            status.trend_filter_color = "red" if sys_ok else "orange"
         else:
-            status.trend_filter = "震荡整理"
+            status.trend_filter = "区间震荡"
             status.trend_filter_color = "gray"
 
         timing_buy = status.timing_color == "orange" and "九转" in status.timing
@@ -1044,15 +1043,21 @@ def compute_stock_status_from_df(code: str, name: str, df) -> StockStatus:
             status.action = "观望"
             status.action_color = "gray"
             reasons.append("九转买点与空头趋势背离，观望")
-        elif timing_sell and trend == "多头趋势":
+        elif timing_sell and trend_label in ("强势多头", "震荡多头", "多头回调"):
             status.action = "观望"
             status.action_color = "gray"
             reasons.append("九转卖点与多头趋势背离，观望")
-        elif timing_buy and trend == "多头趋势":
+        elif timing_buy and trend_label == "多头回调":
             status.action = "关注买入"
             status.action_color = "orange"
             status.action_side = "buy"
-            status.action_strength = 5 if nt_complete else (4 if nt_completing else 3)
+            status.action_strength = 3 if nt_complete else (2 if nt_completing else 1)
+            reasons.append("中期多头但短期回调，买入强度降级")
+        elif timing_buy and trend_label in ("强势多头", "震荡多头"):
+            status.action = "关注买入"
+            status.action_color = "orange"
+            status.action_side = "buy"
+            status.action_strength = (5 if nt_complete else (4 if nt_completing else 3)) if trend_label == "强势多头" and sys_ok else (4 if nt_complete else (3 if nt_completing else 2))
             reasons.append("九转买点与多头同向")
         elif timing_sell and trend == "空头趋势":
             status.action = "关注卖出"
