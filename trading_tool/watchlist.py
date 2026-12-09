@@ -1102,20 +1102,32 @@ def compute_stock_status_from_df(code: str, name: str, df) -> StockStatus:
             status.action = "关注买入"
             status.action_color = "orange"
             status.action_side = "buy"
-            status.action_strength = 3 if nt_complete else (2 if nt_completing else 1)
+            base_strength = 3 if nt_complete else (2 if nt_completing else 1)
+            status.action_strength, strength_detail = _adjust_nine_turn_strength(
+                base_strength, result.layers_consistent, "buy"
+            )
             reasons.append("中期多头但短期回调，买入强度降级")
+            reasons.append(strength_detail)
         elif timing_buy and trend_label in ("强势多头", "震荡多头"):
             status.action = "关注买入"
             status.action_color = "orange"
             status.action_side = "buy"
-            status.action_strength = (5 if nt_complete else (4 if nt_completing else 3)) if trend_label == "强势多头" and sys_ok else (4 if nt_complete else (3 if nt_completing else 2))
+            base_strength = 3 if nt_complete else (2 if nt_completing else 1)
+            status.action_strength, strength_detail = _adjust_nine_turn_strength(
+                base_strength, result.layers_consistent, "buy"
+            )
             reasons.append("九转买点与多头同向")
+            reasons.append(strength_detail)
         elif timing_sell and trend == "空头趋势":
             status.action = "关注卖出"
             status.action_color = "red"
             status.action_side = "sell"
-            status.action_strength = 5 if nt_complete else (4 if nt_completing else 3)
+            base_strength = 3 if nt_complete else (2 if nt_completing else 1)
+            status.action_strength, strength_detail = _adjust_nine_turn_strength(
+                base_strength, result.layers_consistent, "sell"
+            )
             reasons.append("九转卖点与空头同向")
+            reasons.append(strength_detail)
         elif timing_buy:
             status.action = "关注买入"
             status.action_color = "orange"
@@ -1436,14 +1448,22 @@ def get_stock_status(code: str, name: str, days: int = 1250) -> StockStatus:
             status.action = "关注买入"
             status.action_color = "orange"
             status.action_side = "buy"
-            status.action_strength = 4 if nt_complete else (3 if nt_completing else 2)
+            base_strength = 3 if nt_complete else (2 if nt_completing else 1)
+            status.action_strength, strength_detail = _adjust_nine_turn_strength(
+                base_strength, result.layers_consistent, "buy"
+            )
             reasons.append(status.timing)
+            reasons.append(strength_detail)
         elif timing_sell:
             status.action = "关注卖出"
             status.action_color = "red"
             status.action_side = "sell"
-            status.action_strength = 4 if nt_complete else (3 if nt_completing else 2)
+            base_strength = 3 if nt_complete else (2 if nt_completing else 1)
+            status.action_strength, strength_detail = _adjust_nine_turn_strength(
+                base_strength, result.layers_consistent, "sell"
+            )
             reasons.append(status.timing)
+            reasons.append(strength_detail)
         elif buy_ladder_hit:
             status.action = "阶梯抄底关注"
             status.action_color = "orange"
