@@ -70,6 +70,27 @@ class TrendType(Enum):
     RANGE = "震荡"
 
 
+def classify_trend_label(trend: TrendType, trend_detail: str, mas: dict, close: float) -> str:
+    """Return the shared four-character trend label used by analysis and watchlist."""
+    if trend == TrendType.BEAR:
+        return "空头趋势"
+    if trend == TrendType.RANGE:
+        return "区间震荡"
+    try:
+        ma5 = float(mas.get(5)) if mas.get(5) is not None else None
+        ma10 = float(mas.get(10)) if mas.get(10) is not None else None
+        price = float(close)
+    except (TypeError, ValueError):
+        ma5 = ma10 = None
+        price = 0.0
+    # Confirmed short-term deterioration inside a medium-term bull trend.
+    if ma5 is not None and ma10 is not None and ma5 < ma10 and price < ma10:
+        return "多头回调"
+    if "强多头" in (trend_detail or ""):
+        return "强势多头"
+    return "震荡多头"
+
+
 @dataclass
 class IndicatorResult:
     """单个指标计算结果"""
@@ -93,6 +114,7 @@ class FibLevel:
 class StrategyResult:
     """策略完整输出"""
     trend: TrendType
+    trend_label: str = "区间震荡"
     signal: SignalType
     action: str               # 人类可读操作建议
     position_pct: float       # 建议仓位百分比
@@ -1181,7 +1203,7 @@ class FujimotoStrategy:
         MIN_BARS = 10
         if len(df) < MIN_BARS:
             return StrategyResult(
-                trend=TrendType.RANGE, signal=SignalType.WAIT,
+                trend=TrendType.RANGE, trend_label="区间震荡", signal=SignalType.WAIT,
                 action="数据不足（至少需要10根K线）",
                 position_pct=0, entry_price=None, stop_loss=None,
                 target_prices=[], fib_levels=[], indicators=[],
@@ -1207,6 +1229,7 @@ class FujimotoStrategy:
         trend, trend_detail = self._judge_trend(
             mas, vwma, close, short_periods, long_periods, atr_pct=atr_pct
         )
+        trend_label = classify_trend_label(trend, trend_detail, mas, close)
 
         rsi_res = self._calc_rsi(df)
         macd_res = self._calc_macd(df)
@@ -1373,6 +1396,9 @@ class FujimotoStrategy:
         # === 三层一致性检验 ===
         # 系统层：均线趋势为主 + 指标加权（非四票等权）
         sys_bull, sys_bear, sys_wdetail = self._system_pass(trend, trend_detail, indicators)
+        if trend_label == "多头回调":
+            sys_bull = False
+            sys_wdetail += "；短期均线转弱且收盘低于MA10，多头系统层暂不通过"
 
         # 工具层：斐波那契反应确认
         tool_confirmed = fib_buy is not None and fib_buy.reacted
@@ -1541,6 +1567,7 @@ class FujimotoStrategy:
 
         return StrategyResult(
             trend=trend,
+            trend_label=trend_label,
             signal=signal,
             action=action,
             position_pct=position_pct,
