@@ -1013,7 +1013,7 @@ def compute_stock_status_from_df(code: str, name: str, df) -> StockStatus:
         sys_layer = (result.layers_consistent if isinstance(getattr(result, "layers_consistent", None), dict) else {}).get("系统层（趋势+指标）") or {}
         sys_ok = bool(sys_layer.get("通过"))
         if trend_label == "强势多头":
-            status.trend_filter = trend_label if sys_ok else "震荡多头"
+            status.trend_filter = trend_label
             status.trend_filter_color = "green" if sys_ok else "orange"
         elif trend_label == "震荡多头":
             status.trend_filter = trend_label
