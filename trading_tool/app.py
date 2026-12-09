@@ -498,7 +498,8 @@ class TradingApp:
             SignalType.SELL: 'green',
             SignalType.HOLD: 'blue',
             SignalType.WAIT: 'gray',
-            SignalType.ADD: 'orange'
+            SignalType.ADD: 'orange',
+            SignalType.LIGHT_BUY: 'orange'
         }
         self.lbl_signal.config(text=f"信号: {r.signal.value}",
                               foreground=sig_colors.get(r.signal, 'black'))
