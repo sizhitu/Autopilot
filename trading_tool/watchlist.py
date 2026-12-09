@@ -34,13 +34,17 @@ def _adjust_nine_turn_strength(base_strength: int, layers: dict, side: str) -> t
     system_state = str(system.get("状态") or "")
     system_ok = bool(system.get("通过"))
     timing_ok = bool(timing.get("通过"))
+    # 时机层总「通过」是买/卖侧 OR 汇总；强度使用独立方向字段，
+    # 避免一侧九转借用另一侧确认。旧缓存/旧测试数据缺字段时再按状态文案兼容。
     timing_state = str(timing.get("状态") or "")
-    # 引擎的时机层「通过」是买/卖侧 OR 汇总；强度必须再次核对方向，
-    # 避免买侧九转借用卖侧确认加分，或卖侧九转借用买侧确认加分。
-    timing_aligned = timing_ok and (
-        (side == "buy" and timing_state.startswith("买侧确认："))
-        or (side == "sell" and timing_state.startswith("卖侧确认："))
-    )
+    side_timing_key = "买侧通过" if side == "buy" else "卖侧通过"
+    if side_timing_key in timing:
+        timing_aligned = timing_ok and bool(timing.get(side_timing_key))
+    else:
+        timing_aligned = timing_ok and (
+            (side == "buy" and timing_state.startswith("买侧确认："))
+            or (side == "sell" and timing_state.startswith("卖侧确认："))
+        )
     tool_ok = bool(tool.get("通过"))
 
     # 系统层必须与九转方向一致；空头系统层不能给买侧九转加分，反之亦然。
