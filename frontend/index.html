@@ -6180,7 +6180,7 @@ async function loadFibSignalHistory() {
 }
 
 function updateResults(data, meta, nineTurn) {
-  const tc = {'多头趋势':'var(--green)','空头趋势':'var(--red)','震荡':'var(--gold)'};
+  const tc = {'强势多头':'var(--green)','震荡多头':'var(--green)','多头回调':'var(--orange)','空头趋势':'var(--red)','区间震荡':'var(--gold)','多头趋势':'var(--green)','震荡':'var(--gold)'};
   const sc = {'买入':'var(--red)','卖出':'var(--green)','持有':'var(--blue)','观望':'var(--gold)','加仓':'var(--orange)','可关注买入':'var(--red)','关注减仓':'var(--green)'};
   // 大字主信号以「综合建议」为准；结构信号挂在趋势行后
   try {
@@ -6203,10 +6203,11 @@ function updateResults(data, meta, nineTurn) {
     const sameBuy = syn.level === 'buy' && (rawSig === '买入' || rawSig === '加仓');
     const sameSell = syn.level === 'sell' && rawSig === '卖出';
     const showStruct = rawSig && !sameWait && !sameBuy && !sameSell && rawSig !== mainLabel;
+    const trendLabel = data.trend_label || data.trend || '-';
     trendEl.textContent = showStruct
-      ? ('趋势: ' + data.trend + '　　结构信号（引擎）：' + rawSig)
-      : ('趋势: ' + data.trend);
-    trendEl.style.color = tc[data.trend] || 'var(--text)';
+      ? ('趋势: ' + trendLabel + '　　结构信号（引擎）：' + rawSig)
+      : ('趋势: ' + trendLabel);
+    trendEl.style.color = tc[trendLabel] || 'var(--text)';
 
     const el = document.getElementById('actionText');
     el.textContent = _formatSynAction(syn);
@@ -6214,8 +6215,9 @@ function updateResults(data, meta, nineTurn) {
     const strTip = syn.strength >= 1 ? ('综合强度 ·' + syn.strength + '/5（5最强，与看板同口径）· ') : '';
     el.title = strTip + (boardAct ? ('看板操盘：' + boardAct + (boardMeta.strength ? ' ·' + boardMeta.strength : '') + ' · ') : '') + '引擎原信号：' + (data.signal || '') + ' · 分析原建议：' + (data.action || '');
   } catch (eSyn) {
-    document.getElementById('trendText').textContent = '趋势: ' + (data.trend || '-');
-    document.getElementById('trendText').style.color = tc[data.trend] || 'var(--text)';
+    const trendLabel = data.trend_label || data.trend || '-';
+    document.getElementById('trendText').textContent = '趋势: ' + trendLabel;
+    document.getElementById('trendText').style.color = tc[trendLabel] || 'var(--text)';
     document.getElementById('signalText').textContent = data.signal;
     document.getElementById('signalText').style.color = sc[data.signal] || 'var(--text)';
     document.getElementById('actionText').textContent = data.action;

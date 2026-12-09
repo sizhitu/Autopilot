@@ -267,6 +267,7 @@ def result_to_dict(result) -> dict:
     """将 StrategyResult 转为可 JSON 序列化的字典"""
     d = {
         "trend": result.trend.value,
+        "trend_label": getattr(result, "trend_label", result.trend.value),
         "signal": result.signal.value,
         "action": result.action,
         "position_pct": round(result.position_pct * 100, 2),
