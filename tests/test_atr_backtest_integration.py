@@ -49,9 +49,9 @@ def test_backtest_executes_sub_one_percent_light_trial_without_upscaling(monkeyp
         0.005,
     )
     result = backtest.Backtester(warmup=60).run(_bars())
-    buys = [trade for trade in result.trades if trade.action == "BUY"]
+    buys = [trade for trade in result.trades if trade["action"] == "BUY"]
     assert len(buys) == 1
-    assert buys[0].amount == pytest.approx(500.0, rel=0.02)
+    assert buys[0]["amount"] == pytest.approx(500.0, rel=0.02)
 
 
 def test_backtest_never_opens_when_atr_overlay_says_pause_new_entries(monkeypatch):
@@ -74,4 +74,4 @@ def test_backtest_does_not_add_when_atr_overlay_says_pause_additions(monkeypatch
     )
     result = backtest.Backtester(warmup=60).run(_bars(), initial_position_pct=0.25)
     assert len(result.trades) == 1
-    assert result.trades[0].action == "BUY"  # initial seed only; no follow-up ADD
+    assert result.trades[0]["action"] == "BUY"  # initial seed only; no follow-up ADD
