@@ -5969,6 +5969,7 @@ function _compositeStrength(level, boardStr, allPass, passCount, layerTotal, boa
     if (boardBuy && !anaBuy) return Math.max(1, Math.min(2, bs || 1));
     return 0;
   }
+  if (level === 'light') return Math.max(1, Math.min(2, bs || 1));
   let n = 0;
   if (level === 'buy') {
     // 看板买侧强度为底，三层全过 +1，部分通过按比例，主信号买入再微调
@@ -5990,6 +5991,8 @@ function _compositeStrength(level, boardStr, allPass, passCount, layerTotal, boa
 function synthesizeDecision(boardAction, analysisSignal, analysisAction, layers, boardStrength, nineTurn) {
   const ba = String(boardAction || '').trim() || '观望';
   const sig = String(analysisSignal || '').trim();
+  const anaLightBuy = sig === '轻仓试错';
+  const atrExecutionBlocked = /暂停新开仓|暂停加仓/.test(String(analysisAction || ''));
   let allPass = false;
   let passCount = 0;
   let layerTotal = 0;
@@ -6003,7 +6006,7 @@ function synthesizeDecision(boardAction, analysisSignal, analysisAction, layers,
   } catch (e) { allPass = false; }
   const boardBuy = /关注买入|阶梯抄底/.test(ba);
   const boardSell = /关注卖出|阶梯止盈/.test(ba);
-  const anaBuy = (sig === '买入' || sig === '加仓' || allPass);
+  const anaBuy = !atrExecutionBlocked && (sig === '买入' || sig === '加仓' || anaLightBuy || allPass);
   const anaSell = (sig === '卖出');
   const bs = Math.max(0, Math.min(5, Number(boardStrength) || 0));
 
@@ -6013,12 +6016,14 @@ function synthesizeDecision(boardAction, analysisSignal, analysisAction, layers,
   }
 
   if (!boardAction) {
+    if (anaLightBuy) return pack('轻仓试错（ATR波动偏高，风险预算仓位折半）', 'light');
     if (anaBuy) return pack('分析偏多（当前无看板操盘动作可对照，仍建议结合自选节奏）', 'buy');
     if (anaSell) return pack('分析偏空/减仓向（无看板对照）', 'sell');
     return pack(analysisAction || '观望', 'wait');
   }
 
   if (boardBuy) {
+    if (anaLightBuy) return pack('轻仓试错（看板买侧 + ATR风险约束）', 'light');
     if (anaBuy) return pack('可关注买入（看板买侧 + 三层/主信号同向）', 'buy');
     return pack('观望偏多：看板有买侧关注，三层尚未齐备，等待结构对齐', 'wait');
   }
@@ -6033,6 +6038,7 @@ function synthesizeDecision(boardAction, analysisSignal, analysisAction, layers,
     if (anaBuy) return pack('以卖/减为先（看板卖侧与分析买向冲突，优先看板节奏）', 'sell');
     return pack('关注减仓/兑现（看板卖侧' + (allPass ? '；结构仍偏强宜分批' : '') + '）', 'sell');
   }
+  if (anaLightBuy) return pack('轻仓试错（ATR波动偏高，谨慎控制仓位）', 'light');
   if (anaBuy) return pack('观望（结构尚可，等看板出现关注买入）', 'wait');
   if (anaSell) return pack('观望/偏空：看板观望且分析偏卖，不宜新开多', 'wait');
   return pack('观望（看板与分析均未给出明确动手信号）', 'wait');
@@ -6187,13 +6193,13 @@ function updateResults(data, meta, nineTurn) {
     const boardMeta = _boardMetaForSymbol(typeof currentSymbol !== 'undefined' ? currentSymbol : '');
     const boardAct = boardMeta.action;
     const syn = synthesizeDecision(boardAct, data.signal, data.action, data.layers, boardMeta.strength, nineTurn);
-    const mainMap = { buy: '可关注买入', sell: '关注减仓', wait: '观望' };
+    const mainMap = { buy: '可关注买入', light: '轻仓试错', sell: '关注减仓', wait: '观望' };
     let mainLabel = mainMap[syn.level] || '观望';
     if (syn.level === 'wait' && /偏多/.test(syn.text || '')) mainLabel = '观望';
     if (syn.level === 'buy' && syn.strength >= 1) mainLabel = '可关注买入';
     const sigEl = document.getElementById('signalText');
     sigEl.textContent = mainLabel;
-    const lc = { buy: 'var(--red)', sell: 'var(--green)', wait: 'var(--gold)' };
+    const lc = { buy: 'var(--red)', light: 'var(--orange)', sell: 'var(--green)', wait: 'var(--gold)' };
     sigEl.style.color = lc[syn.level] || sc[mainLabel] || 'var(--text)';
 
     const rawSig = String(data.signal || '').trim();
