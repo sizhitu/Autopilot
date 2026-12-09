@@ -641,7 +641,7 @@ def test_nine_turn_strength_requires_all_buy_layers_for_five_of_five():
     layers = {
         "系统层（趋势+指标）": {"通过": True, "状态": "趋势=多头趋势"},
         "工具层（斐波那契反应）": {"通过": True, "状态": "买点确认=True"},
-        "时机层（九转+量价+Fib）": {"通过": True, "状态": "量价确认"},
+        "时机层（九转+量价+Fib）": {"通过": True, "状态": "买侧确认：上涨九转9 + 量价支持"},
     }
     assert adjust(3, layers, "buy")[0] == 5
 
@@ -651,7 +651,7 @@ def test_nine_turn_signal_remains_visible_but_strength_is_downgraded_on_layer_co
     layers = {
         "系统层（趋势+指标）": {"通过": False, "状态": "趋势识别=多头回调"},
         "工具层（斐波那契反应）": {"通过": False, "状态": "无有效斐波那契买点"},
-        "时机层（九转+量价+Fib）": {"通过": True, "状态": "九转识别但量价确认有限"},
+        "时机层（九转+量价+Fib）": {"通过": True, "状态": "买侧确认：上涨九转9 + 量价支持"},
     }
     strength, detail = adjust(3, layers, "buy")
     assert strength == 3
@@ -664,7 +664,7 @@ def test_nine_turn_strength_does_not_award_buy_five_when_any_layer_fails():
     layers = {
         "系统层（趋势+指标）": {"通过": True, "状态": "趋势=多头趋势"},
         "工具层（斐波那契反应）": {"通过": False, "状态": "未确认"},
-        "时机层（九转+量价+Fib）": {"通过": True, "状态": "量价确认"},
+        "时机层（九转+量价+Fib）": {"通过": True, "状态": "买侧确认：上涨九转9 + 量价支持"},
     }
     assert adjust(3, layers, "buy")[0] == 4
 
@@ -674,7 +674,7 @@ def test_sell_strength_does_not_treat_buy_only_fibonacci_layer_as_sell_confirmat
     layers = {
         "系统层（趋势+指标）": {"通过": True, "状态": "趋势=空头趋势"},
         "工具层（斐波那契反应）": {"通过": True, "状态": "买侧确认"},
-        "时机层（九转+量价+Fib）": {"通过": True, "状态": "卖侧确认"},
+        "时机层（九转+量价+Fib）": {"通过": True, "状态": "卖侧确认：下跌九转9 + 量价支持"},
     }
     strength, detail = adjust(3, layers, "sell")
     assert strength == 4
