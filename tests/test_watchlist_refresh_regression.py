@@ -619,7 +619,7 @@ def test_action_timeline_exposes_exact_date_close_on_quote_payload():
     end = source.index("// === 方案D", start)
     body = source[start:end]
     assert "信号价" in body
-    assert "收盘价" in body
-    assert "r.close_price" in body
-    assert "Number(r.close_price).toFixed(2)" in body
-    assert "'—'" in body
+    # The API still carries exact-date close data, but the compact timeline intentionally shows only signal price.
+    assert "收盘价" not in body
+    assert "r.close_price" not in body
+    assert "Number(r.close_price).toFixed(2)" not in body
