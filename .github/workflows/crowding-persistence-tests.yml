@@ -19,6 +19,7 @@ on:
       - "trading_tool/verify_features.py"
       - "tests/test_atr_risk_consistency.py"
       - "tests/test_atr_risk_integration.py"
+      - "tests/test_atr_backtest_integration.py"
       - "tests/test_atr_frontend_synthesis.mjs"
       - "trading_tool/volume_convergence.py"
       - "tests/test_volume_convergence.py"
@@ -77,6 +78,7 @@ jobs:
           python -m pytest tests/test_watchlist_authoritative_merge.py -q
           python -m pytest tests/test_atr_risk_consistency.py -q
           python -m pytest tests/test_atr_risk_integration.py -q
+          python -m pytest tests/test_atr_backtest_integration.py -q
           node tests/test_atr_frontend_synthesis.mjs
           python -m pytest tests/test_fibonacci_bearish.py -q
           python -m pytest tests/test_fibonacci_history.py -q
