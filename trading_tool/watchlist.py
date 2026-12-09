@@ -23,6 +23,46 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from data_fetcher import DataFetcher
 from strategy_engine import FujimotoStrategy
+
+def _adjust_nine_turn_strength(base_strength: int, layers: dict, side: str) -> tuple:
+    """九转只负责识别时机；三层校验只调整其强度，不改写九转状态或综合策略。"""
+    layers = layers if isinstance(layers, dict) else {}
+    system = layers.get("系统层（趋势+指标）") or {}
+    tool = layers.get("工具层（斐波那契反应）") or {}
+    timing = layers.get("时机层（九转+量价+Fib）") or {}
+
+    system_state = str(system.get("状态") or "")
+    system_ok = bool(system.get("通过"))
+    timing_ok = bool(timing.get("通过"))
+    tool_ok = bool(tool.get("通过"))
+
+    # 系统层必须与九转方向一致；空头系统层不能给买侧九转加分，反之亦然。
+    if side == "buy":
+        system_aligned = system_ok and "空头趋势" not in system_state and "强空头" not in system_state
+        tool_aligned = tool_ok
+    elif side == "sell":
+        system_aligned = system_ok and ("空头趋势" in system_state or "强空头" in system_state)
+        # 当前斐波那契工具层只输出买侧反应确认，卖侧不把它误当作反向证据。
+        tool_aligned = False
+    else:
+        return max(0, min(5, int(base_strength))), "无方向，不调整"
+
+    score = int(base_strength)
+    score += 1 if system_aligned else -1
+    score += 1 if tool_aligned else 0
+    score += 1 if timing_ok else -1
+
+    # 买侧只有三层全部通过才允许达到 5/5；卖侧当前缺少对称的 Fib 卖侧层，封顶 4/5。
+    all_buy_layers = side == "buy" and system_aligned and tool_aligned and timing_ok
+    score = max(1, min(5 if all_buy_layers else 4, score))
+    detail = (
+        f"三层强度修正：系统层{'通过' if system_aligned else '未确认/方向不符'}，"
+        f"工具层{'通过' if tool_aligned else ('卖侧暂不计分' if side == 'sell' else '未确认')}，"
+        f"时机层{'通过' if timing_ok else '未通过'}"
+    )
+    return score, detail
+
+
 from nine_turn import calc_nine_turn_display
 from db import get_conn, db_lock
 from daily_store import store_daily_bars
@@ -1069,14 +1109,22 @@ def compute_stock_status_from_df(code: str, name: str, df) -> StockStatus:
             status.action = "关注买入"
             status.action_color = "orange"
             status.action_side = "buy"
-            status.action_strength = 4 if nt_complete else (3 if nt_completing else 2)
+            base_strength = 3 if nt_complete else (2 if nt_completing else 1)
+            status.action_strength, strength_detail = _adjust_nine_turn_strength(
+                base_strength, result.layers_consistent, "buy"
+            )
             reasons.append(status.timing)
+            reasons.append(strength_detail)
         elif timing_sell:
             status.action = "关注卖出"
             status.action_color = "red"
             status.action_side = "sell"
-            status.action_strength = 4 if nt_complete else (3 if nt_completing else 2)
+            base_strength = 3 if nt_complete else (2 if nt_completing else 1)
+            status.action_strength, strength_detail = _adjust_nine_turn_strength(
+                base_strength, result.layers_consistent, "sell"
+            )
             reasons.append(status.timing)
+            reasons.append(strength_detail)
         elif buy_ladder_hit:
             status.action = "阶梯抄底关注"
             status.action_color = "orange"
@@ -1356,25 +1404,23 @@ def get_stock_status(code: str, name: str, days: int = 1250) -> StockStatus:
             status.action = "关注买入"
             status.action_color = "orange"
             status.action_side = "buy"
-            # 5=完成九转+多头；4=完成或临近+多头；3=多头+买点
-            if nt_complete:
-                status.action_strength = 5
-            elif nt_completing:
-                status.action_strength = 4
-            else:
-                status.action_strength = 3
+            # 九转完成度提供基础分；三层校验只调整强度，不覆盖九转识别。
+            base_strength = 3 if nt_complete else (2 if nt_completing else 1)
+            status.action_strength, strength_detail = _adjust_nine_turn_strength(
+                base_strength, result.layers_consistent, "buy"
+            )
             reasons.append("九转买点与多头同向")
+            reasons.append(strength_detail)
         elif timing_sell and trend == "空头趋势":
             status.action = "关注卖出"
             status.action_color = "red"
             status.action_side = "sell"
-            if nt_complete:
-                status.action_strength = 5
-            elif nt_completing:
-                status.action_strength = 4
-            else:
-                status.action_strength = 3
+            base_strength = 3 if nt_complete else (2 if nt_completing else 1)
+            status.action_strength, strength_detail = _adjust_nine_turn_strength(
+                base_strength, result.layers_consistent, "sell"
+            )
             reasons.append("九转卖点与空头同向")
+            reasons.append(strength_detail)
         elif timing_buy:
             status.action = "关注买入"
             status.action_color = "orange"
