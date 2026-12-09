@@ -724,10 +724,10 @@ def test_sell_strength_uses_sell_flag_when_both_timing_sides_pass():
 def test_every_nine_turn_action_branch_uses_three_layer_strength_adjustment():
     source = Path("trading_tool/watchlist.py").read_text(encoding="utf-8")
     compute_start = source.index("def compute_stock_status_from_df(")
-    compute_end = source.index("\\ndef get_stock_status(", compute_start)
+    compute_end = source.index("\ndef get_stock_status(", compute_start)
     compute_body = source[compute_start:compute_end]
     status_start = source.index("def get_stock_status(")
-    status_end = source.index("\\ndef _warm_default_watchlist(", status_start)
+    status_end = source.index("\ndef _warm_default_watchlist(", status_start)
     status_body = source[status_start:status_end]
 
     # The watchlist has separate dataframe and cached-status calculation paths.
