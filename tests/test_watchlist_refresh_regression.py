@@ -703,3 +703,19 @@ def test_sell_strength_does_not_borrow_buy_side_timing_confirmation():
     strength, detail = adjust(3, layers, "sell")
     assert strength == 3
     assert "时机层方向不符" in detail
+
+
+def test_sell_strength_uses_sell_flag_when_both_timing_sides_pass():
+    adjust = _load_nine_turn_strength_adjuster()
+    layers = {
+        "系统层（趋势+指标）": {"通过": True, "状态": "趋势=空头趋势"},
+        "工具层（斐波那契反应）": {"通过": False, "状态": "无卖侧Fib"},
+        # StrategyResult.status 文案优先显示买侧，但两侧布尔值都应保留。
+        "时机层（九转+量价+Fib）": {
+            "通过": True, "买侧通过": True, "卖侧通过": True,
+            "状态": "买侧确认：下跌九转9 + 量价支持",
+        },
+    }
+    strength, detail = adjust(3, layers, "sell")
+    assert strength == 4
+    assert "时机层同向通过" in detail
