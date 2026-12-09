@@ -6038,6 +6038,7 @@ function synthesizeDecision(boardAction, analysisSignal, analysisAction, layers,
     if (anaBuy) return pack('以卖/减为先（看板卖侧与分析买向冲突，优先看板节奏）', 'sell');
     return pack('关注减仓/兑现（看板卖侧' + (allPass ? '；结构仍偏强宜分批' : '') + '）', 'sell');
   }
+  if (anaLightBuy) return pack('轻仓试错（ATR波动偏高，谨慎控制仓位）', 'light');
   if (anaBuy) return pack('观望（结构尚可，等看板出现关注买入）', 'wait');
   if (anaSell) return pack('观望/偏空：看板观望且分析偏卖，不宜新开多', 'wait');
   return pack('观望（看板与分析均未给出明确动手信号）', 'wait');
