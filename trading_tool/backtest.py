@@ -391,7 +391,8 @@ class Backtester:
             if action is None and cooled and "暂停新开仓" not in action_txt and "暂停加仓" not in action_txt and (sig != SignalType.WAIT or high_weight_buy or all_pass):
                 buy_pct = 0.0
                 do_buy = False
-                is_flat = position_pct < 0.01
+                min_trade_pct = 0.001 if sig == SignalType.LIGHT_BUY else 0.01
+                is_flat = position_pct < min_trade_pct
 
                 # 九转下跌买侧（完成或临近）
                 # nt_buy 已在本 bar 顶部计算
@@ -502,11 +503,11 @@ class Backtester:
                                     f"高位减仓后回撤加回（近高回撤≥15%，成本{cost_basis:.2f}）"
                                 )
 
-                if do_buy and buy_pct > 0.01 and cash > 0:
+                if do_buy and buy_pct > min_trade_pct and cash > 0:
                     room = max(0.0, self.max_position - position_pct)
                     buy_pct = min(buy_pct, room)
                     invest = min(self.initial_capital * buy_pct, cash * 0.99)
-                    if invest > 1 and buy_pct > 0.01:
+                    if invest > 1 and buy_pct > min_trade_pct:
                         trade_shares = invest / close
                         cost = trade_shares * close * (1 + self.commission)
                         if cost <= cash:
