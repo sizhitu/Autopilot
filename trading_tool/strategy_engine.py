@@ -1448,6 +1448,8 @@ class FujimotoStrategy:
             },
             "时机层（九转+量价+Fib）": {
                 "通过": timing_pass,
+                "买侧通过": timing_buy,
+                "卖侧通过": timing_sell,
                 "状态": timing_status + ("；震荡市权重优先" if is_range and timing_pass else "")
             },
         }

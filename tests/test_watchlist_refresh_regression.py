@@ -623,3 +623,116 @@ def test_action_timeline_exposes_exact_date_close_on_quote_payload():
     assert "收盘价" not in body
     assert "r.close_price" not in body
     assert "Number(r.close_price).toFixed(2)" not in body
+
+
+def _load_nine_turn_strength_adjuster():
+    import ast
+    source = Path("trading_tool/watchlist.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_adjust_nine_turn_strength")
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {}
+    exec(compile(module, "trading_tool/watchlist.py", "exec"), namespace)
+    return namespace["_adjust_nine_turn_strength"]
+
+
+def test_nine_turn_strength_requires_all_buy_layers_for_five_of_five():
+    adjust = _load_nine_turn_strength_adjuster()
+    layers = {
+        "系统层（趋势+指标）": {"通过": True, "状态": "趋势=多头趋势"},
+        "工具层（斐波那契反应）": {"通过": True, "状态": "买点确认=True"},
+        "时机层（九转+量价+Fib）": {"通过": True, "买侧通过": True, "卖侧通过": False, "状态": "买侧确认：上涨九转9 + 量价支持"},
+    }
+    assert adjust(3, layers, "buy")[0] == 5
+
+
+def test_nine_turn_signal_remains_visible_but_strength_is_downgraded_on_layer_conflict():
+    adjust = _load_nine_turn_strength_adjuster()
+    layers = {
+        "系统层（趋势+指标）": {"通过": False, "状态": "趋势识别=多头回调"},
+        "工具层（斐波那契反应）": {"通过": False, "状态": "无有效斐波那契买点"},
+        "时机层（九转+量价+Fib）": {"通过": True, "买侧通过": True, "卖侧通过": False, "状态": "买侧确认：上涨九转9 + 量价支持"},
+    }
+    strength, detail = adjust(3, layers, "buy")
+    assert strength == 3
+    assert "系统层" in detail
+    assert "时机层同向通过" in detail
+
+
+def test_nine_turn_strength_does_not_award_buy_five_when_any_layer_fails():
+    adjust = _load_nine_turn_strength_adjuster()
+    layers = {
+        "系统层（趋势+指标）": {"通过": True, "状态": "趋势=多头趋势"},
+        "工具层（斐波那契反应）": {"通过": False, "状态": "未确认"},
+        "时机层（九转+量价+Fib）": {"通过": True, "买侧通过": True, "卖侧通过": False, "状态": "买侧确认：上涨九转9 + 量价支持"},
+    }
+    assert adjust(3, layers, "buy")[0] == 4
+
+
+def test_sell_strength_does_not_treat_buy_only_fibonacci_layer_as_sell_confirmation():
+    adjust = _load_nine_turn_strength_adjuster()
+    layers = {
+        "系统层（趋势+指标）": {"通过": True, "状态": "趋势=空头趋势"},
+        "工具层（斐波那契反应）": {"通过": True, "状态": "买侧确认"},
+        "时机层（九转+量价+Fib）": {"通过": True, "买侧通过": False, "卖侧通过": True, "状态": "卖侧确认：下跌九转9 + 量价支持"},
+    }
+    strength, detail = adjust(3, layers, "sell")
+    assert strength == 4
+    assert "卖侧暂不计分" in detail
+
+
+def test_buy_strength_does_not_borrow_sell_side_timing_confirmation():
+    adjust = _load_nine_turn_strength_adjuster()
+    layers = {
+        "系统层（趋势+指标）": {"通过": True, "状态": "趋势=多头趋势"},
+        "工具层（斐波那契反应）": {"通过": True, "状态": "买点确认=True"},
+        "时机层（九转+量价+Fib）": {"通过": True, "买侧通过": False, "卖侧通过": True, "状态": "卖侧确认：上涨九转9 + 量价支持"},
+    }
+    strength, detail = adjust(3, layers, "buy")
+    assert strength == 4
+    assert "时机层方向不符" in detail
+
+
+def test_sell_strength_does_not_borrow_buy_side_timing_confirmation():
+    adjust = _load_nine_turn_strength_adjuster()
+    layers = {
+        "系统层（趋势+指标）": {"通过": True, "状态": "趋势=空头趋势"},
+        "工具层（斐波那契反应）": {"通过": False, "状态": "买点未确认"},
+        "时机层（九转+量价+Fib）": {"通过": True, "买侧通过": True, "卖侧通过": False, "状态": "买侧确认：下跌九转9 + 量价支持"},
+    }
+    strength, detail = adjust(3, layers, "sell")
+    assert strength == 3
+    assert "时机层方向不符" in detail
+
+
+def test_sell_strength_uses_sell_flag_when_both_timing_sides_pass():
+    adjust = _load_nine_turn_strength_adjuster()
+    layers = {
+        "系统层（趋势+指标）": {"通过": True, "状态": "趋势=空头趋势"},
+        "工具层（斐波那契反应）": {"通过": False, "状态": "无卖侧Fib"},
+        # StrategyResult.status 文案优先显示买侧，但两侧布尔值都应保留。
+        "时机层（九转+量价+Fib）": {
+            "通过": True, "买侧通过": True, "卖侧通过": True,
+            "状态": "买侧确认：下跌九转9 + 量价支持",
+        },
+    }
+    strength, detail = adjust(3, layers, "sell")
+    assert strength == 4
+    assert "时机层同向通过" in detail
+
+
+def test_every_nine_turn_action_branch_uses_three_layer_strength_adjustment():
+    source = Path("trading_tool/watchlist.py").read_text(encoding="utf-8")
+    compute_start = source.index("def compute_stock_status_from_df(")
+    compute_end = source.index("\ndef get_stock_status(", compute_start)
+    compute_body = source[compute_start:compute_end]
+    status_start = source.index("def get_stock_status(")
+    status_end = source.index("\ndef _warm_default_watchlist(", status_start)
+    status_body = source[status_start:status_end]
+
+    # The watchlist has separate dataframe and cached-status calculation paths.
+    # Every Nine-turn branch in both paths must use the same layer-aware adjuster.
+    assert compute_body.count("_adjust_nine_turn_strength(") == 5
+    assert status_body.count("_adjust_nine_turn_strength(") == 4
+    assert "status.action_strength = 5 if nt_complete" not in compute_body + status_body
+    assert "status.action_strength = 4 if nt_complete" not in compute_body + status_body
