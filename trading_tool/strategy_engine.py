@@ -114,7 +114,6 @@ class FibLevel:
 class StrategyResult:
     """策略完整输出"""
     trend: TrendType
-    trend_label: str = "区间震荡"
     signal: SignalType
     action: str               # 人类可读操作建议
     position_pct: float       # 建议仓位百分比
@@ -124,6 +123,7 @@ class StrategyResult:
     fib_levels: list          # FibLevel 列表
     indicators: list          # IndicatorResult 列表
     layers_consistent: dict   # 三层一致性检验
+    trend_label: str = "区间震荡"
     risk_warning: str = ""
     chart_data: dict = field(default_factory=dict)
 
