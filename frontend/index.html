@@ -1317,7 +1317,7 @@ body.landing-locked #freeBanner { display: none !important; }
           <th style="padding:6px 2px;">近5日</th>
           <th style="padding:6px 2px;">九转时机</th>
           <th style="padding:6px 2px;">趋势过滤</th>
-          <th style="padding:6px 2px;">操盘动作</th>
+          <th style="padding:6px 2px;">波段操盘参考</th>
           <th style="padding:6px 2px;">新高/估值</th>
           <th style="padding:6px 2px;">参考价/涨幅</th>
           <th style="padding:6px 2px;">拥挤度</th>
@@ -5615,7 +5615,7 @@ function renderWatchlistSummary(summary) {
   html += `<span class="help-q help-q-board" style="margin-left:6px;" onclick="event.stopPropagation();toggleHelp(this)" title="查看看板列说明" role="button" aria-label="看板列说明"><span class="help-pop" onclick="event.stopPropagation()" style="min-width:min(92vw,340px);max-width:min(92vw,380px);max-height:min(70vh,520px);overflow-y:auto;text-align:left;font-weight:400;text-transform:none;letter-spacing:0;">
     <div class="hp-sec"><b>九转时机</b><p>神奇九转（TD 思路）— 收盘相对前第 4 根 K 连续计数，日/月可并列。<br>· 下跌九转 → 买侧观察<br>· 上涨九转 → 卖侧观察<br>更适震荡与弱趋势；强单边里单独九转易失效。<b>不是下单指令。</b></p></div>
     <div class="hp-sec"><b>趋势过滤</b><p>均线方向环境（多头 / 空头 / 震荡）。<br>「多·指标未齐 / 空·指标未齐」= 均线已偏多/偏空，但系统层指标未齐（可与详情红叉对照），<b>不等于</b>整单策略已通过。</p></div>
-    <div class="hp-sec"><b>操盘动作</b><p>时机 × 趋势综合后的研究向标签。观望不标强度；其余动作后附 <b>·1～·5</b> 为该侧信号强度（5 最强）。买侧：关注买入 / 阶梯抄底关注；卖侧：关注卖出 / 阶梯止盈关注。同侧可比较强弱，跨侧勿直接比数字。冲突时降权观望。非买卖委托。分析页 K 线下有快照时间轴：默认半年，可展开一年；按交易日覆盖保存。</p></div>
+    <div class="hp-sec"><b>波段操盘参考</b><p>时机 × 趋势综合后的研究向标签。观望不标强度；其余动作后附 <b>·1～·5</b> 为该侧信号强度（5 最强）。买侧：关注买入 / 阶梯抄底关注；卖侧：关注卖出 / 阶梯止盈关注。同侧可比较强弱，跨侧勿直接比数字。冲突时降权观望。非买卖委托。分析页 K 线下有快照时间轴：默认半年，可展开一年；按交易日覆盖保存。</p></div>
     <div class="hp-sec"><b>新高 / 估值</b><p>
 列固定三行：<br>
 · <b>第一行</b> 新高/新低（近 5 日～一年或历史），只标位置，不当买卖点。<br>
