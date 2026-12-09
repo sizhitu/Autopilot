@@ -597,3 +597,23 @@ def test_append_action_log_persists_changed_same_day_action(monkeypatch):
     })
 
     assert writes == {"cache": 1, "db": 1}
+
+
+def test_action_timeline_exposes_cached_close_without_overwriting_signal_price():
+    api = Path("trading_tool/web_app.py").read_text(encoding="utf-8")
+    start = api.index('@app.get("/api/watchlist/action-log")')
+    end = api.index("\n\n@app.", start + 1)
+    endpoint = api[start:end]
+    assert "_cache.get_daily_cache(sym)" in endpoint
+    assert '"close_price": close_by_date.get' in endpoint
+    assert '"price":' not in endpoint  # persisted signal price is not rewritten
+
+    source = Path("frontend/index.html").read_text(encoding="utf-8")
+    start = source.index("function renderActionLogList(")
+    end = source.index("// === 方案D", start)
+    body = source[start:end]
+    assert "信号价" in body
+    assert "收盘价" in body
+    assert "r.close_price" in body
+    assert "Number(r.close_price).toFixed(2)" in body
+    assert "'—'" in body
