@@ -599,14 +599,20 @@ def test_append_action_log_persists_changed_same_day_action(monkeypatch):
     assert writes == {"cache": 1, "db": 1}
 
 
-def test_action_timeline_exposes_cached_close_without_overwriting_signal_price():
+def test_action_timeline_exposes_exact_date_close_on_quote_payload():
     api = Path("trading_tool/web_app.py").read_text(encoding="utf-8")
-    start = api.index('@app.get("/api/watchlist/action-log")')
-    end = api.index("\n\n@app.", start + 1)
-    endpoint = api[start:end]
-    assert "_cache.get_daily_cache(sym)" in endpoint
-    assert '"close_price": close_by_date.get' in endpoint
-    assert '"price":' not in endpoint  # persisted signal price is not rewritten
+    helper_start = api.index("def _action_log_payload(")
+    helper_end = api.index("\n\ndef _rate_check", helper_start)
+    helper = api[helper_start:helper_end]
+    assert "_cache.get_action_log(symbol)" in helper
+    assert "_cache.get_daily_cache(symbol)" in helper
+    assert 'bar.get("trade_date") or bar.get("date")' in helper
+    assert '"close_price": close_by_date.get' in helper
+    assert '"price":' not in helper  # persisted signal-time price is never rewritten
+
+    # Both quote-cache hits and freshly calculated quote responses use this helper.
+    assert 'cached_hit["action_log"] = _action_log_payload(req.symbol)' in api
+    assert '"action_log": action_log_payload' in api
 
     source = Path("frontend/index.html").read_text(encoding="utf-8")
     start = source.index("function renderActionLogList(")

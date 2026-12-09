@@ -612,9 +612,31 @@ def _client_ip(request: Request) -> str:
 
 
 def _action_log_payload(symbol: str) -> list:
+    """Return action records with an exact-date daily close when cached data exists."""
     try:
         import cache as _cache
-        return _cache.get_action_log(symbol) or []
+        rows = _cache.get_action_log(symbol) or []
+        try:
+            daily_bars = _cache.get_daily_cache(symbol) or []
+        except Exception:
+            daily_bars = []
+        close_by_date = {}
+        for bar in daily_bars:
+            if not isinstance(bar, dict):
+                continue
+            trade_date = str(bar.get("trade_date") or bar.get("date") or "")[:10]
+            close = bar.get("close")
+            try:
+                close_value = float(close)
+            except (TypeError, ValueError):
+                continue
+            if trade_date and close_value > 0:
+                close_by_date[trade_date] = close_value
+        return [
+            {**row, "close_price": close_by_date.get(str(row.get("date") or "")[:10])}
+            for row in rows
+            if isinstance(row, dict)
+        ]
     except Exception:
         return []
 
