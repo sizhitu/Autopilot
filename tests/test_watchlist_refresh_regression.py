@@ -623,3 +623,59 @@ def test_action_timeline_exposes_exact_date_close_on_quote_payload():
     assert "收盘价" not in body
     assert "r.close_price" not in body
     assert "Number(r.close_price).toFixed(2)" not in body
+
+
+def _load_nine_turn_strength_adjuster():
+    import ast
+    source = Path("trading_tool/watchlist.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_adjust_nine_turn_strength")
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {}
+    exec(compile(module, "trading_tool/watchlist.py", "exec"), namespace)
+    return namespace["_adjust_nine_turn_strength"]
+
+
+def test_nine_turn_strength_requires_all_buy_layers_for_five_of_five():
+    adjust = _load_nine_turn_strength_adjuster()
+    layers = {
+        "系统层（趋势+指标）": {"通过": True, "状态": "趋势=多头趋势"},
+        "工具层（斐波那契反应）": {"通过": True, "状态": "买点确认=True"},
+        "时机层（九转+量价+Fib）": {"通过": True, "状态": "量价确认"},
+    }
+    assert adjust(3, layers, "buy")[0] == 5
+
+
+def test_nine_turn_signal_remains_visible_but_strength_is_downgraded_on_layer_conflict():
+    adjust = _load_nine_turn_strength_adjuster()
+    layers = {
+        "系统层（趋势+指标）": {"通过": False, "状态": "趋势识别=多头回调"},
+        "工具层（斐波那契反应）": {"通过": False, "状态": "无有效斐波那契买点"},
+        "时机层（九转+量价+Fib）": {"通过": True, "状态": "九转识别但量价确认有限"},
+    }
+    strength, detail = adjust(3, layers, "buy")
+    assert strength == 3
+    assert "系统层" in detail
+    assert "时机层通过" in detail
+
+
+def test_nine_turn_strength_does_not_award_buy_five_when_any_layer_fails():
+    adjust = _load_nine_turn_strength_adjuster()
+    layers = {
+        "系统层（趋势+指标）": {"通过": True, "状态": "趋势=多头趋势"},
+        "工具层（斐波那契反应）": {"通过": False, "状态": "未确认"},
+        "时机层（九转+量价+Fib）": {"通过": True, "状态": "量价确认"},
+    }
+    assert adjust(3, layers, "buy")[0] == 4
+
+
+def test_sell_strength_does_not_treat_buy_only_fibonacci_layer_as_sell_confirmation():
+    adjust = _load_nine_turn_strength_adjuster()
+    layers = {
+        "系统层（趋势+指标）": {"通过": True, "状态": "趋势=空头趋势"},
+        "工具层（斐波那契反应）": {"通过": True, "状态": "买侧确认"},
+        "时机层（九转+量价+Fib）": {"通过": True, "状态": "卖侧确认"},
+    }
+    strength, detail = adjust(3, layers, "sell")
+    assert strength == 4
+    assert "卖侧暂不计分" in detail
