@@ -2229,6 +2229,21 @@ async def get_watchlist_action_log(symbol: str = "", authorization: Optional[str
     try:
         import cache as _cache
         rows = _cache.get_action_log(sym) or []
+        # Close prices are display-only metadata from already cached daily bars.
+        # Keep the persisted action price unchanged as the original signal-time price.
+        daily_bars = _cache.get_daily_cache(sym) or []
+        close_by_date = {
+            str(bar.get("trade_date") or bar.get("date") or "")[:10]: bar.get("close")
+            for bar in daily_bars
+            if isinstance(bar, dict)
+            and str(bar.get("trade_date") or bar.get("date") or "")[:10]
+            and bar.get("close") is not None
+        }
+        rows = [
+            {**row, "close_price": close_by_date.get(str(row.get("date") or "")[:10])}
+            for row in rows
+            if isinstance(row, dict)
+        ]
     except Exception:
         rows = []
     return {"success": True, "symbol": sym, "rows": rows}
