@@ -1,4 +1,5 @@
 import pandas as pd
+from pathlib import Path
 
 from trading_tool.strategy_engine import FujimotoStrategy, SignalType, _apply_atr_risk_overlay
 
@@ -52,3 +53,10 @@ def test_normal_atr_keeps_original_buy_signal_unchanged():
     assert action == "原有买入动作"
     assert multiplier == 1.0
     assert reason is None
+
+
+def test_analysis_page_synthesis_honors_final_atr_risk_signal():
+    frontend = Path("frontend/index.html").read_text(encoding="utf-8")
+    assert "const anaLightBuy = sig === '轻仓试错';" in frontend
+    assert "const atrExecutionBlocked = /暂停新开仓|暂停加仓/" in frontend
+    assert "light: '轻仓试错'" in frontend
