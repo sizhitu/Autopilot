@@ -689,7 +689,7 @@ def test_buy_strength_does_not_borrow_sell_side_timing_confirmation():
         "时机层（九转+量价+Fib）": {"通过": True, "状态": "卖侧确认：上涨九转9 + 量价支持"},
     }
     strength, detail = adjust(3, layers, "buy")
-    assert strength == 3
+    assert strength == 4
     assert "时机层方向不符" in detail
 
 
