@@ -139,7 +139,10 @@ def analyze_volume_series(volumes: List[float], timeframe: str = "D", lookback: 
     else:
         pattern, pattern_label = "non_convergent_channel", "通道/形态不明确"
 
-    converging = pattern != "non_convergent_channel" and ratio <= 0.78
+    # The displayed graphic is specifically a convergence triangle, not any
+    # narrowing wedge/channel. Match the price-triangle rule: upper edge down,
+    # lower edge up, with sufficient width contraction.
+    converging = pattern == "symmetrical_triangle" and ratio <= 0.78
     expanding = ratio >= 1.20
     if converging:
         status = "收敛中"

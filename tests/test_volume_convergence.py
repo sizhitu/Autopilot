@@ -16,6 +16,7 @@ def _series(upper_slope, lower_slope, n=60):
 def test_volume_symmetric_convergence_is_not_price_direction():
     result = analyze_volume_series(_series(-0.003, 0.003), "W", lookback=60)
     assert result["converging"] is True
+    assert result["geometry_valid"] is True
     assert result["pattern"] == "symmetrical_triangle"
     assert result["direction_bias"] == "not_inferable_from_volume"
     assert len(result["upper_line"]) == len(result["lower_line"]) == 60
@@ -30,6 +31,9 @@ def test_rising_and_falling_volume_wedges_are_distinguished_without_bull_bear_cl
     assert rising["pattern"] == "rising_wedge"
     assert falling["pattern"] == "falling_wedge"
     assert rising["direction_bias"] == falling["direction_bias"] == "not_inferable_from_volume"
+    assert rising["converging"] is falling["converging"] is False
+    assert rising["upper_line"] == rising["lower_line"] == []
+    assert falling["upper_line"] == falling["lower_line"] == []
 
 
 def test_parallel_narrowing_volume_channel_is_not_mislabelled_triangle():
