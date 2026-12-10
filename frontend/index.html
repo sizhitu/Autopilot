@@ -3218,10 +3218,19 @@ function updateVolumeConvergence(vc) {
     const svg = showChart ? renderVolTriangleSvg(d) : '';
     const shape = showChart && d.pattern_label ? `<span style="font-size:10px;color:var(--gold);margin-left:6px;">${d.pattern_label}</span>` : '';
     const chartHtml = showChart ? svg : `<div style="font-size:12px;color:var(--text-dim);padding:10px 0 4px;">${d.summary || '当前数据未形成可验证的收敛包络，暂不绘图。'}</div>`;
-    const volumeScore = d.converging && Number.isFinite(Number(d.score)) ? `${d.score}分` : '暂无评分';
+    const hasVolumeScore = !!d.converging && d.score != null && d.score !== '' && Number.isFinite(Number(d.score));
+    const volumeScore = hasVolumeScore ? `${Number(d.score)}分` : '暂无评分';
+    const reference = hasVolumeScore
+      ? (Number(d.score) >= 70
+        ? '收敛较明显，关注后续放量方向'
+        : (Number(d.score) >= 50
+          ? '收敛质量一般，继续观察'
+          : '收敛质量较弱，暂不作为参考'))
+      : '';
     const scoreHtml = `<div style="display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:7px;font-size:11px;color:var(--text-dim);">
         <span>成交量收敛评分 <b style="color:var(--text);">${volumeScore}</b></span>
       </div>`;
+    const referenceHtml = reference ? `<div style="margin-top:5px;font-size:11px;line-height:1.55;color:var(--text-dim);"><b style="color:var(--text);font-weight:600;">参考：</b>${reference}</div>` : '';
     return `<div class="vol-conv-panel">
       <div class="vc-head">
         <span style="font-weight:600;color:var(--text);">${d.label || k}${shape}</span>
@@ -3229,6 +3238,7 @@ function updateVolumeConvergence(vc) {
       </div>
       ${chartHtml}
       ${scoreHtml}
+      ${referenceHtml}
     </div>`;
   }).join('');
 }
