@@ -13,15 +13,6 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
 
-try:
-    from .price_triangle import detect_price_triangle
-except Exception:  # pragma: no cover
-    try:
-        from price_triangle import detect_price_triangle
-    except Exception:  # pragma: no cover
-        detect_price_triangle = None
-
-
 def _local_extrema(y: np.ndarray, order: int = 2) -> tuple:
     """简单局部峰/谷（不依赖 scipy）。"""
     n = len(y)
@@ -426,6 +417,80 @@ def _classify_volume_price_tape(frame: pd.DataFrame, timeframe: str) -> Dict[str
     }
 
 
+def _detect_price_convergence(frame: pd.DataFrame, lookback: int = 60) -> Dict[str, Any]:
+    """Strict same-timeframe symmetrical price-convergence check for this feature only."""
+    empty = {"forming": False, "status": "数据不足", "breakout": "none"}
+    required = {"high", "low", "close"}
+    if frame is None or len(frame) < 20 or not required.issubset(frame.columns):
+        return empty
+
+    x = frame.tail(min(int(lookback), len(frame))).copy()
+    for col in ("high", "low", "close"):
+        x[col] = pd.to_numeric(x[col], errors="coerce")
+    x = x.replace([np.inf, -np.inf], np.nan).dropna(subset=["high", "low", "close"])
+    x = x.loc[(x["high"] > 0) & (x["low"] > 0) & (x["close"] > 0) & (x["high"] >= x["low"])]
+    if len(x) < 20:
+        return empty
+
+    high = np.log(x["high"].to_numpy(dtype=float))
+    low = np.log(x["low"].to_numpy(dtype=float))
+    close = np.log(x["close"].to_numpy(dtype=float))
+    n = len(close)
+    order = 2 if n < 36 else 3
+    peaks, troughs = [], []
+    for i in range(order, n - order):
+        if high[i] >= np.max(high[i - order:i + order + 1]):
+            peaks.append(i)
+        if low[i] <= np.min(low[i - order:i + order + 1]):
+            troughs.append(i)
+
+    min_separation = max(order + 1, int(n * 0.06))
+    peaks = [i for j, i in enumerate(peaks) if j == 0 or i - peaks[j - 1] >= min_separation]
+    troughs = [i for j, i in enumerate(troughs) if j == 0 or i - troughs[j - 1] >= min_separation]
+    if len(peaks) < 2 or len(troughs) < 2:
+        return {"forming": False, "status": "摆动点不足", "breakout": "none"}
+
+    peaks = peaks[-5:]
+    troughs = troughs[-5:]
+    _, upper_slope = _fit_line(peaks, high)
+    _, lower_slope = _fit_line(troughs, low)
+    eps = 1e-5
+    if not (upper_slope < -eps and lower_slope > eps):
+        return {"forming": False, "status": "未形成对称收敛", "breakout": "none"}
+
+    bars = np.arange(n, dtype=float)
+    # Shift fitted boundaries only enough to contain observed highs/lows; never force lines apart.
+    upper_intercept = float(np.max(high - upper_slope * bars))
+    lower_intercept = float(np.min(low - lower_slope * bars))
+    upper = upper_intercept + upper_slope * bars
+    lower = lower_intercept + lower_slope * bars
+    width = upper - lower
+    if np.any(width <= 1e-6):
+        return {"forming": False, "status": "边界交叉", "breakout": "none"}
+
+    band = max(2, n // 5)
+    width_start = float(np.median(width[:band]))
+    width_end = float(np.median(width[-band:]))
+    ratio = width_end / max(width_start, 1e-9)
+    if ratio > 0.92:
+        return {"forming": False, "status": "收敛不足", "breakout": "none"}
+
+    upper_now, lower_now = float(upper[-1]), float(lower[-1])
+    breakout = "none"
+    if close[-1] > upper_now + np.log(1.002):
+        breakout = "up"
+    elif close[-1] < lower_now - np.log(1.002):
+        breakout = "down"
+    return {
+        "forming": True,
+        "status": "收敛中",
+        "breakout": breakout,
+        "amplitude_ratio": round(float(ratio), 3),
+        "upper_slope": round(float(upper_slope), 7),
+        "lower_slope": round(float(lower_slope), 7),
+    }
+
+
 def _volume_price_alignment(volume_shape: Dict[str, Any], price_shape: Dict[str, Any], tape: Dict[str, Any]) -> Dict[str, Any]:
     """Combine same-timeframe price/volume structure without inferring direction from volume."""
     volume_forming = bool((volume_shape or {}).get("converging"))
@@ -505,14 +570,8 @@ def compute_volume_convergence(df: pd.DataFrame) -> Dict[str, Any]:
 
     # Price and volume are evaluated on the same completed timeframe.
     empty_price = {"forming": False, "status": "数据不足", "breakout": "none"}
-    weekly_price = (
-        detect_price_triangle(wdf, lookback=min(60, len(wdf)))
-        if detect_price_triangle is not None and len(wdf) >= 20 else empty_price
-    )
-    monthly_price = (
-        detect_price_triangle(mdf, lookback=min(60, len(mdf)))
-        if detect_price_triangle is not None and len(mdf) >= 20 else empty_price
-    )
+    weekly_price = _detect_price_convergence(wdf, lookback=60)
+    monthly_price = _detect_price_convergence(mdf, lookback=60)
     weekly_alignment = _volume_price_alignment(w, weekly_price, weekly_tape)
     monthly_alignment = _volume_price_alignment(m, monthly_price, monthly_tape)
 
