@@ -78,7 +78,10 @@ def analyze_volume_series(volumes: List[float], timeframe: str = "D", lookback: 
     }
     if volumes is None:
         return empty
-    raw = np.asarray(volumes, dtype=float)
+    try:
+        raw = pd.to_numeric(pd.Series(volumes), errors="coerce").to_numpy(dtype=float)
+    except (TypeError, ValueError):
+        return empty
     raw = raw[np.isfinite(raw) & (raw >= 0)]
     if len(raw) < 12:
         return empty
@@ -202,42 +205,38 @@ def analyze_volume_series(volumes: List[float], timeframe: str = "D", lookback: 
     }
 
 def _resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
-    if df is None or len(df) == 0 or "volume" not in df.columns:
+    """Resample one-row-per-session daily OHLCV; reject corrupt rows and duplicate dates."""
+    if df is None or len(df) == 0 or "volume" not in df.columns or "date" not in df.columns:
         return pd.DataFrame()
-    if "date" not in df.columns:
+
+    wanted = [c for c in ("date", "open", "high", "low", "close", "volume") if c in df.columns]
+    x = df.loc[:, wanted].copy()
+    x["date"] = pd.to_datetime(x["date"], errors="coerce")
+    x["volume"] = pd.to_numeric(x["volume"], errors="coerce")
+    x = x.replace([np.inf, -np.inf], np.nan)
+    x = x.dropna(subset=["date", "volume"])
+    x = x.loc[x["volume"] >= 0]
+
+    ohlc = [c for c in ("open", "high", "low", "close") if c in x.columns]
+    for col in ohlc:
+        x[col] = pd.to_numeric(x[col], errors="coerce")
+    # If full OHLC is present, a corrupt candle must not contaminate price geometry.
+    if all(c in x.columns for c in ("open", "high", "low", "close")):
+        x = x.dropna(subset=["open", "high", "low", "close"])
+        x = x.loc[
+            (x["open"] > 0) & (x["high"] > 0) & (x["low"] > 0) & (x["close"] > 0)
+            & (x["high"] >= x["low"])
+            & (x["high"] >= x[["open", "close"]].max(axis=1))
+            & (x["low"] <= x[["open", "close"]].min(axis=1))
+        ]
+    if x.empty:
         return pd.DataFrame()
-    # 避免无谓整表 copy：只取需要的列
-    cols = [c for c in ("date", "open", "high", "low", "close", "volume") if c in df.columns]
-    x = df.loc[:, cols]
-    if not pd.api.types.is_datetime64_any_dtype(x["date"].dtype):
-        x = x.copy()
-        x["date"] = pd.to_datetime(x["date"])
-    else:
-        x = x.set_index("date")
-        x["trading_sessions"] = 1
-        if not x.index.is_monotonic_increasing:
-            x = x.sort_index()
-        # already indexed path below
-        agg = {
-            "open": "first",
-            "high": "max",
-            "low": "min",
-            "close": "last",
-            "volume": "sum",
-            "trading_sessions": "sum",
-        }
-        cols_agg = {k: v for k, v in agg.items() if k in x.columns}
-        try:
-            out = x.resample(rule).agg(cols_agg).dropna(subset=["close"] if "close" in cols_agg else ["volume"])
-        except Exception:
-            return pd.DataFrame()
-        if "volume" in out.columns and "trading_sessions" in out.columns:
-            out["avg_daily_volume"] = out["volume"] / out["trading_sessions"].clip(lower=1)
-        return out.reset_index()
+
+    # Daily bars should be unique per session. Duplicate rows are data duplication,
+    # not additional trading sessions; keep the latest source row deterministically.
+    x = x.sort_values("date").drop_duplicates(subset=["date"], keep="last")
     x = x.set_index("date")
     x["trading_sessions"] = 1
-    if not x.index.is_monotonic_increasing:
-        x = x.sort_index()
     agg = {
         "open": "first",
         "high": "max",
@@ -246,376 +245,13 @@ def _resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
         "volume": "sum",
         "trading_sessions": "sum",
     }
-    cols = {k: v for k, v in agg.items() if k in x.columns}
+    cols_agg = {key: value for key, value in agg.items() if key in x.columns}
     try:
-        out = x.resample(rule).agg(cols).dropna(subset=["close"] if "close" in cols else ["volume"])
-    except Exception:
+        out = x.resample(rule).agg(cols_agg)
+        out = out.dropna(subset=["close"] if "close" in cols_agg else ["volume"])
+    except (TypeError, ValueError, KeyError):
         return pd.DataFrame()
     if "volume" in out.columns and "trading_sessions" in out.columns:
         out["avg_daily_volume"] = out["volume"] / out["trading_sessions"].clip(lower=1)
     return out.reset_index()
 
-
-def _drop_incomplete_period(
-    df: pd.DataFrame, timeframe: str, last_observed_date=None, as_of_date=None
-) -> pd.DataFrame:
-    """Drop only a still-open trailing period; retain elapsed periods when the final session was a holiday."""
-    if df is None or df.empty or "date" not in df.columns:
-        return pd.DataFrame() if df is None else df
-    out = df.copy()
-    dates = pd.to_datetime(out["date"], errors="coerce")
-    out = out.loc[dates.notna()].copy()
-    if out.empty or last_observed_date is None:
-        return out
-    last = pd.Timestamp(last_observed_date)
-    if pd.isna(last):
-        return out
-    as_of = pd.Timestamp(as_of_date) if as_of_date is not None else pd.Timestamp.now().normalize()
-    if timeframe == "W":
-        freq = "W-FRI"
-        complete = last.to_period(freq) < as_of.to_period(freq) or last.weekday() == 4
-    elif timeframe == "M":
-        freq = "M"
-        month_end = last.to_period("M").end_time.normalize()
-        last_session_candidate = month_end
-        while last_session_candidate.weekday() >= 5:
-            last_session_candidate -= pd.Timedelta(days=1)
-        complete = last.to_period("M") < as_of.to_period("M") or last.normalize() == last_session_candidate
-    else:
-        return out
-    if not complete:
-        labels = pd.to_datetime(out["date"], errors="coerce")
-        out = out.loc[labels.dt.to_period(freq) != last.to_period(freq)].copy()
-    return out.reset_index(drop=True)
-
-
-def _classify_volume_price_tape(frame: pd.DataFrame, timeframe: str) -> Dict[str, Any]:
-    """结合完整周期 OHLCV，评估量能参与度、价格推进与多空成交量分布。"""
-    label = {"W": "周线", "M": "月线"}.get(timeframe, timeframe)
-    empty = {
-        "label": "数据不足", "code": "insufficient", "bias": "neutral",
-        "detail": f"{label}完整周期样本不足，暂不形成量价结论。",
-        "relative_volume": None, "volume_trend_pct": None,
-        "price_change_3_pct": None, "price_change_6_pct": None,
-        "up_volume_share_pct": None, "close_location_pct": None,
-    }
-    required = {"close", "volume"}
-    if frame is None or len(frame) < 7 or not required.issubset(frame.columns):
-        return empty
-
-    x = frame.copy()
-    for col in ("close", "volume", "high", "low"):
-        if col not in x.columns:
-            x[col] = x["close"] if col in ("high", "low") else np.nan
-        x[col] = pd.to_numeric(x[col], errors="coerce")
-    x = x.replace([np.inf, -np.inf], np.nan).dropna(subset=["close", "volume"])
-    x = x.loc[(x["close"] > 0) & (x["volume"] >= 0)].reset_index(drop=True)
-    if len(x) < 7:
-        return empty
-
-    closes = x["close"].to_numpy(dtype=float)
-    # Normalize period totals by observed trading sessions; geometry still uses raw volume.
-    volume_col = "avg_daily_volume" if "avg_daily_volume" in x.columns else "volume"
-    vols = x[volume_col].to_numpy(dtype=float)
-    highs = x["high"].to_numpy(dtype=float)
-    lows = x["low"].to_numpy(dtype=float)
-    last_v = float(vols[-1])
-    baseline = vols[-6:-1]
-    baseline_mean = float(np.mean(baseline)) if len(baseline) else 0.0
-    if baseline_mean <= 0:
-        return empty
-
-    rv = last_v / baseline_mean
-    recent3 = float(np.mean(vols[-3:]))
-    prior3 = float(np.mean(vols[-6:-3]))
-    volume_trend = (recent3 / prior3 - 1.0) * 100.0 if prior3 > 0 else 0.0
-    price3 = (closes[-1] / closes[-4] - 1.0) * 100.0
-    price6 = (closes[-1] / closes[-7] - 1.0) * 100.0
-
-    # 近 8 个完整周期内，上涨周期与下跌周期的成交量分布。
-    changes = np.diff(closes[-9:]) if len(closes) >= 9 else np.diff(closes)
-    paired_vols = vols[-len(changes):]
-    up_volume = float(np.sum(paired_vols[changes > 0]))
-    down_volume = float(np.sum(paired_vols[changes < 0]))
-    directional_total = up_volume + down_volume
-    up_share = up_volume / directional_total if directional_total > 0 else 0.5
-
-    bar_range = max(float(highs[-1] - lows[-1]), 0.0)
-    close_location = (
-        (float(closes[-1]) - float(lows[-1])) / bar_range
-        if np.isfinite(highs[-1]) and np.isfinite(lows[-1]) and bar_range > 0
-        else 0.5
-    )
-    close_location = float(np.clip(close_location, 0.0, 1.0))
-
-    rising = price3 >= 1.0 or price6 >= 2.5
-    falling = price3 <= -1.0 or price6 <= -2.5
-    trend_conflict = rising and falling
-    active = rv >= 1.25
-    quiet = rv <= 0.80
-    contracting = volume_trend <= -20.0
-    expanding = volume_trend >= 20.0
-
-    if trend_conflict:
-        label_text, code, bias = "短期与中期趋势背离", "mixed_horizon_trend", "mixed"
-        conclusion = "短期价格动能与较长周期方向不一致，属于反弹/回撤中的周期背离，不能简单归类为单边多空。"
-        watch = "观察短期走势能否带动较长周期方向扭转，避免把技术性反弹误判为趋势反转。"
-    elif rising and active and (close_location >= 0.55 or up_share >= 0.58):
-        label_text, code, bias = "放量上行", "volume_confirmed_rise", "bullish"
-        conclusion = "价格上行伴随成交活跃度提升，上涨周期的成交量占比也偏高，量价配合较强。"
-        watch = "关注后续回调是否缩量、再上行时能否维持较高参与度。"
-    elif falling and active and (close_location <= 0.45 or up_share <= 0.42):
-        label_text, code, bias = "放量下行", "volume_confirmed_fall", "bearish"
-        conclusion = "价格走弱同时成交明显放大，下跌周期成交量占比较高，卖压参与度偏强。"
-        watch = "关注放量下跌是否延续，以及反弹时能否收复关键周期区间。"
-    elif rising and quiet:
-        label_text, code, bias = "缩量上行", "low_volume_rise", "neutral"
-        conclusion = "价格仍在上行，但最新成交量低于近期常态，追随资金参与不足。"
-        watch = "若后续不能补量，走势更容易转为震荡；回调缩量则有助于维持结构。"
-    elif falling and quiet:
-        label_text, code, bias = "缩量回落", "low_volume_fall", "neutral"
-        conclusion = "价格回落但成交量低于近期常态，主动抛压暂未明显放大，尚不能单独视为止跌。"
-        watch = "观察价格能否企稳，以及反弹时上涨周期成交量占比是否改善。"
-    elif not rising and not falling and quiet:
-        label_text, code, bias = "缩量整理", "quiet_consolidation", "neutral"
-        conclusion = "价格波动收窄且成交参与度下降，市场进入观望或供需暂时平衡阶段。"
-        watch = "若与收敛包络同步，说明量能整理较充分；后续放量方向更值得关注。"
-    elif active and abs(price3) < 1.5:
-        label_text, code, bias = "放量换手", "high_volume_churn", "mixed"
-        conclusion = "成交显著放大但价格推进有限，说明该区间多空交换增强，暂未形成有效方向。"
-        watch = "结合周期高低点观察放量后收盘位置；持续放量却无法推进，需警惕供给增加。"
-    else:
-        label_text, code, bias = "量价平衡", "balanced", "neutral"
-        conclusion = "价格变化与成交活跃度暂未出现明显背离，量价结构处于常态区间。"
-        watch = "重点观察成交量是否连续扩张，以及价格推进能否同步改善。"
-
-    if contracting:
-        volume_state = "近三期均量较此前三期收缩"
-    elif expanding:
-        volume_state = "近三期均量较此前三期回升"
-    else:
-        volume_state = "近三期均量变化不大"
-    pressure = (
-        "上涨周期成交量占优" if up_share >= 0.58
-        else "下跌周期成交量占优" if up_share <= 0.42
-        else "上涨与下跌周期成交量接近"
-    )
-    detail = (
-        f"最近{label}涨跌 {price3:+.1f}%（近六期 {price6:+.1f}%）；"
-        f"最新周期成交量为此前五期均量的 {rv:.2f} 倍，{volume_state}（{volume_trend:+.0f}%）；"
-        f"{pressure}（上涨周期占 {up_share * 100:.0f}%）。{conclusion}{watch}"
-    )
-    return {
-        "label": label_text, "code": code, "bias": bias, "detail": detail,
-        "relative_volume": round(rv, 3),
-        "volume_trend_pct": round(volume_trend, 1),
-        "price_change_3_pct": round(price3, 2),
-        "price_change_6_pct": round(price6, 2),
-        "up_volume_share_pct": round(up_share * 100.0, 1),
-        "close_location_pct": round(close_location * 100.0, 1),
-        "volume_state": volume_state,
-    }
-
-
-def _detect_price_convergence(frame: pd.DataFrame, lookback: int = 60) -> Dict[str, Any]:
-    """Strict same-timeframe price-convergence check; latest bar is evaluated out of sample."""
-    empty = {"forming": False, "status": "数据不足", "breakout": "none"}
-    required = {"high", "low", "close"}
-    if frame is None or len(frame) < 20 or not required.issubset(frame.columns):
-        return empty
-
-    x = frame.tail(min(int(lookback), len(frame))).copy()
-    for col in ("high", "low", "close"):
-        x[col] = pd.to_numeric(x[col], errors="coerce")
-    x = x.replace([np.inf, -np.inf], np.nan).dropna(subset=["high", "low", "close"])
-    x = x.loc[(x["high"] > 0) & (x["low"] > 0) & (x["close"] > 0) & (x["high"] >= x["low"])]
-    if len(x) < 20:
-        return empty
-
-    high = np.log(x["high"].to_numpy(dtype=float))
-    low = np.log(x["low"].to_numpy(dtype=float))
-    close = np.log(x["close"].to_numpy(dtype=float))
-    n = len(close)
-    # Fit the pattern only on bars before the latest bar. Otherwise the latest
-    # breakout bar expands the envelope to contain itself, making a close-based
-    # breakout mathematically impossible to detect.
-    fit_n = n - 1
-    fit_high, fit_low = high[:fit_n], low[:fit_n]
-    order = 2 if fit_n < 36 else 3
-    peaks, troughs = [], []
-    for i in range(order, fit_n - order):
-        if fit_high[i] >= np.max(fit_high[i - order:i + order + 1]):
-            peaks.append(i)
-        if fit_low[i] <= np.min(fit_low[i - order:i + order + 1]):
-            troughs.append(i)
-
-    min_separation = max(order + 1, int(fit_n * 0.06))
-    peaks = [i for j, i in enumerate(peaks) if j == 0 or i - peaks[j - 1] >= min_separation]
-    troughs = [i for j, i in enumerate(troughs) if j == 0 or i - troughs[j - 1] >= min_separation]
-    if len(peaks) < 2 or len(troughs) < 2:
-        return {"forming": False, "status": "摆动点不足", "breakout": "none"}
-
-    peaks = peaks[-5:]
-    troughs = troughs[-5:]
-    _, upper_slope = _fit_line(peaks, fit_high)
-    _, lower_slope = _fit_line(troughs, fit_low)
-    eps = 1e-5
-    if not (upper_slope < -eps and lower_slope > eps):
-        return {"forming": False, "status": "未形成对称收敛", "breakout": "none"}
-
-    fit_bars = np.arange(fit_n, dtype=float)
-    bars = np.arange(n, dtype=float)
-    # Build boundaries from pre-breakout bars, then project them onto the latest bar.
-    upper_intercept = float(np.max(fit_high - upper_slope * fit_bars))
-    lower_intercept = float(np.min(fit_low - lower_slope * fit_bars))
-    upper = upper_intercept + upper_slope * bars
-    lower = lower_intercept + lower_slope * bars
-    width = upper - lower
-    if np.any(width[:fit_n] <= 1e-6) or width[-1] <= 1e-6:
-        return {"forming": False, "status": "边界交叉", "breakout": "none"}
-
-    band = max(2, fit_n // 5)
-    width_start = float(np.median(width[:band]))
-    width_end = float(np.median(width[max(0, fit_n - band):fit_n]))
-    ratio = width_end / max(width_start, 1e-9)
-    if ratio > 0.92:
-        return {"forming": False, "status": "收敛不足", "breakout": "none"}
-
-    upper_now, lower_now = float(upper[-1]), float(lower[-1])
-    breakout = "none"
-    if close[-1] > upper_now + np.log(1.002):
-        breakout = "up"
-    elif close[-1] < lower_now - np.log(1.002):
-        breakout = "down"
-    return {
-        "forming": True,
-        "status": "收敛中",
-        "breakout": breakout,
-        "amplitude_ratio": round(float(ratio), 3),
-        "upper_slope": round(float(upper_slope), 7),
-        "lower_slope": round(float(lower_slope), 7),
-    }
-
-
-def _volume_price_alignment(volume_shape: Dict[str, Any], price_shape: Dict[str, Any], tape: Dict[str, Any]) -> Dict[str, Any]:
-    """Combine same-timeframe price/volume structure without inferring direction from volume."""
-    volume_forming = bool((volume_shape or {}).get("converging"))
-    price_forming = bool((price_shape or {}).get("forming"))
-    if volume_forming and price_forming:
-        label = "量价同步收敛"
-    elif volume_forming:
-        label = "仅量能收敛"
-    elif price_forming:
-        label = "仅价格收敛"
-    else:
-        label = "未形成同步收敛"
-
-    breakout = (price_shape or {}).get("breakout") if price_forming else "none"
-    try:
-        relative_volume = float((tape or {}).get("relative_volume"))
-    except (TypeError, ValueError):
-        relative_volume = 0.0
-    if breakout == "up":
-        breakout_state = "放量上破候选" if relative_volume >= 1.25 else "上破待量能确认"
-    elif breakout == "down":
-        breakout_state = "放量下破候选" if relative_volume >= 1.25 else "下破待量能确认"
-    else:
-        breakout_state = "尚未突破"
-    return {
-        "label": label,
-        "volume_forming": volume_forming,
-        "price_forming": price_forming,
-        "breakout": breakout or "none",
-        "breakout_state": breakout_state,
-    }
-
-
-def compute_volume_convergence(df: pd.DataFrame) -> Dict[str, Any]:
-    """基于已完成周/月 OHLCV，联合评估量能收敛与量价参与结构。"""
-    empty_w = analyze_volume_series([], "W")
-    empty_m = analyze_volume_series([], "M")
-    insufficient = {"label": "数据不足", "code": "insufficient", "bias": "neutral",
-                    "detail": "完整周期样本不足，暂无法判断。"}
-    if df is None or len(df) < 60 or "volume" not in df.columns or "date" not in df.columns:
-        empty_price = {"forming": False, "status": "数据不足", "breakout": "none"}
-        return {
-            "weekly": empty_w, "monthly": empty_m,
-            "weekly_tape": insufficient, "monthly_tape": insufficient,
-            "weekly_price": empty_price, "monthly_price": empty_price,
-            "weekly_alignment": _volume_price_alignment(empty_w, empty_price, insufficient),
-            "monthly_alignment": _volume_price_alignment(empty_m, empty_price, insufficient),
-            "overall": "历史数据不足，暂无法形成周/月量价综合判断。",
-        }
-
-    last_daily_date = pd.to_datetime(df["date"], errors="coerce").max()
-    wdf = _drop_incomplete_period(_resample_ohlcv(df, "W-FRI"), "W", last_daily_date)
-    # Geometry uses average daily volume, not period totals, so short holiday
-    # weeks do not masquerade as volume contraction.
-    w_volume_col = "avg_daily_volume" if "avg_daily_volume" in wdf.columns else "volume"
-    w = analyze_volume_series(
-        [float(v) for v in wdf[w_volume_col].tolist()] if len(wdf) else [], "W", lookback=36
-    )
-    weekly_tape = _classify_volume_price_tape(wdf, "W")
-    w["volume_price"] = weekly_tape
-
-    mdf = pd.DataFrame()
-    for rule in ("ME", "M", "MS"):
-        try:
-            candidate = _drop_incomplete_period(_resample_ohlcv(df, rule), "M", last_daily_date)
-            if len(candidate) >= 7:
-                mdf = candidate
-                break
-        except Exception:
-            mdf = pd.DataFrame()
-    m_volume_col = "avg_daily_volume" if "avg_daily_volume" in mdf.columns else "volume"
-    m = analyze_volume_series(
-        [float(v) for v in mdf[m_volume_col].tolist()] if len(mdf) else [], "M", lookback=24
-    )
-    monthly_tape = _classify_volume_price_tape(mdf, "M")
-    m["volume_price"] = monthly_tape
-
-    # Price and volume are evaluated on the same completed timeframe.
-    empty_price = {"forming": False, "status": "数据不足", "breakout": "none"}
-    weekly_price = _detect_price_convergence(wdf, lookback=60)
-    monthly_price = _detect_price_convergence(mdf, lookback=60)
-    weekly_alignment = _volume_price_alignment(w, weekly_price, weekly_tape)
-    monthly_alignment = _volume_price_alignment(m, monthly_price, monthly_tape)
-
-    wb, mb = weekly_tape.get("bias"), monthly_tape.get("bias")
-    wi = weekly_tape.get("code") == "insufficient"
-    mi = monthly_tape.get("code") == "insufficient"
-    if wi and mi:
-        overall = "周线与月线完整周期数据均不足，暂不形成量价方向判断。"
-    elif wi:
-        overall = f"周线数据不足；仅供参考的月线量价判断：{monthly_tape.get('label', '数据不足')}。"
-    elif mi:
-        overall = f"月线数据不足；仅供参考的周线量价判断：{weekly_tape.get('label', '数据不足')}。"
-    elif wb == "bullish" and mb == "bullish":
-        overall = "周月量价共振偏强：两个周期均出现价格上行与成交参与增强的配合，趋势确认度较高。"
-    elif wb == "bearish" and mb == "bearish":
-        overall = "周月量价共振偏弱：两个周期均出现价格走弱与成交参与增强，卖压信号一致。"
-    elif wb == "bullish" and mb != "bearish":
-        overall = "周线量价改善、月线尚未转弱：中短期参与度先行回升，长期结构仍需后续月线确认。"
-    elif mb == "bullish" and wb != "bearish":
-        overall = "月线量价结构偏强、周线暂时整理：长期参与度仍有支撑，短期等待重新放量推进。"
-    elif wb == "bearish" and mb != "bullish":
-        overall = "周线卖压增强、月线尚未同步转弱：短期风险上升，需观察月线是否出现跟随。"
-    elif mb == "bearish" and wb != "bullish":
-        overall = "月线量价结构偏弱、周线尚未修复：长期压力仍在，短期反弹需要成交量持续改善。"
-    else:
-        overall = "周月量价信号暂不一致或均处中性：当前更适合观察价格推进效率与成交参与度的变化。"
-
-    if w.get("converging") and m.get("converging"):
-        overall += " 周线与月线量能包络均收敛，代表两个周期的成交波动区间同步压缩。"
-    elif w.get("converging"):
-        overall += " 周线量能包络正在收敛，短中期成交波动趋于压缩。"
-    elif m.get("converging"):
-        overall += " 月线量能包络正在收敛，长期成交波动趋于压缩。"
-
-    return {
-        "weekly": w, "monthly": m,
-        "weekly_tape": weekly_tape, "monthly_tape": monthly_tape,
-        "weekly_price": weekly_price, "monthly_price": monthly_price,
-        "weekly_alignment": weekly_alignment, "monthly_alignment": monthly_alignment,
-        "overall": overall,
-    }
