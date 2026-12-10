@@ -556,7 +556,7 @@ def compute_volume_convergence(df: pd.DataFrame) -> Dict[str, Any]:
     insufficient = {"label": "数据不足", "code": "insufficient", "bias": "neutral",
                     "detail": "完整周期样本不足，暂无法判断。"}
     if df is None or len(df) < 60 or "volume" not in df.columns or "date" not in df.columns:
-        empty_price = {"forming": False, "status": "数据不足", "breakout": "none"}
+        empty_price = {"forming": False, "status": "数据不足", "breakout": "none", "score": 0, "summary": "暂无评分"}
         return {
             "weekly": empty_w, "monthly": empty_m,
             "weekly_tape": insufficient, "monthly_tape": insufficient,
@@ -594,7 +594,7 @@ def compute_volume_convergence(df: pd.DataFrame) -> Dict[str, Any]:
     m["volume_price"] = monthly_tape
 
     # Price and volume are evaluated on the same completed timeframe.
-    empty_price = {"forming": False, "status": "数据不足", "breakout": "none"}
+    empty_price = {"forming": False, "status": "数据不足", "breakout": "none", "score": 0, "summary": "暂无评分"}
     weekly_price = _detect_price_convergence(wdf, lookback=60)
     monthly_price = _detect_price_convergence(mdf, lookback=60)
     weekly_alignment = _volume_price_alignment(w, weekly_price, weekly_tape)
