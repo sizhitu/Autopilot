@@ -74,9 +74,9 @@ def _apply_atr_risk_overlay(signal, action: str, atr_pct, current_position_pct: 
     if signal not in (SignalType.BUY, SignalType.ADD) or atr_pct is None or atr_pct <= ATR_HIGH_PCT:
         return signal, action, 1.0, None
     if current_position_pct > 0:
-        return SignalType.HOLD, "高波动约束：暂停加仓，已有仓位持有观察", 0.0, "add_blocked"
+        return SignalType.HOLD, "观望", 0.0, "add_blocked"
     if atr_pct > ATR_EXTREME_PCT:
-        return SignalType.WAIT, "高波动约束：暂停新开仓，等待波动回落", 0.0, "extreme"
+        return SignalType.WAIT, "观望", 0.0, "extreme"
     return SignalType.LIGHT_BUY, "高波动约束：轻仓试错，严格控制仓位", 0.5, "high"
 
 
