@@ -401,6 +401,7 @@ def _classify_volume_price_tape(frame: pd.DataFrame, timeframe: str) -> Dict[str
     )
     return {
         "label": label_text, "code": code, "bias": bias, "detail": detail,
+        "conclusion": conclusion, "watch": watch,
         "relative_volume": round(rv, 3),
         "volume_trend_pct": round(volume_trend, 1),
         "price_change_3_pct": round(price3, 2),
@@ -413,7 +414,7 @@ def _classify_volume_price_tape(frame: pd.DataFrame, timeframe: str) -> Dict[str
 
 def _detect_price_convergence(frame: pd.DataFrame, lookback: int = 60) -> Dict[str, Any]:
     """Strict same-timeframe price-convergence check; latest bar is evaluated out of sample."""
-    empty = {"forming": False, "status": "数据不足", "breakout": "none"}
+    empty = {"forming": False, "status": "数据不足", "breakout": "none", "score": 0, "summary": "暂无评分"}
     required = {"high", "low", "close"}
     if frame is None or len(frame) < 20 or not required.issubset(frame.columns):
         return empty
@@ -458,7 +459,7 @@ def _detect_price_convergence(frame: pd.DataFrame, lookback: int = 60) -> Dict[s
     peaks = [i for j, i in enumerate(peaks) if j == 0 or i - peaks[j - 1] >= min_separation]
     troughs = [i for j, i in enumerate(troughs) if j == 0 or i - troughs[j - 1] >= min_separation]
     if len(peaks) < 2 or len(troughs) < 2:
-        return {"forming": False, "status": "摆动点不足", "breakout": "none"}
+        return {**empty, "status": "摆动点不足"}
 
     peaks = peaks[-5:]
     troughs = troughs[-5:]
@@ -466,7 +467,7 @@ def _detect_price_convergence(frame: pd.DataFrame, lookback: int = 60) -> Dict[s
     _, lower_slope = _fit_line(troughs, fit_low)
     eps = 1e-5
     if not (upper_slope < -eps and lower_slope > eps):
-        return {"forming": False, "status": "未形成对称收敛", "breakout": "none"}
+        return {**empty, "status": "未形成对称收敛"}
 
     fit_bars = np.arange(fit_n, dtype=float)
     bars = np.arange(n, dtype=float)
@@ -477,14 +478,14 @@ def _detect_price_convergence(frame: pd.DataFrame, lookback: int = 60) -> Dict[s
     lower = lower_intercept + lower_slope * bars
     width = upper - lower
     if np.any(width[:fit_n] <= 1e-6) or width[-1] <= 1e-6:
-        return {"forming": False, "status": "边界交叉", "breakout": "none"}
+        return {**empty, "status": "边界交叉"}
 
     band = max(2, fit_n // 5)
     width_start = float(np.median(width[:band]))
     width_end = float(np.median(width[max(0, fit_n - band):fit_n]))
     ratio = width_end / max(width_start, 1e-9)
     if ratio > 0.92:
-        return {"forming": False, "status": "收敛不足", "breakout": "none"}
+        return {**empty, "status": "收敛不足"}
 
     upper_now, lower_now = float(upper[-1]), float(lower[-1])
     breakout = "none"
@@ -492,6 +493,15 @@ def _detect_price_convergence(frame: pd.DataFrame, lookback: int = 60) -> Dict[s
         breakout = "up"
     elif close[-1] < lower_now - np.log(1.002):
         breakout = "down"
+    # Price-shape score measures contraction and balance only; it is not
+    # a breakout probability or a directional prediction.
+    contraction_quality = float(np.clip((1.0 - ratio) / 0.45 * 100.0, 0.0, 100.0))
+    slope_abs_u, slope_abs_l = abs(float(upper_slope)), abs(float(lower_slope))
+    slope_balance = (
+        min(slope_abs_u, slope_abs_l) / max(slope_abs_u, slope_abs_l) * 100.0
+        if max(slope_abs_u, slope_abs_l) > 1e-12 else 0.0
+    )
+    score = int(round(np.clip(contraction_quality * 0.75 + slope_balance * 0.25, 0.0, 100.0)))
     return {
         "forming": True,
         "status": "收敛中",
@@ -499,6 +509,8 @@ def _detect_price_convergence(frame: pd.DataFrame, lookback: int = 60) -> Dict[s
         "amplitude_ratio": round(float(ratio), 3),
         "upper_slope": round(float(upper_slope), 7),
         "lower_slope": round(float(lower_slope), 7),
+        "score": score,
+        "summary": f"{score}分",
     }
 
 
