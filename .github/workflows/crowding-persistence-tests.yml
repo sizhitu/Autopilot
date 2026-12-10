@@ -66,6 +66,7 @@ jobs:
           python -m py_compile trading_tool/volume_convergence.py trading_tool/data_fetcher.py trading_tool/market_temperature.py trading_tool/market_temperature_cold_backup.py scripts/archive/archive_market_temperature.py trading_tool/cache.py trading_tool/watchlist.py trading_tool/watchlist_store.py trading_tool/web_app.py trading_tool/analysis_store.py trading_tool/strategy_engine.py trading_tool/app.py trading_tool/backtest.py trading_tool/verify_features.py trading_tool/reports.py scripts/archive/archive_position_advice.py scripts/archive/build_watchlist_snapshot.py
       - name: Run persistence and fallback regression tests
         run: |
+          mkdir -p reports
           python -m pytest tests/test_volume_convergence.py -q --cov=trading_tool.volume_convergence --cov-branch --cov-report=term-missing --cov-report=xml:reports/volume_convergence_coverage.xml
           python -m pytest tests/test_market_temperature.py -q
           python -m pytest tests/test_stock_advice_fetch_dedup.py -q
