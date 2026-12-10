@@ -425,13 +425,16 @@ def _detect_price_convergence(frame: pd.DataFrame, lookback: int = 60) -> Dict[s
     x = x.tail(min(max(1, int(lookback)), len(x))).copy()
     for col in ("high", "low", "close"):
         x[col] = pd.to_numeric(x[col], errors="coerce")
-    x = x.replace([np.inf, -np.inf], np.nan).dropna(subset=["high", "low", "close"])
-    x = x.loc[
+    values = x[["high", "low", "close"]].to_numpy(dtype=float)
+    # Do not silently drop a malformed candle and compress the price time axis.
+    if not np.isfinite(values).all():
+        return empty
+    valid = (
         (x["high"] > 0) & (x["low"] > 0) & (x["close"] > 0)
         & (x["high"] >= x["low"])
         & (x["close"] <= x["high"]) & (x["close"] >= x["low"])
-    ]
-    if len(x) < 20:
+    )
+    if not bool(valid.all()) or len(x) < 20:
         return empty
 
     high = np.log(x["high"].to_numpy(dtype=float))
