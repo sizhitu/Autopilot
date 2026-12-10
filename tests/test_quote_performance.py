@@ -96,3 +96,23 @@ def test_fibonacci_history_deduplicates_archive_and_legacy_events_with_same_key(
     assert "if (!existing) archivedEvents.set(key, normalized);" in loader
     assert "else if (normalized.forward_5d_sample_size > 0)" in loader
     assert "for (const item of items) collectSnapshot(parseRecord(item));" in loader
+
+
+
+def test_quote_cache_rejects_legacy_volume_convergence_schema_after_upgrade():
+    source = (ROOT / "trading_tool" / "web_app.py").read_text(encoding="utf-8")
+    helper = source[source.index("def _quote_payload_has_current_volume_convergence"):
+                    source.index("def _quote_payload_has_complete_ipo_history")]
+    assert '"weekly_price"' in helper and '"monthly_price"' in helper
+    assert '"weekly_alignment"' in helper and '"monthly_alignment"' in helper
+    assert '"score"' in helper and '"summary"' in helper
+
+    quote = source[source.index("cached_hit = cache.get_quote_cache"):
+                   source.index("# force 刷新不仅要绕过分析结果缓存")]
+    assert "_cache_schema_ok = _quote_payload_has_current_volume_convergence(cached_hit)" in quote
+    assert "_cache_history_ok and _cache_date_ok and _cache_schema_ok" in quote
+    assert "quote_cache_schema_rejected" in quote
+
+    fallback = source[source.index("# 第一层兜底：直接用此前缓存的完整行情分析结果"):
+                      source.index("# 第二层兜底：用缓存的每日 K 线重建 DataFrame")]
+    assert "_quote_payload_has_current_volume_convergence(cached)" in fallback

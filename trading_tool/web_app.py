@@ -419,6 +419,31 @@ def _quote_payload_is_fresh(payload: dict, symbol: str = "") -> bool:
         return False
 
 
+def _quote_payload_has_current_volume_convergence(payload: dict) -> bool:
+    """Reject quote-cache entries created before weekly/monthly price-score schema existed."""
+    try:
+        vc = payload.get("volume_convergence")
+        if not isinstance(vc, dict):
+            return False
+        required = (
+            "weekly", "monthly", "weekly_price", "monthly_price",
+            "weekly_tape", "monthly_tape", "weekly_alignment", "monthly_alignment",
+        )
+        if not all(isinstance(vc.get(key), dict) for key in required):
+            return False
+        for key in ("weekly_price", "monthly_price"):
+            item = vc[key]
+            if not {"forming", "status", "breakout", "score", "summary"}.issubset(item):
+                return False
+        for key in ("weekly_alignment", "monthly_alignment"):
+            item = vc[key]
+            if not {"label", "volume_forming", "price_forming", "breakout", "breakout_state"}.issubset(item):
+                return False
+        return True
+    except Exception:
+        return False
+
+
 def _quote_payload_has_complete_ipo_history(payload: dict) -> bool:
     """缓存结果只有带可信上市日且覆盖上市首日至最新交易日，才允许少于250根。"""
     try:
@@ -1573,7 +1598,8 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
             _nc >= 250 or _quote_payload_has_complete_ipo_history(cached_hit)
         )
         _cache_date_ok = _quote_payload_is_fresh(cached_hit, req.symbol)
-        if _cache_history_ok and _cache_date_ok:
+        _cache_schema_ok = _quote_payload_has_current_volume_convergence(cached_hit)
+        if _cache_history_ok and _cache_date_ok and _cache_schema_ok:
             cached_hit = _clamp_quote_chart(dict(cached_hit))
             _nc3 = len(((cached_hit.get("chart") or {}).get("candles")) or [])
             if _nc3 >= 250 or _quote_payload_has_complete_ipo_history(cached_hit):
@@ -1586,6 +1612,11 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
             # 保留旧缓存作为行情源失败时的 stale fallback，但绝不把它当新鲜数据返回。
             _log_api_stage("quote", "quote_cache_stale_rejected", time.perf_counter(),
                            outcome="stale", rows=_nc)
+        elif _cache_history_ok and not _cache_schema_ok:
+            # Old quote payloads can contain stale geometry and lack price scores.
+            # Force one recomputation from K-line data after a response-schema upgrade.
+            _log_api_stage("quote", "quote_cache_schema_rejected", time.perf_counter(),
+                           outcome="legacy_volume_convergence_schema", rows=_nc)
         else:
             # 短 K 线缓存作废（含历史 15/80 根污染）
             try:
@@ -1637,7 +1668,8 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
         cached = cache.get_quote_cache(req.symbol)
         if cached and isinstance(cached, dict):
             _nc2 = len(((cached.get("chart") or {}).get("candles")) or [])
-            if _nc2 >= 250 or _quote_payload_has_complete_ipo_history(cached):
+            if ((_nc2 >= 250 or _quote_payload_has_complete_ipo_history(cached))
+                    and _quote_payload_has_current_volume_convergence(cached)):
                 cached = _clamp_quote_chart(dict(cached))
                 cached["stale"] = True
                 cached["action_log"] = _action_log_payload(req.symbol)
