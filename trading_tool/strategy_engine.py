@@ -69,6 +69,22 @@ ATR_HIGH_PCT = 5.0
 ATR_EXTREME_PCT = 8.0
 
 
+def _volume_convergence_display(item):
+    """Preserve the volume algorithm's score state; missing data is not a zero score."""
+    if not isinstance(item, dict):
+        return {"summary": "暂无评分", "score": 0}
+    summary = item.get("summary")
+    if not summary or summary == "暂无评分":
+        return {"summary": "暂无评分", "score": 0}
+    try:
+        score = int(item.get("score"))
+    except (TypeError, ValueError):
+        return {"summary": "暂无评分", "score": 0}
+    return {"summary": str(summary), "score": score}
+
+
+
+
 def _apply_atr_risk_overlay(signal, action: str, atr_pct, current_position_pct: float):
     """Reconcile valid buy/add signals with elevated volatility, without treating ATR as a sell trigger."""
     if signal not in (SignalType.BUY, SignalType.ADD) or atr_pct is None or atr_pct <= ATR_HIGH_PCT:
@@ -1307,12 +1323,13 @@ class FujimotoStrategy:
                 vc = _strategy_perf_call("volume_convergence", compute_volume_convergence, df)
                 w = vc.get("weekly") or {}
                 tape = vc.get("weekly_tape") or {}
+                display_score = _volume_convergence_display(w)
                 conv_info = {
                     "converging": bool(w.get("converging")),
                     "status": w.get("status") or "—",
                     "tape": tape.get("label") or "",
-                    "summary": f"{int(w.get('score') or 0)}分",
-                    "score": w.get("score") or 0,
+                    "summary": display_score["summary"],
+                    "score": display_score["score"],
                 }
             except Exception:
                 pass
