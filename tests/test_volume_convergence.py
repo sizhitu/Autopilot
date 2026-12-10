@@ -460,3 +460,79 @@ def test_compute_volume_convergence_returns_consistent_schema_for_short_or_missi
         assert result["monthly"]["summary"] == "暂无评分"
         assert result["weekly_alignment"]["breakout_state"] == "尚未突破"
         assert result["monthly_alignment"]["breakout_state"] == "尚未突破"
+
+
+def test_resample_coerces_bad_dates_and_numeric_fields_and_drops_corrupt_rows():
+    from trading_tool.volume_convergence import _resample_ohlcv
+
+    frame = pd.DataFrame({
+        "date": ["2026-01-05", "bad-date", "2026-01-06", "2026-01-07"],
+        "open": ["10", "11", "not-a-price", "12"],
+        "high": ["11", "12", "13", "13"],
+        "low": ["9", "10", "8", "11"],
+        "close": ["10.5", "11.5", "9", "12.5"],
+        "volume": ["100", "100", "100", "inf"],
+    })
+    result = _resample_ohlcv(frame, "W-FRI")
+    assert result["trading_sessions"].tolist() == [1]
+    assert result["volume"].tolist() == [100.0]
+    assert result["avg_daily_volume"].tolist() == [100.0]
+
+
+def test_resample_deduplicates_same_session_instead_of_double_counting_volume():
+    from trading_tool.volume_convergence import _resample_ohlcv
+
+    frame = pd.DataFrame({
+        "date": pd.to_datetime(["2026-01-05", "2026-01-05", "2026-01-06"]),
+        "open": [10.0, 10.5, 11.0],
+        "high": [11.0, 12.0, 12.0],
+        "low": [9.0, 10.0, 10.0],
+        "close": [10.5, 11.5, 11.5],
+        "volume": [100.0, 200.0, 100.0],
+    })
+    result = _resample_ohlcv(frame, "W-FRI")
+    assert result.loc[0, "trading_sessions"] == 2
+    assert result.loc[0, "volume"] == 300.0
+    assert result.loc[0, "avg_daily_volume"] == 150.0
+
+
+def test_analyze_volume_series_accepts_numeric_strings_and_ignores_invalid_values():
+    values = [str(v) for v in _series(-0.003, 0.003)]
+    values[5] = "bad"
+    values[12] = "inf"
+    result = analyze_volume_series(values, "W", lookback=60)
+    assert 0 <= result["score"] <= 100
+    assert all(np.isfinite(result[key]).all() for key in ("vols", "upper_line", "lower_line"))
+
+
+def test_price_convergence_sorts_and_deduplicates_dated_bars():
+    from trading_tool.volume_convergence import _detect_price_convergence
+
+    frame = _price_convergence_frame("symmetric")
+    frame["date"] = pd.date_range("2024-01-01", periods=len(frame), freq="W-FRI")
+    shuffled = pd.concat([frame.iloc[10:], frame.iloc[:10]], ignore_index=True)
+    result = _detect_price_convergence(shuffled)
+    baseline = _detect_price_convergence(frame)
+    assert result["forming"] == baseline["forming"]
+    assert result["breakout"] == baseline["breakout"]
+
+
+def test_price_convergence_rejects_close_outside_ohlc_range():
+    from trading_tool.volume_convergence import _detect_price_convergence
+
+    frame = _price_convergence_frame("symmetric")
+    frame.loc[frame.index[-1], "close"] = frame.loc[frame.index[-1], "high"] * 1.5
+    result = _detect_price_convergence(frame)
+    assert result["forming"] is False
+    assert result["breakout"] == "none"
+
+
+def test_alignment_treats_nonfinite_relative_volume_as_no_confirmation():
+    from trading_tool.volume_convergence import _volume_price_alignment
+
+    for value in (None, float("nan"), float("inf"), -1.0):
+        result = _volume_price_alignment(
+            {"converging": True}, {"forming": True, "breakout": "up"},
+            {"relative_volume": value},
+        )
+        assert result["breakout_state"] == "上破待量能确认"
