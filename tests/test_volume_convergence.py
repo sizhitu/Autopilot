@@ -45,7 +45,8 @@ def test_parallel_narrowing_volume_channel_is_not_mislabelled_triangle():
     assert result["vols"] == []
     assert result["upper_line"] == []
     assert result["lower_line"] == []
-    assert result["summary"] == f'{result["score"]}分'
+    assert result["summary"] == "暂无评分"
+    assert result["score"] == 0
     assert all(term not in result["summary"] for term in ("包络宽度", "斜率", "夹角"))
 
 
@@ -206,3 +207,71 @@ def test_strategy_display_preserves_unavailable_volume_score():
     assert _volume_convergence_display(None) == {
         "summary": "暂无评分", "score": 0
     }
+
+
+def test_volume_shape_score_is_bounded_and_exposes_internal_quality_components():
+    result = analyze_volume_series(_series(-0.003, 0.003), "W", lookback=60)
+    assert result["converging"] is True
+    assert 0 <= result["score"] <= 100
+    assert result["summary"] == f'{result["score"]}分'
+    assert set(result["quality_components"]) == {
+        "contraction", "slope_balance", "envelope_fit", "swing_coverage"
+    }
+    assert all(0 <= value <= 100 for value in result["quality_components"].values())
+
+
+def test_compute_geometry_uses_average_daily_volume_not_period_totals(monkeypatch):
+    from trading_tool import volume_convergence as module
+
+    dates = pd.bdate_range(end="2026-11-30", periods=260)
+    frame = pd.DataFrame({
+        "date": dates,
+        "open": 100.0,
+        "high": 101.0,
+        "low": 99.0,
+        "close": 100.0,
+        "volume": 100_000.0,
+    })
+    captured = {}
+    original = module.analyze_volume_series
+
+    def capture(volumes, timeframe="D", lookback=40):
+        captured[timeframe] = list(volumes)
+        return original(volumes, timeframe=timeframe, lookback=lookback)
+
+    monkeypatch.setattr(module, "analyze_volume_series", capture)
+    module.compute_volume_convergence(frame)
+
+    assert captured["W"]
+    assert captured["M"]
+    assert np.allclose(captured["W"], 100_000.0)
+    assert np.allclose(captured["M"], 100_000.0)
+
+
+def test_volume_price_alignment_requires_same_timeframe_shapes_and_volume_confirmation():
+    from trading_tool.volume_convergence import _volume_price_alignment
+
+    both = _volume_price_alignment(
+        {"converging": True},
+        {"forming": True, "breakout": "up"},
+        {"relative_volume": 1.4},
+    )
+    assert both["label"] == "量价同步收敛"
+    assert both["breakout_state"] == "放量上破候选"
+
+    quiet_breakout = _volume_price_alignment(
+        {"converging": True},
+        {"forming": True, "breakout": "down"},
+        {"relative_volume": 1.0},
+    )
+    assert quiet_breakout["breakout_state"] == "下破待量能确认"
+
+    volume_only = _volume_price_alignment(
+        {"converging": True}, {"forming": False}, {"relative_volume": 1.0}
+    )
+    assert volume_only["label"] == "仅量能收敛"
+
+    price_only = _volume_price_alignment(
+        {"converging": False}, {"forming": True}, {"relative_volume": 1.0}
+    )
+    assert price_only["label"] == "仅价格收敛"
