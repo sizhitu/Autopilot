@@ -16,9 +16,11 @@ def _series(upper_slope, lower_slope, n=60):
 def test_volume_symmetric_convergence_is_not_price_direction():
     result = analyze_volume_series(_series(-0.003, 0.003), "W", lookback=60)
     assert result["converging"] is True
+    assert result["geometry_valid"] is True
     assert result["pattern"] == "symmetrical_triangle"
     assert result["direction_bias"] == "not_inferable_from_volume"
     assert len(result["upper_line"]) == len(result["lower_line"]) == 60
+    assert result["summary"] == f'{result["score"]}分'
     assert all(u > l for u, l in zip(result["upper_line"], result["lower_line"]))
     assert all(u + 1e-8 >= y for u, y in zip(result["upper_line"], result["vols"]))
     assert all(l - 1e-8 <= y for l, y in zip(result["lower_line"], result["vols"]))
@@ -30,12 +32,22 @@ def test_rising_and_falling_volume_wedges_are_distinguished_without_bull_bear_cl
     assert rising["pattern"] == "rising_wedge"
     assert falling["pattern"] == "falling_wedge"
     assert rising["direction_bias"] == falling["direction_bias"] == "not_inferable_from_volume"
+    assert rising["converging"] is falling["converging"] is False
+    assert rising["upper_line"] == rising["lower_line"] == []
+    assert falling["upper_line"] == falling["lower_line"] == []
 
 
 def test_parallel_narrowing_volume_channel_is_not_mislabelled_triangle():
     result = analyze_volume_series(_series(0.004, 0.004), "W", lookback=60)
     assert result["pattern"] == "non_convergent_channel"
     assert result["converging"] is False
+    assert result["geometry_valid"] is False
+    assert result["vols"] == []
+    assert result["upper_line"] == []
+    assert result["lower_line"] == []
+    assert result["summary"] == "暂无评分"
+    assert result["score"] == 0
+    assert all(term not in result["summary"] for term in ("包络宽度", "斜率", "夹角"))
 
 
 def test_incomplete_week_and_month_are_removed_but_completed_periods_remain():
@@ -55,6 +67,7 @@ def test_incomplete_week_and_month_are_removed_but_completed_periods_remain():
 
 def test_insufficient_or_flat_volume_does_not_fabricate_triangle():
     assert analyze_volume_series([100] * 20, "W")["converging"] is False
+    assert analyze_volume_series([100] * 20, "W")["summary"] == "暂无评分"
     assert analyze_volume_series([100, 200, 100], "W")["pattern"] == "insufficient"
 
 
@@ -177,3 +190,361 @@ def test_resample_normalizes_daily_volume_across_different_session_counts():
     weekly = _resample_ohlcv(frame, "W-FRI")
     assert weekly["trading_sessions"].tolist() == [5, 4]
     assert weekly["avg_daily_volume"].tolist() == [100_000.0, 100_000.0]
+
+
+def test_strategy_display_preserves_unavailable_volume_score():
+    from trading_tool.strategy_engine import _volume_convergence_display
+
+    assert _volume_convergence_display({"score": 0, "summary": "暂无评分"}) == {
+        "summary": "暂无评分", "score": 0
+    }
+    assert _volume_convergence_display({"score": 86, "summary": "86分"}) == {
+        "summary": "86分", "score": 86
+    }
+    assert _volume_convergence_display({"score": 86}) == {
+        "summary": "暂无评分", "score": 0
+    }
+    assert _volume_convergence_display(None) == {
+        "summary": "暂无评分", "score": 0
+    }
+
+
+def test_volume_shape_score_is_bounded_and_exposes_internal_quality_components():
+    result = analyze_volume_series(_series(-0.003, 0.003), "W", lookback=60)
+    assert result["converging"] is True
+    assert 0 <= result["score"] <= 100
+    assert result["summary"] == f'{result["score"]}分'
+    assert set(result["quality_components"]) == {
+        "contraction", "slope_balance", "envelope_fit", "swing_coverage"
+    }
+    assert all(0 <= value <= 100 for value in result["quality_components"].values())
+
+
+def test_compute_geometry_uses_average_daily_volume_not_period_totals(monkeypatch):
+    from trading_tool import volume_convergence as module
+
+    dates = pd.bdate_range(end="2026-11-30", periods=260)
+    frame = pd.DataFrame({
+        "date": dates,
+        "open": 100.0,
+        "high": 101.0,
+        "low": 99.0,
+        "close": 100.0,
+        "volume": 100_000.0,
+    })
+    captured = {}
+    original = module.analyze_volume_series
+
+    def capture(volumes, timeframe="D", lookback=40):
+        captured[timeframe] = list(volumes)
+        return original(volumes, timeframe=timeframe, lookback=lookback)
+
+    monkeypatch.setattr(module, "analyze_volume_series", capture)
+    module.compute_volume_convergence(frame)
+
+    assert captured["W"]
+    assert captured["M"]
+    assert np.allclose(captured["W"], 100_000.0)
+    assert np.allclose(captured["M"], 100_000.0)
+
+
+def test_volume_price_alignment_requires_same_timeframe_shapes_and_volume_confirmation():
+    from trading_tool.volume_convergence import _volume_price_alignment
+
+    both = _volume_price_alignment(
+        {"converging": True},
+        {"forming": True, "breakout": "up"},
+        {"relative_volume": 1.4},
+    )
+    assert both["label"] == "量价同步收敛"
+    assert both["breakout_state"] == "放量上破候选"
+
+    quiet_breakout = _volume_price_alignment(
+        {"converging": True},
+        {"forming": True, "breakout": "down"},
+        {"relative_volume": 1.0},
+    )
+    assert quiet_breakout["breakout_state"] == "下破待量能确认"
+
+    volume_only = _volume_price_alignment(
+        {"converging": True}, {"forming": False}, {"relative_volume": 1.0}
+    )
+    assert volume_only["label"] == "仅量能收敛"
+
+    price_only = _volume_price_alignment(
+        {"converging": False}, {"forming": True}, {"relative_volume": 1.0}
+    )
+    assert price_only["label"] == "仅价格收敛"
+
+
+def _price_convergence_frame(kind="symmetric", periods=48):
+    x = np.arange(periods, dtype=float)
+    wave = np.sin(2.0 * np.pi * x / 7.0)
+    if kind == "symmetric":
+        high = 120.0 * np.exp(-0.003 * x + 0.012 * wave)
+        low = 80.0 * np.exp(0.003 * x - 0.012 * wave)
+    elif kind == "parallel":
+        high = 120.0 * np.exp(0.001 * x + 0.012 * wave)
+        low = 80.0 * np.exp(0.001 * x - 0.012 * wave)
+    else:
+        high = 120.0 * np.exp(0.002 * x + 0.012 * wave)
+        low = 80.0 * np.exp(0.004 * x - 0.012 * wave)
+    close = (high + low) / 2.0
+    return pd.DataFrame({"high": high, "low": low, "close": close})
+
+
+def test_private_price_convergence_accepts_only_true_symmetrical_contraction():
+    from trading_tool.volume_convergence import _detect_price_convergence
+
+    symmetric = _detect_price_convergence(_price_convergence_frame("symmetric"))
+    assert symmetric["forming"] is True
+    assert symmetric["status"] == "收敛中"
+    assert symmetric["amplitude_ratio"] <= 0.92
+
+    parallel = _detect_price_convergence(_price_convergence_frame("parallel"))
+    assert parallel["forming"] is False
+
+    wedge = _detect_price_convergence(_price_convergence_frame("wedge"))
+    assert wedge["forming"] is False
+
+
+def test_private_price_convergence_rejects_insufficient_or_crossed_boundaries():
+    from trading_tool.volume_convergence import _detect_price_convergence
+
+    insufficient = _detect_price_convergence(_price_convergence_frame("symmetric", periods=18))
+    assert insufficient["forming"] is False
+    assert insufficient["breakout"] == "none"
+
+    frame = _price_convergence_frame("symmetric")
+    frame["high"] = 100.0
+    frame["low"] = 100.0
+    frame["close"] = 100.0
+    crossed = _detect_price_convergence(frame)
+    assert crossed["forming"] is False
+
+
+def test_volume_series_rejects_missing_or_invalid_bars_instead_of_compressing_time_axis():
+    raw = _series(-0.003, 0.003)
+    for invalid in (float("nan"), float("inf"), -100.0):
+        contaminated = raw.copy()
+        contaminated[19] = invalid
+        result = analyze_volume_series(contaminated, "W", lookback=60)
+        assert result["converging"] is False
+        assert result["summary"] == "暂无评分"
+        assert result["score"] == 0
+        assert result["vols"] == []
+        assert result["upper_line"] == []
+        assert result["lower_line"] == []
+
+
+def test_volume_series_lookback_is_capped_to_latest_observations():
+    values = _series(-0.003, 0.003, n=80)
+    full = analyze_volume_series(values, "W", lookback=36)
+    tail = analyze_volume_series(values[-36:], "W", lookback=36)
+    assert full["lookback"] == tail["lookback"] == 36
+    assert full["pattern"] == tail["pattern"]
+    assert full["score"] == tail["score"]
+
+
+def test_volume_series_single_extreme_spike_never_creates_directional_bias():
+    values = np.full(60, 1_000_000.0)
+    values[30] = 100_000_000.0
+    result = analyze_volume_series(values.tolist(), "M", lookback=60)
+    assert result["direction_bias"] == "not_inferable_from_volume"
+    assert 0 <= result["score"] <= 100
+    if not result["converging"]:
+        assert result["summary"] == "暂无评分"
+        assert result["vols"] == []
+
+
+def test_resample_sorts_unsorted_dates_without_mutating_input():
+    from trading_tool.volume_convergence import _resample_ohlcv
+
+    frame = pd.DataFrame({
+        "date": pd.to_datetime(["2026-01-07", "2026-01-05", "2026-01-06"]),
+        "open": [12.0, 10.0, 11.0],
+        "high": [13.0, 11.0, 12.0],
+        "low": [11.0, 9.0, 10.0],
+        "close": [12.5, 10.5, 11.5],
+        "volume": [100.0, 100.0, 100.0],
+    })
+    original = frame.copy(deep=True)
+    result = _resample_ohlcv(frame, "W-FRI")
+    assert len(result) == 1
+    assert result.loc[0, "trading_sessions"] == 3
+    assert result.loc[0, "open"] == 10.0
+    assert result.loc[0, "close"] == 12.5
+    pd.testing.assert_frame_equal(frame, original)
+
+
+def test_drop_incomplete_period_discards_invalid_dates_and_preserves_elapsed_rows():
+    frame = pd.DataFrame({"date": ["2026-11-02", "not-a-date", "2026-11-30"]})
+    result = _drop_incomplete_period(
+        frame, "M", pd.Timestamp("2026-11-30"), as_of_date="2026-12-02"
+    )
+    assert len(result) == 2
+    assert pd.to_datetime(result["date"]).notna().all()
+
+
+def test_volume_price_tape_handles_missing_or_degenerate_ohlc_without_nan_outputs():
+    from trading_tool.volume_convergence import _classify_volume_price_tape
+
+    frame = pd.DataFrame({
+        "close": [100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0],
+        "volume": [1_000_000.0] * 7,
+    })
+    result = _classify_volume_price_tape(frame, "W")
+    assert result["code"] != "insufficient"
+    assert result["close_location_pct"] == 50.0
+    assert np.isfinite(result["relative_volume"])
+
+
+def test_alignment_never_confirms_breakout_without_price_shape_and_volume_threshold():
+    from trading_tool.volume_convergence import _volume_price_alignment
+
+    no_price = _volume_price_alignment(
+        {"converging": True}, {"forming": False, "breakout": "up"},
+        {"relative_volume": 5.0},
+    )
+    assert no_price["breakout"] == "none"
+    assert no_price["breakout_state"] == "尚未突破"
+
+    exact_threshold = _volume_price_alignment(
+        {"converging": True}, {"forming": True, "breakout": "up"},
+        {"relative_volume": 1.25},
+    )
+    assert exact_threshold["breakout_state"] == "放量上破候选"
+
+    below_threshold = _volume_price_alignment(
+        {"converging": True}, {"forming": True, "breakout": "up"},
+        {"relative_volume": 1.249},
+    )
+    assert below_threshold["breakout_state"] == "上破待量能确认"
+
+
+def test_price_convergence_detects_latest_bar_breakouts_out_of_sample():
+    from trading_tool.volume_convergence import _detect_price_convergence
+
+    upward = _price_convergence_frame("symmetric")
+    upward.loc[upward.index[-1], ["high", "low", "close"]] = [151.0, 149.0, 150.0]
+    up = _detect_price_convergence(upward)
+    assert up["forming"] is True
+    assert up["breakout"] == "up"
+
+    downward = _price_convergence_frame("symmetric")
+    downward.loc[downward.index[-1], ["high", "low", "close"]] = [51.0, 49.0, 50.0]
+    down = _detect_price_convergence(downward)
+    assert down["forming"] is True
+    assert down["breakout"] == "down"
+
+
+def test_price_convergence_does_not_call_intrabar_wick_a_close_breakout():
+    from trading_tool.volume_convergence import _detect_price_convergence
+
+    frame = _price_convergence_frame("symmetric")
+    frame.loc[frame.index[-1], "high"] = 150.0
+    frame.loc[frame.index[-1], "close"] = 100.0
+    frame.loc[frame.index[-1], "low"] = 99.0
+    result = _detect_price_convergence(frame)
+    assert result["breakout"] == "none"
+
+
+def test_compute_volume_convergence_returns_consistent_schema_for_short_or_missing_data():
+    from trading_tool.volume_convergence import compute_volume_convergence
+
+    short = compute_volume_convergence(pd.DataFrame({
+        "date": pd.bdate_range("2026-01-01", periods=20),
+        "volume": [100_000.0] * 20,
+    }))
+    missing = compute_volume_convergence(None)
+    for result in (short, missing):
+        assert result["weekly"]["summary"] == "暂无评分"
+        assert result["monthly"]["summary"] == "暂无评分"
+        assert result["weekly_alignment"]["breakout_state"] == "尚未突破"
+        assert result["monthly_alignment"]["breakout_state"] == "尚未突破"
+
+
+def test_resample_coerces_bad_dates_and_numeric_fields_and_drops_corrupt_rows():
+    from trading_tool.volume_convergence import _resample_ohlcv
+
+    frame = pd.DataFrame({
+        "date": ["2026-01-05", "bad-date", "2026-01-06", "2026-01-07"],
+        "open": ["10", "11", "not-a-price", "12"],
+        "high": ["11", "12", "13", "13"],
+        "low": ["9", "10", "8", "11"],
+        "close": ["10.5", "11.5", "9", "12.5"],
+        "volume": ["100", "100", "100", "inf"],
+    })
+    result = _resample_ohlcv(frame, "W-FRI")
+    assert result["trading_sessions"].tolist() == [1]
+    assert result["volume"].tolist() == [100.0]
+    assert result["avg_daily_volume"].tolist() == [100.0]
+
+
+def test_resample_deduplicates_same_session_instead_of_double_counting_volume():
+    from trading_tool.volume_convergence import _resample_ohlcv
+
+    frame = pd.DataFrame({
+        "date": pd.to_datetime(["2026-01-05", "2026-01-05", "2026-01-06"]),
+        "open": [10.0, 10.5, 11.0],
+        "high": [11.0, 12.0, 12.0],
+        "low": [9.0, 10.0, 10.0],
+        "close": [10.5, 11.5, 11.5],
+        "volume": [100.0, 200.0, 100.0],
+    })
+    result = _resample_ohlcv(frame, "W-FRI")
+    assert result.loc[0, "trading_sessions"] == 2
+    assert result.loc[0, "volume"] == 300.0
+    assert result.loc[0, "avg_daily_volume"] == 150.0
+
+
+def test_analyze_volume_series_accepts_numeric_strings_and_ignores_invalid_values():
+    values = [str(v) for v in _series(-0.003, 0.003)]
+    values[5] = "bad"
+    values[12] = "inf"
+    result = analyze_volume_series(values, "W", lookback=60)
+    assert 0 <= result["score"] <= 100
+    assert all(np.isfinite(result[key]).all() for key in ("vols", "upper_line", "lower_line"))
+
+
+def test_price_convergence_sorts_and_deduplicates_dated_bars():
+    from trading_tool.volume_convergence import _detect_price_convergence
+
+    frame = _price_convergence_frame("symmetric")
+    frame["date"] = pd.date_range("2024-01-01", periods=len(frame), freq="W-FRI")
+    shuffled = pd.concat([frame.iloc[10:], frame.iloc[:10]], ignore_index=True)
+    result = _detect_price_convergence(shuffled)
+    baseline = _detect_price_convergence(frame)
+    assert result["forming"] == baseline["forming"]
+    assert result["breakout"] == baseline["breakout"]
+
+
+def test_price_convergence_rejects_close_outside_ohlc_range():
+    from trading_tool.volume_convergence import _detect_price_convergence
+
+    frame = _price_convergence_frame("symmetric")
+    frame.loc[frame.index[-1], "close"] = frame.loc[frame.index[-1], "high"] * 1.5
+    result = _detect_price_convergence(frame)
+    assert result["forming"] is False
+    assert result["breakout"] == "none"
+
+
+def test_alignment_treats_nonfinite_relative_volume_as_no_confirmation():
+    from trading_tool.volume_convergence import _volume_price_alignment
+
+    for value in (None, float("nan"), float("inf"), -1.0):
+        result = _volume_price_alignment(
+            {"converging": True}, {"forming": True, "breakout": "up"},
+            {"relative_volume": value},
+        )
+        assert result["breakout_state"] == "上破待量能确认"
+
+
+def test_price_convergence_rejects_nan_candle_without_compressing_history():
+    from trading_tool.volume_convergence import _detect_price_convergence
+
+    frame = _price_convergence_frame("symmetric")
+    frame.loc[frame.index[10], "high"] = np.nan
+    result = _detect_price_convergence(frame)
+    assert result["forming"] is False
+    assert result["breakout"] == "none"
