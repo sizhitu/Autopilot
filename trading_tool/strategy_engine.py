@@ -1330,6 +1330,8 @@ class FujimotoStrategy:
                     "tape": tape.get("label") or "",
                     "summary": display_score["summary"],
                     "score": display_score["score"],
+                    "alignment": (vc.get("weekly_alignment") or {}).get("label", "数据不足"),
+                    "breakout": (vc.get("weekly_alignment") or {}).get("breakout_state", "尚未突破"),
                 }
             except Exception:
                 pass
