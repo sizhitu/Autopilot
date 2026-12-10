@@ -548,3 +548,47 @@ def test_price_convergence_rejects_nan_candle_without_compressing_history():
     result = _detect_price_convergence(frame)
     assert result["forming"] is False
     assert result["breakout"] == "none"
+
+
+
+def test_price_convergence_exposes_bounded_shape_score_only_when_confirmed():
+    from trading_tool.volume_convergence import _detect_price_convergence
+
+    result = _detect_price_convergence(_price_convergence_frame("symmetric"))
+    assert result["forming"] is True
+    assert 0 <= result["score"] <= 100
+    assert result["summary"] == f'{result["score"]}分'
+
+    invalid = _detect_price_convergence(_price_convergence_frame("parallel"))
+    assert invalid["forming"] is False
+    assert invalid["score"] == 0
+    assert invalid["summary"] == "暂无评分"
+
+
+def test_weekly_monthly_price_score_schema_exists_when_data_is_insufficient():
+    from trading_tool.volume_convergence import compute_volume_convergence
+
+    result = compute_volume_convergence(None)
+    for key in ("weekly_price", "monthly_price"):
+        assert result[key]["score"] == 0
+        assert result[key]["summary"] == "暂无评分"
+
+
+def test_volume_convergence_panel_hides_raw_tape_metrics_and_shows_both_scores():
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").read_text(encoding="utf-8")
+    start = source.index("function updateVolumeConvergence(vc)")
+    end = source.index("function fmtSlope(v)", start)
+    panel = source[start:end]
+
+    for hidden in (
+        "相对成交量", "近3期价格", "上涨周期日均量占比", "近3期均量变化",
+        "上沿斜率", "下沿斜率", "包络宽度变化", "夹角",
+    ):
+        assert hidden not in panel
+    assert "成交量收敛评分" in panel
+    assert "价格收敛评分" in panel
+    assert "weekly_price" in panel and "monthly_price" in panel
+    assert "vp.conclusion" in panel
+    assert "vp.watch" in panel
