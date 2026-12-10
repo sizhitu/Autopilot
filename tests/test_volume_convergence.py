@@ -275,3 +275,49 @@ def test_volume_price_alignment_requires_same_timeframe_shapes_and_volume_confir
         {"converging": False}, {"forming": True}, {"relative_volume": 1.0}
     )
     assert price_only["label"] == "仅价格收敛"
+
+
+def _price_convergence_frame(kind="symmetric", periods=48):
+    x = np.arange(periods, dtype=float)
+    wave = np.sin(2.0 * np.pi * x / 7.0)
+    if kind == "symmetric":
+        high = 120.0 * np.exp(-0.003 * x + 0.012 * wave)
+        low = 80.0 * np.exp(0.003 * x - 0.012 * wave)
+    elif kind == "parallel":
+        high = 120.0 * np.exp(0.001 * x + 0.012 * wave)
+        low = 80.0 * np.exp(0.001 * x - 0.012 * wave)
+    else:
+        high = 120.0 * np.exp(0.002 * x + 0.012 * wave)
+        low = 80.0 * np.exp(0.004 * x - 0.012 * wave)
+    close = (high + low) / 2.0
+    return pd.DataFrame({"high": high, "low": low, "close": close})
+
+
+def test_private_price_convergence_accepts_only_true_symmetrical_contraction():
+    from trading_tool.volume_convergence import _detect_price_convergence
+
+    symmetric = _detect_price_convergence(_price_convergence_frame("symmetric"))
+    assert symmetric["forming"] is True
+    assert symmetric["status"] == "收敛中"
+    assert symmetric["amplitude_ratio"] <= 0.92
+
+    parallel = _detect_price_convergence(_price_convergence_frame("parallel"))
+    assert parallel["forming"] is False
+
+    wedge = _detect_price_convergence(_price_convergence_frame("wedge"))
+    assert wedge["forming"] is False
+
+
+def test_private_price_convergence_rejects_insufficient_or_crossed_boundaries():
+    from trading_tool.volume_convergence import _detect_price_convergence
+
+    insufficient = _detect_price_convergence(_price_convergence_frame("symmetric", periods=18))
+    assert insufficient["forming"] is False
+    assert insufficient["breakout"] == "none"
+
+    frame = _price_convergence_frame("symmetric")
+    frame["high"] = 100.0
+    frame["low"] = 100.0
+    frame["close"] = 100.0
+    crossed = _detect_price_convergence(frame)
+    assert crossed["forming"] is False
