@@ -1311,7 +1311,7 @@ class FujimotoStrategy:
                     "converging": bool(w.get("converging")),
                     "status": w.get("status") or "—",
                     "tape": tape.get("label") or "",
-                    "summary": (w.get("summary") or "")[:120],
+                    "summary": f"成交量收敛评分：{int(w.get('score') or 0)}/100",
                     "score": w.get("score") or 0,
                 }
             except Exception:

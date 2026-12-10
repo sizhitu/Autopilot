@@ -36,6 +36,12 @@ def test_parallel_narrowing_volume_channel_is_not_mislabelled_triangle():
     result = analyze_volume_series(_series(0.004, 0.004), "W", lookback=60)
     assert result["pattern"] == "non_convergent_channel"
     assert result["converging"] is False
+    assert result["geometry_valid"] is False
+    assert result["vols"] == []
+    assert result["upper_line"] == []
+    assert result["lower_line"] == []
+    assert "评分：" in result["summary"]
+    assert all(term not in result["summary"] for term in ("包络宽度", "斜率", "夹角"))
 
 
 def test_incomplete_week_and_month_are_removed_but_completed_periods_remain():

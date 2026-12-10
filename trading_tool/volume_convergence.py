@@ -73,7 +73,7 @@ def analyze_volume_series(volumes: List[float], timeframe: str = "D", lookback: 
         "pattern_label": "形态不足", "direction_bias": "not_inferable_from_volume",
         "upper_slope": 0.0, "lower_slope": 0.0, "angle_deg": 0.0,
         "amplitude_ratio": 1.0, "amplitude_shrink_pct": 0.0, "score": 0,
-        "summary": "成交量样本或有效摆动点不足，暂不绘制收敛形态。",
+        "summary": "成交量收敛评分：0/100",
         "vols": [], "upper_line": [], "lower_line": [],
     }
     if volumes is None:
@@ -144,20 +144,17 @@ def analyze_volume_series(volumes: List[float], timeframe: str = "D", lookback: 
     if converging:
         status = "收敛中"
         score = int(max(0, min(100, 50 + shrink_pct * 0.5)))
-        summary = (
-            f"{label}成交量包络呈{pattern_label}：上沿斜率 {b_u:+.4f}、下沿斜率 {b_l:+.4f}，"
-            f"两轨夹角 {angle:.1f}°，末端包络宽度较起始收缩 {shrink_pct:.0f}%。"
-        )
+        summary = f"成交量收敛评分：{score}/100"
     elif expanding:
         status, score = "扩张中", 20
-        summary = f"{label}成交量包络宽度扩大约 {(ratio - 1) * 100:.0f}%，当前不属于收敛结构。"
+        summary = f"成交量收敛评分：{score}/100"
     else:
         status, score = "中性", 35
-        summary = f"{label}成交量上下沿未形成可靠收敛：{pattern_label}，包络宽度比 {ratio:.2f}。"
+        summary = f"成交量收敛评分：{score}/100"
 
     return {
         "timeframe": timeframe, "label": label, "status": status,
-        "converging": bool(converging), "geometry_valid": True,
+        "converging": bool(converging), "geometry_valid": bool(converging),
         "pattern": pattern, "pattern_label": pattern_label,
         "direction_bias": "not_inferable_from_volume",
         "upper_slope": round(float(b_u), 5), "lower_slope": round(float(b_l), 5),
@@ -165,9 +162,10 @@ def analyze_volume_series(volumes: List[float], timeframe: str = "D", lookback: 
         "amplitude_ratio": round(float(ratio), 3),
         "amplitude_shrink_pct": round(float(shrink_pct), 1),
         "score": score, "summary": summary,
-        "vols": [round(float(v), 4) for v in y.tolist()],
-        "upper_line": [round(float(v), 4) for v in upper.tolist()],
-        "lower_line": [round(float(v), 4) for v in lower.tolist()],
+        # Match price-triangle behavior: only a confirmed converging shape may draw.
+        "vols": [round(float(v), 4) for v in y.tolist()] if converging else [],
+        "upper_line": [round(float(v), 4) for v in upper.tolist()] if converging else [],
+        "lower_line": [round(float(v), 4) for v in lower.tolist()] if converging else [],
         "lookback": n,
     }
 
