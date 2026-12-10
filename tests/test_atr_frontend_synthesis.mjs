@@ -34,7 +34,7 @@ assert.equal(
   "观望偏多：看板有买侧关注，三层尚未齐备，等待结构对齐",
 );
 assert.equal(
-  decide("关注卖出", "买入", "高波动约束：暂停加仓，已有仓位持有观察", partialLayers, 4).text,
+  decide("关注卖出", "买入", "高波动约束：暂停加仓，已有仓位持有观察", { system: { "通过": true }, tool: { "通过": false }, timing: { "通过": true } }, 4).text,
   "关注减仓/兑现（看板卖侧）",
 );
 assert.equal(
