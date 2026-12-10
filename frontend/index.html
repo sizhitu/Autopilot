@@ -3230,7 +3230,7 @@ function updateVolumeConvergence(vc) {
     const scoreHtml = `<div style="display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:7px;font-size:11px;color:var(--text-dim);">
         <span>成交量收敛评分 <b style="color:var(--text);">${volumeScore}</b></span>
       </div>`;
-    const referenceHtml = reference ? `<div style="margin-top:5px;font-size:11px;line-height:1.55;color:var(--text-dim);"><b style="color:var(--text);font-weight:600;">参考：</b>${reference}</div>` : '';
+    const referenceHtml = reference ? `<div style="margin-top:5px;font-size:11px;line-height:1.55;color:var(--text-dim);"><b style="color:var(--text);font-weight:600;">建议：</b>${reference}</div>` : '';
     return `<div class="vol-conv-panel">
       <div class="vc-head">
         <span style="font-weight:600;color:var(--text);">${d.label || k}${shape}</span>
