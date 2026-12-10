@@ -597,4 +597,6 @@ def test_volume_convergence_panel_shows_one_score_and_conditional_reference():
     assert "收敛质量一般，继续观察" in panel
     assert "收敛质量较弱，暂不作为参考" in panel
     assert "referenceHtml" in panel
+    assert "建议：" in panel
+    assert "参考：" not in panel
     assert "d.score != null" in panel
