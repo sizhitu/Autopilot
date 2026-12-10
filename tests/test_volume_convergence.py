@@ -538,3 +538,13 @@ def test_alignment_treats_nonfinite_relative_volume_as_no_confirmation():
             {"relative_volume": value},
         )
         assert result["breakout_state"] == "上破待量能确认"
+
+
+def test_price_convergence_rejects_nan_candle_without_compressing_history():
+    from trading_tool.volume_convergence import _detect_price_convergence
+
+    frame = _price_convergence_frame("symmetric")
+    frame.loc[frame.index[10], "high"] = np.nan
+    result = _detect_price_convergence(frame)
+    assert result["forming"] is False
+    assert result["breakout"] == "none"
