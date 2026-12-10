@@ -24,7 +24,8 @@ assert.equal(decide("", "观望", "ATR极高，暂停新开仓", allLayers, 4).l
 assert.equal(decide("关注买入", "观望", "ATR极高，暂停新开仓", allLayers, 4).level, "wait");
 assert.equal(decide("", "轻仓试错", "ATR极高，暂停新开仓", allLayers, 4).level, "wait");
 assert.equal(decide("关注买入", "持有", "ATR偏高，暂停加仓", allLayers, 4).level, "wait");
-assert.equal(decide("关注买入", "持有", "观望", allLayers, 4).text, "观望");
+assert.equal(decide("关注买入", "持有", "高波动约束：暂停加仓，已有仓位持有观察", allLayers, 4).text, "观望偏多：看板有买侧关注，三层尚未齐备，等待结构对齐");
+assert.equal(decide("关注买入", "买入", "三层一致，初始建仓", allLayers, 4).text, "可关注买入（看板买侧 + 三层/主信号同向）");
 assert.equal(decide("关注买入", "买入", "三层一致，初始建仓", allLayers, 4).level, "buy");
 assert.equal(decide("关注卖出", "卖出", "卖侧确认", allLayers, 3).level, "sell");
-console.log("ATR frontend decision synthesis: 8 scenarios passed");
+console.log("ATR frontend decision synthesis: 9 scenarios passed");
