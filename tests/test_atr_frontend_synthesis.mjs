@@ -39,7 +39,7 @@ assert.equal(
 );
 assert.equal(
   decide("观望", "买入", "高波动约束：暂停新开仓，等待波动回落", allLayers, 4).text,
-  "观望（结构尚可，等看板出现关注买入）",
+  "观望（看板与分析均未给出明确动手信号）",
 );
 const decisionSource = html.slice(start, end);
 assert.ok(!/risk_warning/.test(decisionSource), "ATR risk_warning must remain outside composite signal synthesis");
