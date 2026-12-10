@@ -3208,7 +3208,7 @@ function updateVolumeConvergence(vc) {
     panels.innerHTML = '';
     return;
   }
-  overall.innerHTML = `<div style="font-size:11px;color:var(--text);line-height:1.65;">${vc.overall || '周/月量价数据不足，暂无法形成综合判断。'}</div>`;
+  overall.textContent = '';
 
   panels.innerHTML = ['weekly', 'monthly'].map(k => {
     const d = vc[k] || {};
@@ -3229,7 +3229,6 @@ function updateVolumeConvergence(vc) {
       </div>
       ${chartHtml}
       ${scoreHtml}
-      ${vpHtml}
     </div>`;
   }).join('');
 }
