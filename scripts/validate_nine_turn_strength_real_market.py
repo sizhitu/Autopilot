@@ -76,9 +76,9 @@ def main():
                 elif nt.get("direction") == "up":
                     side = "sell"
                 if side == "buy" and result.trend.value == "空头趋势":
-                    actual_action = "观望"
+                    actual_action = "观望（九转买点与空头趋势背离）"
                 elif side == "sell" and result.trend_label in ("强势多头", "震荡多头", "多头回调"):
-                    actual_action = "观望"
+                    actual_action = "观望（九转卖点与多头趋势背离）"
                 elif side == "buy":
                     actual_action = "关注买入"
                 elif side == "sell":
