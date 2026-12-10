@@ -3225,7 +3225,7 @@ function updateVolumeConvergence(vc) {
         ? '收敛较明显，关注后续放量方向'
         : (Number(d.score) >= 50
           ? '收敛质量一般，继续观察'
-          : '收敛质量较弱，暂不作为参考'))
+          : '收敛质量较弱，暂不纳入判断'))
       : '';
     const scoreHtml = `<div style="display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:7px;font-size:11px;color:var(--text-dim);">
         <span>成交量收敛评分 <b style="color:var(--text);">${volumeScore}</b></span>
