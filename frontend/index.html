@@ -3218,23 +3218,10 @@ function updateVolumeConvergence(vc) {
     const svg = showChart ? renderVolTriangleSvg(d) : '';
     const shape = showChart && d.pattern_label ? `<span style="font-size:10px;color:var(--gold);margin-left:6px;">${d.pattern_label}</span>` : '';
     const chartHtml = showChart ? svg : `<div style="font-size:12px;color:var(--text-dim);padding:10px 0 4px;">${d.summary || '当前数据未形成可验证的收敛包络，暂不绘图。'}</div>`;
-    const price = vc[k === 'weekly' ? 'weekly_price' : 'monthly_price'] || {};
-    const alignment = vc[k === 'weekly' ? 'weekly_alignment' : 'monthly_alignment'] || {};
     const volumeScore = d.converging && Number.isFinite(Number(d.score)) ? `${d.score}分` : '暂无评分';
-    const priceScore = price.forming && Number.isFinite(Number(price.score)) ? `${price.score}分` : '暂无评分';
     const scoreHtml = `<div style="display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:7px;font-size:11px;color:var(--text-dim);">
         <span>成交量收敛评分 <b style="color:var(--text);">${volumeScore}</b></span>
-        <span>价格收敛评分 <b style="color:var(--text);">${priceScore}</b></span>
-        <span>价格形态 <b style="color:var(--text);">${price.status || '数据不足'}</b></span>
-        <span>量价关系 <b style="color:var(--text);">${alignment.label || '数据不足'}</b></span>
-        <span>突破状态 <b style="color:var(--text);">${alignment.breakout_state || '尚未突破'}</b></span>
       </div>`;
-    const vp = d.volume_price || vc[k === 'weekly' ? 'weekly_tape' : 'monthly_tape'] || {};
-    const vpHtml = vp.label ? `<div style="margin-top:8px;padding:9px 10px;border-radius:8px;border:1px solid var(--border);background:rgba(127,127,127,.06);">
-        <div style="font-size:11px;font-weight:700;color:var(--text);margin-bottom:4px;">量价判断 · ${vp.label}</div>
-        <div style="font-size:11px;color:var(--text);line-height:1.6;">${vp.conclusion || ''}</div>
-        ${vp.watch ? `<div style="font-size:10px;color:var(--text-dim);line-height:1.55;margin-top:4px;">观察：${vp.watch}</div>` : ''}
-      </div>` : '';
     return `<div class="vol-conv-panel">
       <div class="vc-head">
         <span style="font-weight:600;color:var(--text);">${d.label || k}${shape}</span>
