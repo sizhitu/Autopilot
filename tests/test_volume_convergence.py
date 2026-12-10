@@ -189,3 +189,20 @@ def test_resample_normalizes_daily_volume_across_different_session_counts():
     weekly = _resample_ohlcv(frame, "W-FRI")
     assert weekly["trading_sessions"].tolist() == [5, 4]
     assert weekly["avg_daily_volume"].tolist() == [100_000.0, 100_000.0]
+
+
+def test_strategy_display_preserves_unavailable_volume_score():
+    from trading_tool.strategy_engine import _volume_convergence_display
+
+    assert _volume_convergence_display({"score": 0, "summary": "暂无评分"}) == {
+        "summary": "暂无评分", "score": 0
+    }
+    assert _volume_convergence_display({"score": 86, "summary": "86分"}) == {
+        "summary": "86分", "score": 86
+    }
+    assert _volume_convergence_display({"score": 86}) == {
+        "summary": "暂无评分", "score": 0
+    }
+    assert _volume_convergence_display(None) == {
+        "summary": "暂无评分", "score": 0
+    }
