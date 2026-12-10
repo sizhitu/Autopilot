@@ -20,6 +20,7 @@ def test_volume_symmetric_convergence_is_not_price_direction():
     assert result["pattern"] == "symmetrical_triangle"
     assert result["direction_bias"] == "not_inferable_from_volume"
     assert len(result["upper_line"]) == len(result["lower_line"]) == 60
+    assert result["summary"] == f'{result["score"]}分'
     assert all(u > l for u, l in zip(result["upper_line"], result["lower_line"]))
     assert all(u + 1e-8 >= y for u, y in zip(result["upper_line"], result["vols"]))
     assert all(l - 1e-8 <= y for l, y in zip(result["lower_line"], result["vols"]))
@@ -44,7 +45,7 @@ def test_parallel_narrowing_volume_channel_is_not_mislabelled_triangle():
     assert result["vols"] == []
     assert result["upper_line"] == []
     assert result["lower_line"] == []
-    assert "评分：" in result["summary"]
+    assert result["summary"] == f'{result["score"]}分'
     assert all(term not in result["summary"] for term in ("包络宽度", "斜率", "夹角"))
 
 
@@ -65,6 +66,7 @@ def test_incomplete_week_and_month_are_removed_but_completed_periods_remain():
 
 def test_insufficient_or_flat_volume_does_not_fabricate_triangle():
     assert analyze_volume_series([100] * 20, "W")["converging"] is False
+    assert analyze_volume_series([100] * 20, "W")["summary"] == "暂无评分"
     assert analyze_volume_series([100, 200, 100], "W")["pattern"] == "insufficient"
 
 
