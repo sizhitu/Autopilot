@@ -3217,33 +3217,29 @@ function updateVolumeConvergence(vc) {
     const showChart = !!(d.geometry_valid && d.upper_line && d.lower_line && d.upper_line.length === d.lower_line.length);
     const svg = showChart ? renderVolTriangleSvg(d) : '';
     const shape = showChart && d.pattern_label ? `<span style="font-size:10px;color:var(--gold);margin-left:6px;">${d.pattern_label}</span>` : '';
-    const metricsHtml = showChart ? `<div class="vc-metrics">
-        <span>上沿斜率 <b>${fmtSlope(d.upper_slope)}</b></span>
-        <span>下沿斜率 <b>${fmtSlope(d.lower_slope)}</b></span>
-        <span>夹角 <b>${d.angle_deg != null ? d.angle_deg + '°' : '—'}</b></span>
-        <span>包络宽度变化 <b>${d.amplitude_shrink_pct != null ? d.amplitude_shrink_pct + '%' : '—'}</b></span>
-      </div>` : '';
     const chartHtml = showChart ? svg : `<div style="font-size:12px;color:var(--text-dim);padding:10px 0 4px;">${d.summary || '当前数据未形成可验证的收敛包络，暂不绘图。'}</div>`;
+    const price = vc[k === 'weekly' ? 'weekly_price' : 'monthly_price'] || {};
+    const alignment = vc[k === 'weekly' ? 'weekly_alignment' : 'monthly_alignment'] || {};
+    const volumeScore = d.converging && Number.isFinite(Number(d.score)) ? `${d.score}分` : '暂无评分';
+    const priceScore = price.forming && Number.isFinite(Number(price.score)) ? `${price.score}分` : '暂无评分';
+    const scoreHtml = `<div style="display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:7px;font-size:11px;color:var(--text-dim);">
+        <span>成交量收敛评分 <b style="color:var(--text);">${volumeScore}</b></span>
+        <span>价格收敛评分 <b style="color:var(--text);">${priceScore}</b></span>
+        <span>价格形态 <b style="color:var(--text);">${price.status || '数据不足'}</b></span>
+      </div>`;
     const vp = d.volume_price || vc[k === 'weekly' ? 'weekly_tape' : 'monthly_tape'] || {};
     const vpHtml = vp.label ? `<div style="margin-top:8px;padding:9px 10px;border-radius:8px;border:1px solid var(--border);background:rgba(127,127,127,.06);">
         <div style="font-size:11px;font-weight:700;color:var(--text);margin-bottom:4px;">量价判断 · ${vp.label}</div>
-        <div style="font-size:11px;color:var(--text);line-height:1.6;">${vp.detail || ''}</div>
-        <div style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:6px;font-size:10px;color:var(--text-dim);">
-          <span>相对成交量 <b>${vp.relative_volume != null ? vp.relative_volume.toFixed(2) + 'x' : '—'}</b></span>
-          <span>近3期价格 <b>${vp.price_change_3_pct != null ? (vp.price_change_3_pct > 0 ? '+' : '') + vp.price_change_3_pct + '%' : '—'}</b></span>
-          <span>上涨周期日均量占比 <b>${vp.up_volume_share_pct != null ? vp.up_volume_share_pct + '%' : '—'}</b></span>
-          <span>近3期均量变化 <b>${vp.volume_trend_pct != null ? (vp.volume_trend_pct > 0 ? '+' : '') + vp.volume_trend_pct + '%' : '—'}</b></span>
-        </div>
+        <div style="font-size:11px;color:var(--text);line-height:1.6;">${vp.conclusion || ''}</div>
+        ${vp.watch ? `<div style="font-size:10px;color:var(--text-dim);line-height:1.55;margin-top:4px;">观察：${vp.watch}</div>` : ''}
       </div>` : '';
-    const geometrySummary = showChart && d.summary ? `<div style="font-size:10px;color:var(--text-dim);margin-top:6px;line-height:1.5;">${d.summary}</div>` : '';
     return `<div class="vol-conv-panel">
       <div class="vc-head">
         <span style="font-weight:600;color:var(--text);">${d.label || k}${shape}</span>
         <span class="vc-status ${cls}">${st}</span>
       </div>
       ${chartHtml}
-      ${metricsHtml}
-      ${geometrySummary}
+      ${scoreHtml}
       ${vpHtml}
     </div>`;
   }).join('');
