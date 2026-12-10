@@ -73,7 +73,7 @@ def analyze_volume_series(volumes: List[float], timeframe: str = "D", lookback: 
         "pattern_label": "形态不足", "direction_bias": "not_inferable_from_volume",
         "upper_slope": 0.0, "lower_slope": 0.0, "angle_deg": 0.0,
         "amplitude_ratio": 1.0, "amplitude_shrink_pct": 0.0, "score": 0,
-        "summary": "成交量收敛评分：0/100",
+        "summary": "暂无评分",
         "vols": [], "upper_line": [], "lower_line": [],
     }
     if volumes is None:
@@ -88,7 +88,7 @@ def analyze_volume_series(volumes: List[float], timeframe: str = "D", lookback: 
     logged = np.log1p(raw)
     lo, hi = float(np.min(logged)), float(np.max(logged))
     if hi - lo < 1e-8:
-        return {**empty, "status": "中性", "summary": "成交量几乎没有波动，不构成可识别的收敛包络。"}
+        return {**empty, "status": "中性", "summary": "暂无评分"}
     y = (logged - lo) / (hi - lo)
     n = len(y)
     order = max(2, min(3, n // 12))
@@ -101,7 +101,7 @@ def analyze_volume_series(volumes: List[float], timeframe: str = "D", lookback: 
     peaks = [i for j, i in enumerate(peaks) if j == 0 or i - peaks[j - 1] >= min_separation]
     troughs = [i for j, i in enumerate(troughs) if j == 0 or i - troughs[j - 1] >= min_separation]
     if len(peaks) < 2 or len(troughs) < 2:
-        return {**empty, "status": "形态不足", "summary": "上下沿至少需要各两个独立摆动高点/低点；当前样本不满足，不强行拟合。"}
+        return {**empty, "status": "形态不足", "summary": "暂无评分"}
 
     # 用摆动点估计斜率，再平移截距形成真实包络；不人为扭曲或拉开交叉线。
     _, b_u = _fit_line(peaks, y)
@@ -115,7 +115,7 @@ def analyze_volume_series(volumes: List[float], timeframe: str = "D", lookback: 
 
     # 包络须覆盖合理的价格区间，且不能在观测区间内交叉/塌陷。
     if np.any(width <= 1e-6):
-        return {**empty, "status": "形态无效", "summary": "拟合上下沿在观察区间内交叉或塌陷，已拒绝绘图。"}
+        return {**empty, "status": "形态无效", "summary": "暂无评分"}
     # 以首尾 20% 区间平均宽度衡量收缩，降低单根异常成交量的影响。
     band = max(2, n // 5)
     width_start = float(np.median(width[:band]))
@@ -147,13 +147,13 @@ def analyze_volume_series(volumes: List[float], timeframe: str = "D", lookback: 
     if converging:
         status = "收敛中"
         score = int(max(0, min(100, 50 + shrink_pct * 0.5)))
-        summary = f"成交量收敛评分：{score}/100"
+        summary = f"{score}分"
     elif expanding:
         status, score = "扩张中", 20
-        summary = f"成交量收敛评分：{score}/100"
+        summary = f"{score}分"
     else:
         status, score = "中性", 35
-        summary = f"成交量收敛评分：{score}/100"
+        summary = f"{score}分"
 
     return {
         "timeframe": timeframe, "label": label, "status": status,
