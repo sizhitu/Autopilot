@@ -574,7 +574,7 @@ def test_weekly_monthly_price_score_schema_exists_when_data_is_insufficient():
         assert result[key]["summary"] == "暂无评分"
 
 
-def test_volume_convergence_panel_hides_raw_tape_metrics_and_shows_both_scores():
+def test_volume_convergence_panel_shows_one_score_and_conditional_reference():
     from pathlib import Path
 
     source = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").read_text(encoding="utf-8")
@@ -585,10 +585,16 @@ def test_volume_convergence_panel_hides_raw_tape_metrics_and_shows_both_scores()
     for hidden in (
         "相对成交量", "近3期价格", "上涨周期日均量占比", "近3期均量变化",
         "上沿斜率", "下沿斜率", "包络宽度变化", "夹角",
+        "价格收敛评分", "价格形态", "量价关系", "突破状态", "量价判断",
     ):
         assert hidden not in panel
-    assert "成交量收敛评分" in panel
-    assert "价格收敛评分" in panel
-    assert "weekly_price" in panel and "monthly_price" in panel
-    assert "vp.conclusion" in panel
-    assert "vp.watch" in panel
+    assert panel.count("成交量收敛评分") == 1
+    assert "weekly_price" not in panel and "monthly_price" not in panel
+    assert "hasVolumeScore" in panel
+    assert "Number(d.score) >= 70" in panel
+    assert "Number(d.score) >= 50" in panel
+    assert "收敛较明显，关注后续放量方向" in panel
+    assert "收敛质量一般，继续观察" in panel
+    assert "收敛质量较弱，暂不作为参考" in panel
+    assert "referenceHtml" in panel
+    assert "d.score != null" in panel
