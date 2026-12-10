@@ -1570,9 +1570,9 @@ class FujimotoStrategy:
         if atr_overlay_reason == "high":
             risk_warning = (risk_warning + "；" if risk_warning else "") + "ATR偏高，轻仓试错（风险预算仓位×0.5）"
         elif atr_overlay_reason == "extreme":
-            risk_warning = (risk_warning + "；" if risk_warning else "") + "ATR极高，观望"
+            risk_warning = (risk_warning + "；" if risk_warning else "") + "ATR极高，暂停新开仓"
         elif atr_overlay_reason == "add_blocked":
-            risk_warning = (risk_warning + "；" if risk_warning else "") + "ATR偏高，观望；不因波动单项自动减仓"
+            risk_warning = (risk_warning + "；" if risk_warning else "") + "ATR偏高，暂停加仓；不因波动单项自动减仓"
 
         # 数据有限提示（沙箱常只有十余根K线）
         if data_limited:
