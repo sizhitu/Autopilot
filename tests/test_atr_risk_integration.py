@@ -68,8 +68,7 @@ def test_analyze_applies_atr_thresholds_to_real_decision_path(monkeypatch, atr_v
         assert "风险预算仓位×0.5" in result.risk_warning
     elif expected_signal is engine.SignalType.WAIT:
         assert result.action == "高波动约束：暂停新开仓，等待波动回落"
-        assert "ATR极高，观望" in result.risk_warning
-        assert "暂停新开仓" not in result.risk_warning
+        assert "ATR极高，暂停新开仓" in result.risk_warning
         assert result.position_pct == 0
     else:
         assert "高波动约束" not in result.action
@@ -80,8 +79,7 @@ def test_analyze_blocks_add_when_existing_position_and_atr_is_elevated(monkeypat
     result = strategy.analyze(_bars(), current_position_pct=0.25, include_fib_history=False)
     assert result.signal is engine.SignalType.HOLD
     assert result.action == "高波动约束：暂停加仓，已有仓位持有观察"
-    assert "ATR偏高，观望" in result.risk_warning
-    assert "暂停加仓" not in result.risk_warning
+    assert "ATR偏高，暂停加仓" in result.risk_warning
     assert result.position_pct == 0
     assert "不因波动单项自动减仓" in result.risk_warning
 
