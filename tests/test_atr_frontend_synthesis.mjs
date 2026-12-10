@@ -28,6 +28,24 @@ assert.equal(decide("关注买入", "持有", "高波动约束：暂停加仓，
 assert.equal(decide("关注买入", "买入", "三层一致，初始建仓", allLayers, 4).text, "可关注买入（看板买侧 + 三层/主信号同向）");
 assert.equal(decide("关注买入", "买入", "三层一致，初始建仓", allLayers, 4).level, "buy");
 assert.equal(decide("关注卖出", "卖出", "卖侧确认", allLayers, 3).level, "sell");
+
+assert.equal(
+  decide("关注买入", "买入", "高波动约束：暂停新开仓，等待波动回落", allLayers, 4).text,
+  "观望偏多：看板有买侧关注，三层尚未齐备，等待结构对齐",
+);
+assert.equal(
+  decide("关注卖出", "买入", "高波动约束：暂停加仓，已有仓位持有观察", allLayers, 4).text,
+  "关注减仓/兑现（看板卖侧）",
+);
+assert.equal(
+  decide("观望", "买入", "高波动约束：暂停新开仓，等待波动回落", allLayers, 4).text,
+  "观望（结构尚可，等看板出现关注买入）",
+);
+const decisionSource = html.slice(start, end);
+assert.ok(!/risk_warning/.test(decisionSource), "ATR risk_warning must remain outside composite signal synthesis");
+assert.match(html, /data\.risk_warning\s*\?/,
+  "ATR risk warning must be rendered from its independent risk_warning field");
+
 // PR #150 signal-copy contract: original recommendation text is immutable.
 // Later features may change the numeric strength, but must not rewrite these labels.
 const baselineLayers = {
