@@ -40,7 +40,7 @@ const partialLayers = {
 };
 const copyCases = [
   ["", "买入", "原动作", baselineLayers, null, "分析偏多（当前无看板操盘动作可对照，仍建议结合自选节奏）"],
-  ["", "卖出", "原动作", baselineLayers, null, "分析偏空/减仓向（无看板对照）"],
+  ["", "卖出", "原动作", partialLayers, null, "分析偏空/减仓向（无看板对照）"],
   ["关注买入", "买入", "原动作", baselineLayers, null, "可关注买入（看板买侧 + 三层/主信号同向）"],
   ["关注买入", "持有", "原动作", partialLayers, null, "观望偏多：看板有买侧关注，三层尚未齐备，等待结构对齐"],
   ["关注卖出", "买入", "原动作", baselineLayers, { direction: "up", count: 7 }, "观望（结构偏多且有止跌确认，上涨九转未完成，先不动）"],
