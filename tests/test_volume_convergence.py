@@ -323,16 +323,18 @@ def test_private_price_convergence_rejects_insufficient_or_crossed_boundaries():
     assert crossed["forming"] is False
 
 
-def test_volume_series_handles_nonfinite_negative_values_and_keeps_score_bounded():
+def test_volume_series_rejects_missing_or_invalid_bars_instead_of_compressing_time_axis():
     raw = _series(-0.003, 0.003)
-    contaminated = raw.copy()
-    contaminated[3] = float("nan")
-    contaminated[11] = float("inf")
-    contaminated[19] = -100.0
-    result = analyze_volume_series(contaminated, "W", lookback=60)
-    assert 0 <= result["score"] <= 100
-    assert result["summary"] == (f'{result["score"]}分' if result["converging"] else "暂无评分")
-    assert all(np.isfinite(result[key]).all() for key in ("vols", "upper_line", "lower_line"))
+    for invalid in (float("nan"), float("inf"), -100.0):
+        contaminated = raw.copy()
+        contaminated[19] = invalid
+        result = analyze_volume_series(contaminated, "W", lookback=60)
+        assert result["converging"] is False
+        assert result["summary"] == "暂无评分"
+        assert result["score"] == 0
+        assert result["vols"] == []
+        assert result["upper_line"] == []
+        assert result["lower_line"] == []
 
 
 def test_volume_series_lookback_is_capped_to_latest_observations():
