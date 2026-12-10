@@ -3226,6 +3226,8 @@ function updateVolumeConvergence(vc) {
         <span>成交量收敛评分 <b style="color:var(--text);">${volumeScore}</b></span>
         <span>价格收敛评分 <b style="color:var(--text);">${priceScore}</b></span>
         <span>价格形态 <b style="color:var(--text);">${price.status || '数据不足'}</b></span>
+        <span>量价关系 <b style="color:var(--text);">${alignment.label || '数据不足'}</b></span>
+        <span>突破状态 <b style="color:var(--text);">${alignment.breakout_state || '尚未突破'}</b></span>
       </div>`;
     const vp = d.volume_price || vc[k === 'weekly' ? 'weekly_tape' : 'monthly_tape'] || {};
     const vpHtml = vp.label ? `<div style="margin-top:8px;padding:9px 10px;border-radius:8px;border:1px solid var(--border);background:rgba(127,127,127,.06);">
