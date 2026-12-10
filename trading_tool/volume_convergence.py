@@ -82,8 +82,9 @@ def analyze_volume_series(volumes: List[float], timeframe: str = "D", lookback: 
         raw = pd.to_numeric(pd.Series(volumes), errors="coerce").to_numpy(dtype=float)
     except (TypeError, ValueError):
         return empty
-    raw = raw[np.isfinite(raw) & (raw >= 0)]
-    if len(raw) < 12:
+    # Missing/invalid bars must not be silently removed: doing so compresses
+    # the time axis and can manufacture false slopes or convergence.
+    if len(raw) < 12 or not np.isfinite(raw).all() or np.any(raw < 0):
         return empty
 
     raw = raw[-max(12, int(lookback)):]
