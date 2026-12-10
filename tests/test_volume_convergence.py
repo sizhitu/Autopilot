@@ -599,5 +599,4 @@ def test_volume_convergence_panel_shows_one_score_and_conditional_reference():
     assert "referenceHtml" in panel
     assert "建议：" not in panel
     assert "参考：" not in panel
-    assert "参考：" not in panel
     assert "d.score != null" in panel
