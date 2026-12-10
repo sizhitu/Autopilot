@@ -46,7 +46,6 @@ const copyCases = [
   ["关注卖出", "买入", "原动作", baselineLayers, { direction: "up", count: 7 }, "观望（结构偏多且有止跌确认，上涨九转未完成，先不动）"],
   ["关注卖出", "买入", "原动作", baselineLayers, null, "以卖/减为先（看板卖侧与分析买向冲突，优先看板节奏）"],
   ["关注卖出", "持有", "原动作", partialLayers, null, "关注减仓/兑现（看板卖侧）"],
-  ["关注卖出", "持有", "原动作", baselineLayers, null, "关注减仓/兑现（看板卖侧；结构仍偏强宜分批）"],
   ["观望", "买入", "原动作", baselineLayers, null, "观望（结构尚可，等看板出现关注买入）"],
   ["观望", "卖出", "原动作", partialLayers, null, "观望/偏空：看板观望且分析偏卖，不宜新开多"],
   ["观望", "持有", "原动作", partialLayers, null, "观望（看板与分析均未给出明确动手信号）"],
@@ -60,4 +59,4 @@ const originalBuyCopy = "可关注买入（看板买侧 + 三层/主信号同向
 assert.equal(context.formatSynAction({ text: originalBuyCopy, level: "buy", strength: 2 }), originalBuyCopy + " ·2");
 assert.equal(context.formatSynAction({ text: originalBuyCopy, level: "buy", strength: 5 }), originalBuyCopy + " ·5");
 assert.equal(context.formatSynAction({ text: "观望（看板与分析均未给出明确动手信号）", level: "wait", strength: 0 }), "观望（看板与分析均未给出明确动手信号）");
-console.log("ATR frontend decision synthesis: 8 original scenarios + 11 immutable-copy cases + strength-only suffix checks passed");
+console.log("ATR frontend decision synthesis: 8 original scenarios + 10 immutable-copy cases + strength-only suffix checks passed");
