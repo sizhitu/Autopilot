@@ -418,7 +418,7 @@ def _classify_volume_price_tape(frame: pd.DataFrame, timeframe: str) -> Dict[str
 
 
 def _detect_price_convergence(frame: pd.DataFrame, lookback: int = 60) -> Dict[str, Any]:
-    """Strict same-timeframe symmetrical price-convergence check for this feature only."""
+    """Strict same-timeframe price-convergence check; latest bar is evaluated out of sample."""
     empty = {"forming": False, "status": "数据不足", "breakout": "none"}
     required = {"high", "low", "close"}
     if frame is None or len(frame) < 20 or not required.issubset(frame.columns):
@@ -436,15 +436,20 @@ def _detect_price_convergence(frame: pd.DataFrame, lookback: int = 60) -> Dict[s
     low = np.log(x["low"].to_numpy(dtype=float))
     close = np.log(x["close"].to_numpy(dtype=float))
     n = len(close)
-    order = 2 if n < 36 else 3
+    # Fit the pattern only on bars before the latest bar. Otherwise the latest
+    # breakout bar expands the envelope to contain itself, making a close-based
+    # breakout mathematically impossible to detect.
+    fit_n = n - 1
+    fit_high, fit_low = high[:fit_n], low[:fit_n]
+    order = 2 if fit_n < 36 else 3
     peaks, troughs = [], []
-    for i in range(order, n - order):
-        if high[i] >= np.max(high[i - order:i + order + 1]):
+    for i in range(order, fit_n - order):
+        if fit_high[i] >= np.max(fit_high[i - order:i + order + 1]):
             peaks.append(i)
-        if low[i] <= np.min(low[i - order:i + order + 1]):
+        if fit_low[i] <= np.min(fit_low[i - order:i + order + 1]):
             troughs.append(i)
 
-    min_separation = max(order + 1, int(n * 0.06))
+    min_separation = max(order + 1, int(fit_n * 0.06))
     peaks = [i for j, i in enumerate(peaks) if j == 0 or i - peaks[j - 1] >= min_separation]
     troughs = [i for j, i in enumerate(troughs) if j == 0 or i - troughs[j - 1] >= min_separation]
     if len(peaks) < 2 or len(troughs) < 2:
@@ -452,25 +457,26 @@ def _detect_price_convergence(frame: pd.DataFrame, lookback: int = 60) -> Dict[s
 
     peaks = peaks[-5:]
     troughs = troughs[-5:]
-    _, upper_slope = _fit_line(peaks, high)
-    _, lower_slope = _fit_line(troughs, low)
+    _, upper_slope = _fit_line(peaks, fit_high)
+    _, lower_slope = _fit_line(troughs, fit_low)
     eps = 1e-5
     if not (upper_slope < -eps and lower_slope > eps):
         return {"forming": False, "status": "未形成对称收敛", "breakout": "none"}
 
+    fit_bars = np.arange(fit_n, dtype=float)
     bars = np.arange(n, dtype=float)
-    # Shift fitted boundaries only enough to contain observed highs/lows; never force lines apart.
-    upper_intercept = float(np.max(high - upper_slope * bars))
-    lower_intercept = float(np.min(low - lower_slope * bars))
+    # Build boundaries from pre-breakout bars, then project them onto the latest bar.
+    upper_intercept = float(np.max(fit_high - upper_slope * fit_bars))
+    lower_intercept = float(np.min(fit_low - lower_slope * fit_bars))
     upper = upper_intercept + upper_slope * bars
     lower = lower_intercept + lower_slope * bars
     width = upper - lower
-    if np.any(width <= 1e-6):
+    if np.any(width[:fit_n] <= 1e-6) or width[-1] <= 1e-6:
         return {"forming": False, "status": "边界交叉", "breakout": "none"}
 
-    band = max(2, n // 5)
+    band = max(2, fit_n // 5)
     width_start = float(np.median(width[:band]))
-    width_end = float(np.median(width[-band:]))
+    width_end = float(np.median(width[max(0, fit_n - band):fit_n]))
     ratio = width_end / max(width_start, 1e-9)
     if ratio > 0.92:
         return {"forming": False, "status": "收敛不足", "breakout": "none"}
