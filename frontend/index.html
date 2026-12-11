@@ -6318,9 +6318,11 @@ function updateResults(data, meta, nineTurn) {
           + '<span>区间 <b>' + Number(sz.lower).toFixed(2) + '–' + Number(sz.upper).toFixed(2) + '</b></span>'
           + '<span>评分 <b>' + score + '/100</b></span>'
           + '<span>确认回踩 <b>' + (Number(sz.retests) || 0) + '次</b></span>'
+          + '<span>摆动低点 <b>' + (Number(sz.swing_touches) || 0) + '个</b></span>'
           + '<span>距现价 <b>' + Number(sz.distance_pct).toFixed(1) + '%</b></span>'
           + '<span>形成日期 <b>' + (sz.formed_date || '—') + '</b></span></div>'
-          + '<div style="font-size:11px;color:var(--text-dim);margin-top:6px;line-height:1.5;">' + (sz.detail || '') + '</div>';
+          + '<div style="font-size:11px;color:var(--text-dim);margin-top:6px;line-height:1.5;">' + (sz.detail || '') + '</div>'
+          + '<div style="font-size:10px;color:var(--text-dim);margin-top:4px;">评分为规则综合分，不代表支撑成功概率；日线 OHLCV 无法还原真实逐价成交量分布。</div>';
       } else {
         card.style.display = 'none';
         body.innerHTML = '';
