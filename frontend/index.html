@@ -1563,6 +1563,10 @@ body.landing-locked #freeBanner { display: none !important; }
       </div>
       <div id="priceTriBody" style="font-size:12px;line-height:1.55;color:var(--text-dim);">等待分析</div>
     </div>
+    <div class="card" id="supportZoneCard" style="margin-top:8px;display:none;">
+      <div class="card-title">支撑区域</div>
+      <div id="supportZoneBody" style="font-size:12px;line-height:1.55;color:var(--text-dim);"></div>
+    </div>
     <div class="card" id="vpDivCard" style="margin-top:8px;">
       <div class="card-title">量价背离
         <span class="help-q" onclick="event.stopPropagation();toggleHelp(this)" title="说明">?
@@ -6282,6 +6286,47 @@ function updateResults(data, meta, nineTurn) {
         + `<div style="color:var(--text-dim);font-size:11px;margin-top:6px;line-height:1.5;">${pt.detail || ''}</div>`;
     }
   } catch (e) {}
+
+  // 独立支撑区域：仅展示通过后端硬性条件筛选的区域；无信号时整卡隐藏。
+  try {
+    const sz = (data && data.support_zone) || (data && data.chart_data && data.chart_data.support_zone) || {};
+    const card = document.getElementById('supportZoneCard');
+    const body = document.getElementById('supportZoneBody');
+    if (card && body) {
+      if (sz.active === true && Number.isFinite(Number(sz.lower)) && Number.isFinite(Number(sz.upper))
+          && Number.isFinite(Number(sz.score)) && Array.isArray(sz.price_path) && sz.price_path.length >= 2) {
+        card.style.display = '';
+        const W = 320, H = 72, pad = 8;
+        const xAt = i => pad + (i / Math.max(1, sz.price_path.length - 1)) * (W - 2 * pad);
+        const yAt = v => H - pad - Math.max(0, Math.min(1, Number(v) || 0)) * (H - 2 * pad);
+        const path = sz.price_path.map((v, i) => (i ? 'L' : 'M') + xAt(i).toFixed(1) + ' ' + yAt(v).toFixed(1)).join(' ');
+        const top = yAt(sz.zone_top), bottom = yAt(sz.zone_bottom), currentY = yAt(sz.current_y);
+        const statusColor = sz.status === '测试中' ? 'var(--gold)' : 'var(--green)';
+        const svg = '<svg class="vc-tri" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" style="width:100%;height:72px;display:block;">'
+          + '<defs><linearGradient id="supportZoneFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2eaa83" stop-opacity=".25"/><stop offset="100%" stop-color="#2eaa83" stop-opacity=".08"/></linearGradient></defs>'
+          + '<path d="M' + pad + ' ' + top.toFixed(1) + ' H' + (W-pad) + ' V' + bottom.toFixed(1) + ' H' + pad + ' Z" fill="url(#supportZoneFill)" stroke="#2eaa83" stroke-width="1" stroke-dasharray="4 3"/>'
+          + '<path d="' + path + '" fill="none" stroke="#d4af37" stroke-width="1.8" stroke-linejoin="round"/>'
+          + '<path d="M' + (W-pad-5) + ' ' + currentY.toFixed(1) + ' H' + (W-pad) + '" stroke="var(--text)" stroke-width="1.4"/></svg>';
+        const score = Math.max(0, Math.min(100, Number(sz.score)));
+        body.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">'
+          + '<span style="font-weight:700;color:var(--text);">' + (sz.label || '潜在支撑区') + '</span>'
+          + '<span style="font-size:11px;color:' + statusColor + ';font-weight:600;">' + (sz.status || '有效') + '</span></div>'
+          + svg + '<div class="vc-metrics" style="margin-top:6px;">'
+          + '<span>区间 <b>' + Number(sz.lower).toFixed(2) + '–' + Number(sz.upper).toFixed(2) + '</b></span>'
+          + '<span>评分 <b>' + score + '/100</b></span>'
+          + '<span>确认回踩 <b>' + (Number(sz.retests) || 0) + '次</b></span>'
+          + '<span>距现价 <b>' + Number(sz.distance_pct).toFixed(1) + '%</b></span>'
+          + '<span>形成日期 <b>' + (sz.formed_date || '—') + '</b></span></div>'
+          + '<div style="font-size:11px;color:var(--text-dim);margin-top:6px;line-height:1.5;">' + (sz.detail || '') + '</div>';
+      } else {
+        card.style.display = 'none';
+        body.innerHTML = '';
+      }
+    }
+  } catch (e) {
+    const card = document.getElementById('supportZoneCard');
+    if (card) card.style.display = 'none';
+  }
 
   let ih = '';
   for (const ind of data.indicators) {

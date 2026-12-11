@@ -55,6 +55,11 @@ try:
 except Exception:  # pragma: no cover
     detect_price_triangle = None
 
+try:
+    from support_zone import detect_support_zone
+except Exception:  # pragma: no cover
+    detect_support_zone = None
+
 
 class SignalType(Enum):
     BUY = "买入"
@@ -1344,6 +1349,14 @@ class FujimotoStrategy:
             except Exception:
                 pass
 
+        # 独立支撑区域识别：只提供结构背景，不参与策略门槛或交易信号。
+        support_zone_info = None
+        if (not _lite) and detect_support_zone is not None:
+            try:
+                support_zone_info = _strategy_perf_call("support_zone", detect_support_zone, df)
+            except Exception:
+                support_zone_info = None
+
         # —— 斐波那契纳入时机层（中等权重）——
         # 纯触及权重低；「放量止跌 / 阳线反包」在关键位是较强时机，可作独立买侧路径
         # 九转仍是主路径；Fib 放量止跌为次主路径；两者叠加时置信最高
@@ -1620,6 +1633,7 @@ class FujimotoStrategy:
             "volume_price_divergence": vp_div,
             "volume_convergence_timing": conv_info,
             "price_triangle": price_tri,
+            "support_zone": support_zone_info,
         }
 
         return StrategyResult(
