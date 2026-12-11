@@ -6300,7 +6300,10 @@ function updateResults(data, meta, nineTurn) {
         const xAt = i => pad + (i / Math.max(1, sz.price_path.length - 1)) * (W - 2 * pad);
         const yAt = v => H - pad - Math.max(0, Math.min(1, Number(v) || 0)) * (H - 2 * pad);
         const path = sz.price_path.map((v, i) => (i ? 'L' : 'M') + xAt(i).toFixed(1) + ' ' + yAt(v).toFixed(1)).join(' ');
-        let top = yAt(sz.zone_top), bottom = yAt(sz.zone_bottom);\n        const currentY = yAt(sz.current_y);\n        // Keep narrow real price zones legible without changing their reported prices.\n        if (bottom - top < 7) { const mid = (top + bottom) / 2; top = mid - 3.5; bottom = mid + 3.5; }
+        let top = yAt(sz.zone_top), bottom = yAt(sz.zone_bottom);
+        const currentY = yAt(sz.current_y);
+        // Keep narrow real price zones legible without changing their reported prices.
+        if (bottom - top < 7) { const mid = (top + bottom) / 2; top = Math.max(1, mid - 3.5); bottom = Math.min(H - 1, mid + 3.5); }
         const statusColor = sz.status === '测试中' ? 'var(--gold)' : 'var(--green)';
         const svg = '<svg class="vc-tri" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" style="width:100%;height:72px;display:block;">'
           + '<defs><linearGradient id="supportZoneFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2eaa83" stop-opacity=".25"/><stop offset="100%" stop-color="#2eaa83" stop-opacity=".08"/></linearGradient></defs>'
