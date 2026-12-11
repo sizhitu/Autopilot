@@ -1,0 +1,34 @@
+name: Support zone tests
+
+on:
+  pull_request:
+    paths:
+      - "trading_tool/support_zone.py"
+      - "trading_tool/strategy_engine.py"
+      - "trading_tool/web_app.py"
+      - "tests/test_support_zone.py"
+      - ".github/workflows/support-zone-tests.yml"
+  push:
+    branches:
+      - "feat/support-demand-zone"
+    paths:
+      - "trading_tool/support_zone.py"
+      - "trading_tool/strategy_engine.py"
+      - "trading_tool/web_app.py"
+      - "tests/test_support_zone.py"
+      - ".github/workflows/support-zone-tests.yml"
+
+jobs:
+  support-zone:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install test dependencies
+        run: python -m pip install --upgrade pip numpy pandas pytest
+      - name: Compile integrated Python modules
+        run: python -m py_compile trading_tool/support_zone.py trading_tool/strategy_engine.py trading_tool/web_app.py
+      - name: Run support-zone regression tests
+        run: python -m pytest -q tests/test_support_zone.py
