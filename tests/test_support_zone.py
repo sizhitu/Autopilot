@@ -79,3 +79,17 @@ def test_inactive_result_schema_is_stable():
     assert result["score"] is None
     assert result["price_path"] == []
     assert result["zone_top"] is None
+
+
+def test_support_score_grade_boundaries():
+    from trading_tool.support_zone import support_score_grade
+
+    assert support_score_grade(61) == "未达展示标准"
+    assert support_score_grade(62) == "一般结构"
+    assert support_score_grade(74) == "一般结构"
+    assert support_score_grade(75) == "较强结构"
+    assert support_score_grade(84) == "较强结构"
+    assert support_score_grade(85) == "强结构"
+    assert support_score_grade(100) == "强结构"
+    assert support_score_grade(120) == "强结构"
+    assert support_score_grade(-5) == "未达展示标准"
