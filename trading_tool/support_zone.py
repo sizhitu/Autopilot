@@ -5,9 +5,21 @@ import numpy as np
 import pandas as pd
 
 
+def support_score_grade(score: int) -> str:
+    """Descriptive structure-quality band; never a probability or trading signal."""
+    value = max(0, min(100, int(score)))
+    if value >= 85:
+        return "强结构"
+    if value >= 75:
+        return "较强结构"
+    if value >= 62:
+        return "一般结构"
+    return "未达展示标准"
+
+
 def _empty() -> Dict[str, Any]:
     return {"active": False, "status": "未识别", "label": "暂无有效支撑区",
-            "lower": None, "upper": None, "score": None, "distance_pct": None,
+            "lower": None, "upper": None, "score": None, "score_grade": None, "distance_pct": None,
             "retests": 0, "swing_touches": 0, "formed_date": None, "detail": "",
             "price_path": [], "zone_top": None, "zone_bottom": None, "current_y": None}
 
@@ -150,7 +162,7 @@ def detect_support_zone(df: pd.DataFrame, lookback: int = 180) -> Dict[str, Any]
     status = "测试中" if z["testing"] else "有效"
     return {"active": True, "status": status, "label": "潜在支撑区",
         "lower": round(float(z["lower"]), 4), "upper": round(float(z["upper"]), 4),
-        "score": int(z["score"]), "distance_pct": round(float(z["distance"]), 1),
+        "score": int(z["score"]), "score_grade": support_score_grade(z["score"]), "distance_pct": round(float(z["distance"]), 1),
         "retests": int(z["retests"]), "swing_touches": int(z["swings"]),
         "formed_date": formed,
         "detail": "由紧凑整理区后的放量上行识别，形成于 " + (formed or "日期未知")
