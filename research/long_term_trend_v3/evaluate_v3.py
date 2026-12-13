@@ -89,9 +89,9 @@ def matched_snapshot_comparison(
         if event_group.empty:
             continue
         snap_group = snap_group.sort_values("_date")
-        for row in event_group.itertuples(index=False):
-            start = pd.Timestamp(row._start)
-            end = pd.Timestamp(row._end)
+        for row in event_group.to_dict(orient="records"):
+            start = pd.Timestamp(row["_start"])
+            end = pd.Timestamp(row["_end"])
             selected = snap_group.loc[
                 (snap_group["_date"] >= start)
                 & (snap_group["_date"] <= end)
@@ -99,8 +99,8 @@ def matched_snapshot_comparison(
             ].copy()
             if selected.empty:
                 continue
-            selected["first_phase"] = row.first_phase
-            selected["episode_id"] = row.episode_id
+            selected["first_phase"] = row["first_phase"]
+            selected["episode_id"] = row["episode_id"]
             matched_parts.append(selected)
 
     if not matched_parts:
