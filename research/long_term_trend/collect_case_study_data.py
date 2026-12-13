@@ -28,6 +28,7 @@ def fetch_yahoo_adjusted(fetcher: DataFetcher, symbol: str, days: int) -> pd.Dat
     period2 = int(now.timestamp())
     period1 = int((now - timedelta(days=int(days * 7 / 5) + 40)).timestamp())
     last_error = None
+    short_frame = None
     for domain in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
         url = f"https://{domain}/v8/finance/chart/{symbol.replace('.', '-')}"
         try:
@@ -49,9 +50,16 @@ def fetch_yahoo_adjusted(fetcher: DataFetcher, symbol: str, days: int) -> pd.Dat
                 frame.attrs["source"] = "Yahoo Finance v8 adjusted OHLCV"
                 return frame.tail(days).reset_index(drop=True)
             returned_rows = 0 if frame is None else len(frame)
+            if frame is not None and len(frame) > (0 if short_frame is None else len(short_frame)):
+                short_frame = frame
             last_error = f"Yahoo returned only {returned_rows} bars; minimum 500 required"
         except Exception as exc:
             last_error = str(exc)
+    if short_frame is not None:
+        # Preserve short but valid IPO histories so the caller can classify
+        # them as insufficient history instead of a provider/data error.
+        short_frame.attrs["source"] = "Yahoo Finance v8 adjusted OHLCV"
+        return short_frame.tail(days).reset_index(drop=True)
     raise RuntimeError(f"Yahoo adjusted OHLCV unavailable: {last_error}")
 
 
