@@ -1164,7 +1164,8 @@ class DataFetcher:
         out["high"] = highs
         out["low"] = lows
         if volumes is not None:
-            out["volume"] = volumes
+            # Keep original volume untouched for strategy logic; normalize only for profile.
+            out["profile_volume"] = volumes
         out.attrs.update({
             "price_basis": "split_adjusted_estimate",
             "volume_basis": (
