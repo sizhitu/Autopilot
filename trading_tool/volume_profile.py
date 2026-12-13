@@ -143,7 +143,8 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
         "90": _value_area(hist, edges, poc_idx, 0.90),
     }
     attrs = getattr(df, "attrs", {}) or {}
-    price_basis = str(attrs.get("profile_price_basis") if use_profile_prices else attrs.get("price_basis") or "unknown")
+    selected_price_basis = attrs.get("profile_price_basis") if use_profile_prices else attrs.get("price_basis")
+    price_basis = str(selected_price_basis or "unknown")
     volume_basis = str(attrs.get("volume_basis") or "unknown")
     data_source = str(attrs.get("data_source") or "unknown")
     data_start_date = data_end_date = None
