@@ -111,5 +111,8 @@ def summarize_trials(trials: pd.DataFrame) -> dict:
     return {
         "resolved": n, "success": success, "failed": failed, "open": opened,
         "success_rate": rate, "wilson_95_low": low, "wilson_95_high": high,
-        "median_bars_held": float(trials.loc[trials["status"] != "OPEN", "bars_held"].median()) if n else None,
+        "median_bars_held": (
+            float(trials.loc[trials["status"] != "OPEN", "bars_held"].median())
+            if n and "bars_held" in trials.columns else None
+        ),
     }
