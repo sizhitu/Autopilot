@@ -513,3 +513,103 @@ def test_verified_no_action_window_does_not_apply_price_or_volume_guess():
     pd.testing.assert_series_equal(adjusted["close"], frame["close"])
     assert adjusted["profile_volume"].tolist() == frame["volume"].tolist()
     assert adjusted.attrs["price_basis"] == "raw_no_share_action_in_window"
+
+
+def test_share_action_helper_uses_separate_profile_volume_when_present():
+    from trading_tool.data_fetcher import _apply_cn_share_action_adjustments
+
+    frame = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03"]),
+        "open": [100.0, 101.0, 51.0],
+        "high": [102.0, 103.0, 52.0],
+        "low": [99.0, 100.0, 50.0],
+        "close": [101.0, 102.0, 51.5],
+        "volume": [500.0, 600.0, 700.0],
+        "profile_volume": [1000.0, 1200.0, 1400.0],
+    })
+    adjusted = _apply_cn_share_action_adjustments(
+        frame,
+        [{"ex_date": "2025-01-03", "share_factor": 2.0, "source": "fixture"}],
+    )
+    assert adjusted["profile_volume"].tolist() == [2000.0, 2400.0, 1400.0]
+    assert adjusted["volume"].tolist() == [500.0, 600.0, 700.0]
+
+
+def test_tencent_raw_volume_fetch_reads_unadjusted_day_rows():
+    from trading_tool.data_fetcher import DataFetcher
+
+    class FakeResponse:
+        status_code = 200
+        text = (
+            'var kline = {"data":{"sh600519":{"day":['
+            '["2025-01-01","100","101","102","99","1000"],'
+            '["2025-01-02","101","102","103","100","1200"]'
+            ']}}};'
+        )
+
+    class FakeSession:
+        def get(self, *args, **kwargs):
+            return FakeResponse()
+
+    fetcher = DataFetcher()
+    fetcher.session = FakeSession()
+    raw = fetcher._fetch_cn_raw_volume("tencent", "sh600519", 2)
+    assert raw["volume"].tolist() == [1000.0, 1200.0]
+
+
+def test_qfq_share_action_path_uses_same_provider_raw_volume_and_applies_factor_once():
+    from trading_tool.data_fetcher import DataFetcher
+
+    qfq = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03"]),
+        "open": [50.0, 50.5, 51.0],
+        "high": [51.0, 51.5, 52.0],
+        "low": [49.0, 50.0, 50.5],
+        "close": [50.5, 51.0, 51.5],
+        # Simulate a provider series whose historical volume is already adjusted.
+        "volume": [2000.0, 2000.0, 2000.0],
+    })
+    qfq.attrs.update({"data_source": "tencent", "provider_symbol": "sh600519"})
+    raw_volume = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03"]),
+        "volume": [1000.0, 1000.0, 2000.0],
+    })
+
+    fetcher = DataFetcher()
+    fetcher._fetch_tencent_qfq_kline = lambda symbol, days: qfq.copy()
+    fetcher._fetch_cn_share_actions = lambda symbol, frame: [
+        {"ex_date": "2025-01-03", "share_factor": 2.0, "source": "fixture"}
+    ]
+    fetcher._fetch_cn_raw_volume = lambda source, provider_symbol, days: raw_volume.copy()
+    fetcher._fetch_em_listing_date = lambda symbol: None
+
+    result = fetcher.fetch_cn_stock("600519", days=3)
+    assert result["profile_volume"].tolist() == [2000.0, 2000.0, 2000.0]
+    assert result["volume"].tolist() == [2000.0, 2000.0, 2000.0]
+    assert result.attrs["volume_basis"] == "corporate_action_adjusted_to_current_share_units"
+
+
+def test_qfq_share_action_path_does_not_guess_when_raw_volume_cannot_be_fetched():
+    from trading_tool.data_fetcher import DataFetcher
+
+    qfq = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03"]),
+        "open": [50.0, 50.5, 51.0],
+        "high": [51.0, 51.5, 52.0],
+        "low": [49.0, 50.0, 50.5],
+        "close": [50.5, 51.0, 51.5],
+        "volume": [1000.0, 1000.0, 2000.0],
+    })
+    qfq.attrs.update({"data_source": "tencent", "provider_symbol": "sh600519"})
+
+    fetcher = DataFetcher()
+    fetcher._fetch_tencent_qfq_kline = lambda symbol, days: qfq.copy()
+    fetcher._fetch_cn_share_actions = lambda symbol, frame: [
+        {"ex_date": "2025-01-03", "share_factor": 2.0, "source": "fixture"}
+    ]
+    fetcher._fetch_cn_raw_volume = lambda source, provider_symbol, days: None
+    fetcher._fetch_em_listing_date = lambda symbol: None
+
+    result = fetcher.fetch_cn_stock("600519", days=3)
+    assert result["profile_volume"].tolist() == [1000.0, 1000.0, 2000.0]
+    assert result.attrs["volume_basis"] == "provider_volume_action_basis_unverified"
