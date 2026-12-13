@@ -203,6 +203,7 @@ def forward_outcomes(
     horizons: Iterable[int] = (13, 26, 52),
     cost_bps_round_trip: float = 50.0,
     config: TrendConfig | None = None,
+    state_cache: dict[str, dict] | None = None,
 ) -> pd.DataFrame:
     """Create forward labels from next weekly open; no future data enters features."""
     if cost_bps_round_trip < 0:
@@ -220,7 +221,12 @@ def forward_outcomes(
         m_slice = m.loc[m.index <= cutoff]
         if len(m_slice) < max(cfg.min_monthly_bars, 13):
             continue
-        state = analyze_v2(m_slice, w.iloc[: signal_idx + 1], config=cfg)
+        state = (
+            state_cache.get(str(cutoff.date()))
+            if state_cache is not None else None
+        )
+        if state is None:
+            state = analyze_v2(m_slice, w.iloc[: signal_idx + 1], config=cfg)
         entry_idx = signal_idx + 1
         entry = float(w["open"].iloc[entry_idx])
         if entry <= 0:
