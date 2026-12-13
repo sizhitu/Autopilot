@@ -32,8 +32,8 @@ def test_quality_returns_continuous_diagnostics_without_composite_score():
 def test_volume_uses_close_to_close_direction_not_candle_body():
     bars = make_weekly()
     # Force all candle bodies green while alternating close-to-close returns.
-    bars["open"] = bars["close"] - 0.2
     bars.loc[::2, "close"] = bars.loc[::2, "close"] - 0.4
+    bars["open"] = bars["close"] - 0.2
     bars["high"] = bars[["open", "close"]].max(axis=1) + 0.5
     bars["low"] = bars[["open", "close"]].min(axis=1) - 0.5
     result = analyze_trend_quality(bars, periods=26, min_volume_observations_per_side=2)
