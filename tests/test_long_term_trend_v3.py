@@ -458,3 +458,12 @@ def test_relative_strength_returns_null_when_weekly_stock_bar_is_missing():
     benchmark = bars(np.linspace(100, 120, 20))
     result = relative_strength(stock, benchmark, periods=(3,))
     assert result["excess_return_3w"] is None
+
+
+def test_relative_strength_supports_datetimeindex_inputs():
+    stock = bars(np.linspace(20, 40, 60)).set_index("date")
+    benchmark = bars(np.linspace(100, 130, 60)).set_index("date")
+    result = relative_strength(stock, benchmark, periods=(13, 26))
+    assert result["excess_return_13w"] is not None
+    assert result["excess_return_26w"] is not None
+    assert result["benchmark_coverage"] == 1.0
