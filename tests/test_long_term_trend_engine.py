@@ -55,11 +55,12 @@ def test_walk_forward_rows_are_asof_weekly_and_never_future_dated():
 def test_future_append_does_not_change_past_snapshot():
     monthly = make_bars(48, "M")
     weekly = make_bars(180, "W-FRI")
-    snapshot = analyze(monthly.iloc[:36], weekly.iloc[:130]).to_dict()
+    cutoff = weekly.iloc[:130]
+    asof_monthly = monthly.loc[monthly["date"] <= cutoff["date"].max()]
+    snapshot = analyze(monthly, cutoff).to_dict()
+    reference = analyze(asof_monthly, cutoff).to_dict()
     extended = analyze(monthly, weekly).to_dict()
-    # Compare the snapshot to a fresh analysis of exactly the same historical cutoff.
-    repeated = analyze(monthly.iloc[:36], weekly.iloc[:130]).to_dict()
-    assert snapshot == repeated
+    assert snapshot == reference
     assert snapshot["as_of"] < extended["as_of"]
 
 
