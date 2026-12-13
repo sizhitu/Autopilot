@@ -264,7 +264,7 @@ def relative_strength(
         "date": benchmark_dates.to_numpy(),
         "benchmark_close": pd.to_numeric(benchmark["close"], errors="coerce").to_numpy(),
     }).sort_values("date")
-    aligned = pd.merge_asof(left, right, on="date", direction="backward")
+    aligned = pd.merge_asof(left, right, on="date", direction="backward", tolerance=pd.Timedelta(days=10))
     aligned = aligned.replace([np.inf, -np.inf], np.nan)
     result = {"benchmark_coverage": float(aligned["benchmark_close"].notna().mean())}
     for period in periods:
