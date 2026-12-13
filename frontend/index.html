@@ -3290,8 +3290,9 @@ function renderVolumeProfile(profile) {
     const green = [52, 183, 121], orange = [230, 142, 53];
     const rgb = green.map((c, k) => Math.round(c + (orange[k] - c) * t));
     const fill = isPoc ? '#d4af37' : 'rgb(' + rgb.join(',') + ')';
-    const opacity = 0.48 + ratio * 0.44;
-    return '<rect x="' + x0 + '" y="' + y.toFixed(2) + '" width="' + width.toFixed(2) + '" height="' + h.toFixed(2) + '" rx="1" fill="' + fill + '" opacity="' + opacity.toFixed(2) + '"/>';
+    const opacity = isPoc ? 1 : 0.48 + ratio * 0.44;
+    const outline = isPoc ? ' stroke="#fff0a6" stroke-width="1" stroke-opacity=".95"' : '';
+    return '<rect x="' + x0 + '" y="' + y.toFixed(2) + '" width="' + width.toFixed(2) + '" height="' + h.toFixed(2) + '" rx="1" fill="' + fill + '" opacity="' + opacity.toFixed(2) + '"' + outline + '/>';
   }).join('');
   const yVah = yAt(vah), yVal = yAt(val), yCurrent = yAt(current);
   const svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="筹码峰估算成交量分布图" style="width:100%;height:auto;display:block;">'
@@ -3324,15 +3325,17 @@ function renderVolumeProfile(profile) {
   }
   body.innerHTML = svg
     + '<div class="vp-legend">'
-    + '<span><i style="background:#35b779;"></i>低密度区</span>'
-    + '<span><i style="background:#e68e35;"></i>高密度区</span>'
-    + '<span><i style="background:#d4af37;"></i>POC 核心</span>'
+    + '<span><i style="background:#35b779;"></i>低密度</span>'
+    + '<span><i style="background:#e68e35;"></i>高密度</span>'
+    + '<span><i style="background:#d4af37;border:1px solid #fff0a6;"></i>POC 核心</span>'
+    + '<span><i style="width:14px;height:0;border-top:2px dashed #38bdf8;background:transparent;border-radius:0;"></i>价值区间</span>'
+    + '<span><i style="width:14px;height:0;border-top:2px solid var(--text);background:transparent;border-radius:0;"></i>现价</span>'
     + '</div>'
     + '<div style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:5px;">'
-    + '<span>POC <b style="color:var(--gold);">' + poc.toFixed(2) + '</b></span>'
-    + '<span>VAH <b>' + vah.toFixed(2) + '</b></span>'
-    + '<span>VAL <b>' + val.toFixed(2) + '</b></span>'
-    + '<span>现价 <b>' + current.toFixed(2) + '</b> · ' + position + '</span>'
+    + '<span>POC <b style="color:#d4af37;">' + poc.toFixed(2) + '</b></span>'
+    + '<span>VAH <b style="color:#38bdf8;">' + vah.toFixed(2) + '</b></span>'
+    + '<span>VAL <b style="color:#38bdf8;">' + val.toFixed(2) + '</b></span>'
+    + '<span>现价 <b style="color:var(--text);">' + current.toFixed(2) + '</b> · ' + position + '</span>'
     + '</div><div style="font-size:10px;color:var(--text-dim);margin-top:5px;">覆盖约 ' + _volumeProfileCoverage + '% 样本成交量 · ' + Number(profile.lookback || bins.length) + ' 根日线估算</div>'
     + '<div class="vp-summary"><b>结构观察：</b>' + summary + '</div>';
 }
