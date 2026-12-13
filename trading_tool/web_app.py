@@ -1722,15 +1722,18 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
     # 这段额外历史不进入主策略、均线、斐波那契或其他指标。
     profile_df = df
     if source == "live" and not stale:
+        profile_fetch_started = time.perf_counter()
         try:
             profile_candidate = await asyncio.to_thread(fetcher.fetch, req.symbol, VOLUME_PROFILE_BARS)
             if volume_profile.is_compatible_profile_history(profile_candidate, df):
                 profile_df = profile_candidate
+                _log_api_stage("quote", "volume_profile_history_fetch", profile_fetch_started,
+                               outcome="ok", rows=len(profile_candidate))
             else:
-                _log_api_stage("quote", "volume_profile_history_fetch", time.perf_counter(),
+                _log_api_stage("quote", "volume_profile_history_fetch", profile_fetch_started,
                                outcome="incompatible_or_not_longer")
         except Exception:
-            _log_api_stage("quote", "volume_profile_history_fetch", time.perf_counter(),
+            _log_api_stage("quote", "volume_profile_history_fetch", profile_fetch_started,
                            outcome="fallback_to_chart_window")
     # 实时成功时，把每日 K 线写入缓存层（供回测 / 指标分析 / 容错）
     if source == "live" and not stale and df is not None and (len(df) >= 180 or _quote_df_has_complete_ipo_history(df, req.symbol)):
