@@ -91,3 +91,18 @@ A positive-return-rate improvement is not accepted if it comes from collapsing o
 V3 advances only if it demonstrates stable incremental net-of-cost value over V2 and the MA baseline across more than one chronological holdout, with adequate opportunity coverage, improved or non-worsened downside, and robustness across symbols and market regimes. A hit-rate increase alone is insufficient.
 
 No merge, deployment, or production integration is authorized by this research protocol.
+
+
+## V2 baseline audit — 2026-12-13
+
+The frozen V2 exploratory run completed on 112 curated, currently listed symbols. Its holdout contains overlapping weekly snapshots, not independent trade episodes. At 50 bp round-trip cost, the 13-week positive-return rates were approximately 50.3% for raw ACCELERATING, 56.7% for CONTINUING, 57.9% for DECELERATING, and 59.1% for BROKEN. The 52-week BROKEN group showed approximately 79.5% positive outcomes. This is not evidence that BROKEN is a good entry: V2 labels forward returns after every state, including BROKEN, and does not simulate the exit that a trend-following system should make. It is a diagnostic that makes the distinction between outcome labels and executable strategy returns essential.
+
+The V2 raw-versus-confirmed phase tables are classification-conditioned forward distributions on the same weekly snapshots. They do not prove that the two-week confirmation rule improves realized strategy returns. Likewise, the moving-average table is a conditional cohort comparison, not a matched portfolio backtest. None of these summaries is sufficient to authorize a production change.
+
+V3 therefore prioritizes:
+1. episode-level sampling to prevent repeated weekly snapshots from dominating hit-rate statistics;
+2. a next-week-open entry and next-week-open exit simulation with explicit, predeclared exit policies;
+3. matched V2 / V3 / moving-average / buy-and-hold comparisons with identical symbol dates, capital assumptions, costs, and exposure accounting;
+4. market-data integrity tests and as-of invariance tests before adding more features.
+
+The current curated universe remains survivorship/selection biased. Until delisted securities and point-in-time universe membership are included, all results must be described as exploratory rather than generalizable market-wide evidence.
