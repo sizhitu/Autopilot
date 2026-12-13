@@ -363,3 +363,20 @@ def test_volume_profile_poc_and_price_levels_have_distinct_visual_hierarchy():
     assert "VAH ' + vah.toFixed(2)" in source
     assert "VAL ' + val.toFixed(2)" in source
     assert "现价 ' + current.toFixed(2)" in source
+
+def test_volume_profile_defaults_to_70_and_avoids_duplicate_numeric_summary():
+    html = (ROOT / "frontend/index.html").read_text(encoding="utf-8")
+    renderer = html[html.index("function renderVolumeProfile(profile)"):html.index("function updateVolumeConvergence(vc)")]
+
+    assert "let _volumeProfileCoverage = 70;" in html
+    assert "const area = profile && profile.value_areas && profile.value_areas[String(_volumeProfileCoverage)];" in renderer
+    assert "POC ' + poc.toFixed(2)" in renderer
+    assert "VAH ' + vah.toFixed(2)" in renderer
+    assert "VAL ' + val.toFixed(2)" in renderer
+    assert "现价 ' + current.toFixed(2)" in renderer
+    assert "positionText" in renderer
+    assert "结构观察 · ' + positionText" in renderer
+    assert "POC <b style=" not in renderer
+    assert "VAH <b style=" not in renderer
+    assert "VAL <b style=" not in renderer
+    assert "现价 <b style=" not in renderer
