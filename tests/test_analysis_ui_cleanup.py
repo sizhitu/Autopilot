@@ -341,11 +341,11 @@ def test_position_page_keeps_ladder_reference_but_removes_change_calculator():
 
 def test_volume_profile_legend_explains_all_visual_encodings():
     source = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").read_text(encoding="utf-8")
-    assert "'>低密度</span>'" in source
-    assert "'>高密度</span>'" in source
-    assert "'>POC 核心</span>'" in source
-    assert "'>价值区间</span>'" in source
-    assert "'>现价</span>'" in source
+    assert ">低密度</span>" in source
+    assert ">高密度</span>" in source
+    assert ">POC 核心</span>" in source
+    assert ">价值区间</span>" in source
+    assert ">现价</span>" in source
 
 
 def test_volume_profile_poc_and_price_levels_have_distinct_visual_hierarchy():
