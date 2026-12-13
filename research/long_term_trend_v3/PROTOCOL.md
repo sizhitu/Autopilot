@@ -54,6 +54,9 @@ Evaluate market and sector trend context as explanatory stratification first, no
 
 ## Feature definitions and safeguards
 
+- Weekly close-to-close features accept only 5–9 calendar-day bar intervals (including normal holiday weeks). A longer gap is missing weekly data, not a single multi-week return; the affected return is excluded and minimum-observation requirements apply.
+- Pullback and true-range features require internally consistent positive OHLC bars (low <= close <= high). Malformed bars fail closed rather than contributing partial ranges or false swing highs.
+- Relative-strength lookbacks require complete weekly stock-bar cadence over the requested horizon; benchmark observations are backward-aligned and stale/future benchmark bars are not used.
 - All features use completed weekly/monthly bars only; entry/outcome begins no earlier than the next weekly open.
 - Use adjusted OHLCV consistently; document vendor adjustment policy and missing data.
 - Normalize drawdown and weekly range by trailing volatility where appropriate; also report raw percentage drawdown for interpretability.
@@ -106,3 +109,11 @@ V3 therefore prioritizes:
 4. market-data integrity tests and as-of invariance tests before adding more features.
 
 The current curated universe remains survivorship/selection biased. Until delisted securities and point-in-time universe membership are included, all results must be described as exploratory rather than generalizable market-wide evidence.
+
+
+## V3 implementation status — 2026-12-13
+
+- Implemented feature calculations: weekly trend persistence, pullback quality/range expansion, close-to-close volume participation, and SPY-relative 13/26/52-week returns.
+- Implemented descriptive feature analysis: training-only quantile cut points, frozen application to validation/holdout, per-bin outcome summaries, and paired Q5-versus-Q1 symbol-cluster comparisons.
+- This is a univariate descriptive association study, not yet a fitted predictive model, grouped multifeature ablation, calibrated probability model, or executable strategy simulation. No feature-level predictive lift has yet been established.
+- Weekly cadence and OHLC integrity checks are fail-closed. Missing weekly bars do not count as ordinary one-week returns; malformed OHLC bars do not produce valid pullback or true-range values.
