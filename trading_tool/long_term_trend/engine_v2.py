@@ -96,9 +96,15 @@ def analyze_v2(
         and r3 / 3.0 > r6 / 6.0
         and der13 is not None and der26 is not None and der13 >= der26
     )
-    structural_break = ms["state"] == "BROKEN" or ws["state"] == "BROKEN"
-    if structural_break:
+    # Monthly structure owns the long-term invalidation decision. A weekly
+    # break is a deterioration warning, not by itself proof that the monthly
+    # trend has failed.
+    monthly_break = ms["state"] == "BROKEN"
+    weekly_damage = ws["state"] == "BROKEN"
+    if monthly_break:
         phase = "BROKEN"
+    elif weekly_damage and r12 is not None and r12 > 0:
+        phase = "DECELERATING"
     elif positive_long and weekly_positive and short_acceleration:
         phase = "ACCELERATING"
     elif positive_long and weekly_positive:
@@ -128,6 +134,8 @@ def analyze_v2(
     if volume_ratio is not None:
         evidence.append(f"上涨/下跌周成交量比 {volume_ratio:.2f}")
     evidence.append(f"月线/周线结构 {ms['state']}/{ws['state']}")
+    if weekly_damage and not monthly_break:
+        evidence.append("周线结构受损，月线未确认破坏；按长期趋势衰减处理")
 
     return {
         "as_of": str(w.index[-1].date()),
