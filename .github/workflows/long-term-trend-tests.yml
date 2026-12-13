@@ -17,6 +17,9 @@ on:
       - "trading_tool/long_term_trend/**"
       - "tests/test_long_term_trend_engine.py"
       - "tests/test_long_term_trend_quality.py"
+      - "research/long_term_trend_v3/validate_quality_universe.py"
+      - "research/long_term_trend/universe.csv"
+      - "research/long_term_trend/collect_case_study_data.py"
       - ".github/workflows/long-term-trend-tests.yml"
 
 jobs:
