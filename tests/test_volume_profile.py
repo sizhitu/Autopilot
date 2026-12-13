@@ -234,3 +234,51 @@ def test_yahoo_cash_dividend_event_does_not_change_historical_volume():
     frame = _parse_yahoo_chart_frame(payload)
     assert frame["volume"].tolist() == [1000.0, 1200.0]
     assert frame.attrs["split_adjustments_applied"] == 0
+
+
+def test_eastmoney_share_actions_adjust_volume_but_not_cash_dividends():
+    from trading_tool.data_fetcher import DataFetcher
+
+    bars = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03"]),
+        "open": [10.0, 10.0, 10.0],
+        "high": [11.0, 11.0, 11.0],
+        "low": [9.0, 9.0, 9.0],
+        "close": [10.0, 10.0, 10.0],
+        "volume": [1000.0, 1500.0, 2000.0],
+    })
+    actions = [
+        {
+            "EX_DIVIDEND_DATE": "2025-01-02",
+            "BONUS_IT_RATIO": 10.0,
+            "ASSIGN_PROGRESS": "实施分配",
+        },
+        {
+            "EX_DIVIDEND_DATE": "2025-01-03",
+            "BONUS_IT_RATIO": 0.0,
+            "BONUS_RATIO": 0.0,
+            "IT_RATIO": 0.0,
+            "PRETAX_BONUS_RMB": 2.0,
+            "ASSIGN_PROGRESS": "实施分配",
+        },
+    ]
+    adjusted = DataFetcher._adjust_cn_volume_for_share_actions(bars, actions)
+    assert adjusted["volume"].tolist() == [2000.0, 1500.0, 2000.0]
+    assert adjusted.attrs["volume_basis"] == "share_adjusted_by_eastmoney_corporate_actions"
+    assert adjusted.attrs["corporate_action_adjustments_applied"] == 1
+
+
+def test_eastmoney_share_action_adjustments_compound_across_multiple_ex_dates():
+    from trading_tool.data_fetcher import DataFetcher
+
+    bars = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03"]),
+        "volume": [100.0, 100.0, 100.0],
+    })
+    actions = [
+        {"EX_DIVIDEND_DATE": "2025-01-02", "BONUS_IT_RATIO": 10.0},
+        {"EX_DIVIDEND_DATE": "2025-01-03", "BONUS_IT_RATIO": 5.0},
+    ]
+    adjusted = DataFetcher._adjust_cn_volume_for_share_actions(bars, actions)
+    assert np.allclose(adjusted["volume"].to_numpy(), [300.0, 150.0, 100.0])
+    assert adjusted.attrs["corporate_action_adjustments_applied"] == 2
