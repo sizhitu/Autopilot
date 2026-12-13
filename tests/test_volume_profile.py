@@ -481,3 +481,26 @@ def test_cn_fund_share_action_lookup_uses_complete_yearly_split_list():
     assert len(events) == 1
     assert np.isclose(events[0]["share_factor"], 2.0)
     assert fetcher.session.calls[0][1]["params"]["page"] == "-1"
+
+
+def test_cn_fund_split_parser_accepts_a_valid_empty_year():
+    from trading_tool.data_fetcher import _parse_cn_fund_split_events
+
+    assert _parse_cn_fund_split_events("var jjcf = [];var jjcf_jjgs = 0;", "159880") == []
+
+
+def test_verified_no_action_window_does_not_apply_price_or_volume_guess():
+    from trading_tool.data_fetcher import DataFetcher
+
+    frame = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03"]),
+        "open": [100.0, 101.0, 102.0],
+        "high": [101.0, 102.0, 103.0],
+        "low": [99.0, 100.0, 101.0],
+        "close": [100.5, 101.5, 102.5],
+        "volume": [1000.0, 1200.0, 1300.0],
+    })
+    adjusted = DataFetcher._adjust_cn_splits(frame, share_actions=[])
+    pd.testing.assert_series_equal(adjusted["close"], frame["close"])
+    assert adjusted["profile_volume"].tolist() == frame["volume"].tolist()
+    assert adjusted.attrs["price_basis"] == "raw_no_share_action_in_window"
