@@ -139,3 +139,38 @@ def test_symbol_cluster_bootstrap_is_deterministic_and_uses_symbol_means():
     assert high1 == high2
     assert low1 <= np.mean([0.10, 0.20, -0.05]) <= high1
     assert _symbol_cluster_interval([0.1], n_boot=500, seed=7) == (None, None)
+
+
+def test_forward_outcomes_preserve_raw_and_confirmed_phase_separately():
+    monthly = make_bars(72, "M")
+    weekly = make_bars(300, "W-FRI")
+    states = walk_forward_states(monthly, weekly, confirm_weeks=2)
+    cache = {row["as_of"]: row for row in states.to_dict(orient="records")}
+    first_date = next(iter(cache))
+    cache[first_date] = {**cache[first_date], "confirmed_phase": "RANGE"}
+    outcomes = forward_outcomes(
+        monthly, weekly, horizons=(13,), cost_bps_round_trip=0,
+        state_cache=cache,
+    )
+    first = outcomes.loc[outcomes["signal_date"] == first_date].iloc[0]
+    assert first["raw_phase"] == first["phase"]
+    assert first["confirmed_phase"] == "RANGE"
+    assert first["raw_phase"] != first["confirmed_phase"]
+
+
+def test_confirmation_transition_diagnostics_measure_lag_and_immediate_break():
+    from research.long_term_trend_v2.evaluate_v2 import _confirmation_transition_diagnostics
+
+    states = pd.DataFrame({
+        "as_of": ["2020-01-03", "2020-01-10", "2020-01-17", "2020-01-24"],
+        "raw_phase": ["RANGE", "CONTINUING", "CONTINUING", "BROKEN"],
+        "confirmed_phase": ["RANGE", "RANGE", "CONTINUING", "BROKEN"],
+    })
+    result = _confirmation_transition_diagnostics(states, "AAA")
+    continuing = result.loc[result["to_phase"] == "CONTINUING"].iloc[0]
+    broken = result.loc[result["to_phase"] == "BROKEN"].iloc[0]
+    assert continuing["raw_first_seen_date"] == "2020-01-10"
+    assert continuing["confirmed_date"] == "2020-01-17"
+    assert continuing["confirmation_lag_weeks"] == 1.0
+    assert bool(broken["immediate_break"])
+    assert broken["confirmation_lag_weeks"] == 0.0
