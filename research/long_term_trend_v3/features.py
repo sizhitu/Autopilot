@@ -80,7 +80,7 @@ def pullback_quality(weekly: pd.DataFrame, periods: int = 26, atr_periods: int =
     window = bars.tail(periods)
     highs = pd.to_numeric(window["high"], errors="coerce").to_numpy(dtype=float)
     valid_highs = np.flatnonzero(np.isfinite(highs))
-    close_values = pd.to_numeric(window["close"], errors="coerce").to_numpy(dtype=float)
+    close_values = pd.to_numeric(window["close"], errors="coerce").to_numpy(dtype=float, copy=True)
     close_values[close_values <= 0] = np.nan
     low_values = pd.to_numeric(window["low"], errors="coerce").to_numpy(dtype=float)
     if not len(valid_highs) or not np.isfinite(close_values[-1]):
