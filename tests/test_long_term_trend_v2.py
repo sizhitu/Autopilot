@@ -78,3 +78,19 @@ def test_forward_summary_reports_distribution_not_probability_calibration():
     assert cont["events"] == 2
     assert cont["symbols"] == 2
     assert cont["positive_net_rate"] == 0.5
+
+
+
+def test_weekly_structure_damage_does_not_override_intact_monthly_trend(monkeypatch):
+    import trading_tool.long_term_trend.engine_v2 as engine_v2
+
+    monthly = make_bars(60, "M")
+    weekly = make_bars(260, "W-FRI")
+
+    def fake_structure(frame, config):
+        return {"state": "BROKEN" if len(frame) > 100 else "BULLISH"}
+
+    monkeypatch.setattr(engine_v2, "_structure", fake_structure)
+    result = engine_v2.analyze_v2(monthly, weekly)
+    assert result["phase"] == "DECELERATING"
+    assert "月线未确认破坏" in " ".join(result["evidence"])
