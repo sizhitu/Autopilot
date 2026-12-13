@@ -8,13 +8,17 @@ import pandas as pd
 def _ordered_bars(weekly: pd.DataFrame) -> pd.DataFrame:
     frame = weekly.copy()
     if "date" in frame.columns:
-        frame["date"] = pd.to_datetime(frame["date"])
+        frame["date"] = pd.to_datetime(frame["date"], errors="coerce")
+        if frame["date"].isna().any():
+            raise ValueError("weekly bars contain invalid dates")
         frame = frame.sort_values("date")
         if frame["date"].duplicated().any():
             raise ValueError("weekly bars contain duplicate dates")
     elif not isinstance(frame.index, pd.DatetimeIndex):
         raise ValueError("weekly bars require a date column or DatetimeIndex")
     else:
+        if frame.index.hasnans:
+            raise ValueError("weekly bars contain invalid dates")
         frame = frame.sort_index()
         if frame.index.has_duplicates:
             raise ValueError("weekly bars contain duplicate dates")
