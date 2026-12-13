@@ -1295,7 +1295,7 @@ class DataFetcher:
                                 "https://fund.eastmoney.com/Data/funddataIndex_Interface.aspx",
                                 params={
                                     "dt": "9", "page": "1", "rank": "FSRQ",
-                                    "sort": "desc", "gs": "", "ftype": "", "year": str(year),
+                                    "sort": "desc", "gs": "", "ftype": "", "year": str(year), "page": "-1",
                                 },
                                 timeout=5,
                                 headers={"User-Agent": _rotate_ua(), "Referer": "https://fund.eastmoney.com/"},
@@ -1396,12 +1396,11 @@ class DataFetcher:
         tol: float = 0.08,
         share_actions=None,
     ) -> pd.DataFrame:
+        """
+        未复权序列优先按已实施公司行为调整；公司行为源不可用时才用价格缺口估算。
+        """
         if share_actions is not None:
             return _apply_cn_share_action_adjustments(df, share_actions, adjust_prices=True)
-        """
-        未复权序列简易前复权：从最新往前扫，相邻收盘比接近 1/2、1/3、2、3 时
-        缩放更早 OHLC；最新价保持真实市价。用于新浪兜底时消除 ETF 拆分假涨跌。
-        """
         if df is None or len(df) < 2:
             return df
         out = df.copy()
