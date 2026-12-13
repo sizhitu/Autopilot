@@ -3331,18 +3331,23 @@ function renderVolumeProfile(profile) {
     + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.max(10, Math.min(H - 2, yPoc - 3)).toFixed(2) + '" fill="#f1c40f" font-size="8.5" font-weight="700" stroke="#101820" stroke-width="2.5" paint-order="stroke">POC ' + poc.toFixed(2) + '</text>'
     + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.max(10, Math.min(H - 2, yCurrent - 3)).toFixed(2) + '" fill="#35c995" font-size="8.5" font-weight="700" stroke="#101820" stroke-width="2.5" paint-order="stroke">现价 ' + current.toFixed(2) + '</text>'
     + '</svg>';
-  const position = profile.current_position_label || '位置未知';
   const binWidth = (maxP - minP) / bins.length;
+  let positionText = '';
   let summary = '';
   if (current > vah) {
+    positionText = '高于核心价值区';
     summary = '现价已高于主要成交密集区，处于相对低密度位置。可留意价格回落至密集区上沿时是否获得支撑；不要仅因价格走高就急于追入。';
   } else if (current < val) {
+    positionText = '低于核心价值区';
     summary = '现价低于主要成交密集区，处于相对低密度位置。可观察价格能否重新回到密集区下沿上方；未能收复前，不宜仅因价格较低就判断已经企稳。';
   } else if (Math.abs(current - poc) <= binWidth * 1.5) {
+    positionText = '接近成交重心';
     summary = '现价靠近历史成交最集中的价位，买卖双方可能反复博弈。建议等待价格明确离开这一区域，再观察方向是否得到确认。';
   } else if (current > poc) {
+    positionText = '核心区内 · 重心上方';
     summary = '现价处于主要成交密集区内，且高于成交最集中的价位。可关注回落至成交重心附近时是否有支撑，以及向上突破密集区上沿后能否站稳。';
   } else {
+    positionText = '核心区内 · 重心下方';
     summary = '现价处于主要成交密集区内，但低于成交最集中的价位。可关注价格能否重新站上成交重心；成交密集不等于一定有支撑。';
   }
   body.innerHTML = svg
@@ -3355,13 +3360,8 @@ function renderVolumeProfile(profile) {
     + '<span><i style="width:14px;height:0;border-top:2px solid #f1c40f;background:transparent;border-radius:0;"></i>POC</span>'
     + '<span><i style="width:14px;height:0;border-top:2px solid #35c995;background:transparent;border-radius:0;"></i>现价</span>'
     + '</div>'
-    + '<div style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:5px;">'
-    + '<span>POC <b style="color:#d4af37;">' + poc.toFixed(2) + '</b></span>'
-    + '<span>VAH <b style="color:#38bdf8;">' + vah.toFixed(2) + '</b></span>'
-    + '<span>VAL <b style="color:#38bdf8;">' + val.toFixed(2) + '</b></span>'
-    + '<span>现价 <b style="color:var(--text);">' + current.toFixed(2) + '</b> · ' + position + '</span>'
-    + '</div><div style="font-size:10px;color:var(--text-dim);margin-top:5px;">覆盖约 ' + _volumeProfileCoverage + '% 样本成交量 · ' + Number(profile.lookback || bins.length) + ' 根日线估算</div>'
-    + '<div class="vp-summary"><b>结构观察：</b>' + summary + '</div>'
+    + '<div style="font-size:10px;color:var(--text-dim);margin-top:5px;">覆盖约 ' + _volumeProfileCoverage + '% 样本成交量 · ' + Number(profile.lookback || bins.length) + ' 根日线估算</div>'
+    + '<div class="vp-summary"><b>结构观察 · ' + positionText + '：</b>' + summary + '</div>'
 
 }
 function updateVolumeConvergence(vc) {
