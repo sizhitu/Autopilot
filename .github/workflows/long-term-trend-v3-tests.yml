@@ -56,6 +56,10 @@ jobs:
         env:
           PYTHONPATH: .
         run: python research/long_term_trend_v3/feature_ablation.py
+      - name: Run grouped train-only V3 predictive ablation
+        env:
+          PYTHONPATH: .
+        run: python research/long_term_trend_v3/grouped_ablation.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
