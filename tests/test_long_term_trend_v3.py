@@ -130,3 +130,16 @@ def test_features_are_prefix_invariant_and_do_not_use_future_bars():
     prefix_pullback = pullback_quality(prefix, periods=5, atr_periods=5)
     full_prefix_pullback = pullback_quality(full.iloc[:7], periods=5, atr_periods=5)
     assert prefix_pullback == full_prefix_pullback
+
+
+
+def test_features_fail_closed_on_non_finite_market_data():
+    frame = bars([10, 11, 12, 13, 14, 15])
+    frame.loc[:, "high"] = np.nan
+    frame.loc[:, "low"] = np.nan
+    frame.loc[:, "close"] = np.nan
+    pullback = pullback_quality(frame, periods=5, atr_periods=5)
+    persistence = trend_persistence(frame, periods=5)
+    assert pullback["drawdown_from_trailing_high"] is None
+    assert pullback["range_to_median_range"] is None
+    assert persistence["positive_week_share"] is None
