@@ -261,6 +261,11 @@ def test_eastmoney_share_actions_adjust_volume_but_not_cash_dividends():
             "PRETAX_BONUS_RMB": 2.0,
             "ASSIGN_PROGRESS": "实施分配",
         },
+        {
+            "EX_DIVIDEND_DATE": "2025-01-03",
+            "BONUS_IT_RATIO": 20.0,
+            "ASSIGN_PROGRESS": "取消分配",
+        },
     ]
     adjusted = DataFetcher._adjust_cn_volume_for_share_actions(bars, actions)
     assert adjusted["volume"].tolist() == [2000.0, 1500.0, 2000.0]
