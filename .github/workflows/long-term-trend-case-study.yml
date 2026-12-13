@@ -21,7 +21,7 @@ jobs:
       - run: python -m pip install --upgrade pip
       - run: python -m pip install "numpy>=1.26" "pandas>=2.1" "requests>=2.28"
       - name: Collect current-watchlist and benchmark case studies
-        run: python research/long_term_trend/collect_case_study_data.py --days 3500
+        run: python research/long_term_trend/collect_case_study_data.py --days 2500
       - name: Evaluate weekly/monthly trend hypotheses
         env:
           PYTHONPATH: .
