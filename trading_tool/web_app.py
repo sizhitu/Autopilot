@@ -433,7 +433,7 @@ def _quote_payload_has_current_volume_convergence(payload: dict) -> bool:
         }
         if not isinstance(profile, dict) or not profile_required.issubset(profile):
             return False
-        if profile.get("algorithm_version") != "2.3.0":
+        if profile.get("algorithm_version") != "2.4.0":
             return False
         # Reject cached payloads whose profile was built from the retired 500-bar
         # extension; profile and chart must describe the same recent-bar window.

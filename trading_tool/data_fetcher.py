@@ -248,6 +248,161 @@ _LISTING_DATE_CACHE = {}
 _LISTING_DATE_CACHE_TTL = 24 * 3600
 _LISTING_DATE_NEGATIVE_TTL = 3600
 
+# A股公司行为缓存：公司送股/转增按代码缓存；基金份额拆分按年份缓存。
+_CN_SHARE_ACTION_CACHE = {}
+_CN_FUND_SPLIT_CACHE = {}
+_CN_SHARE_ACTION_CACHE_TTL = 24 * 3600
+_CN_SHARE_ACTION_NEGATIVE_TTL = 15 * 60
+_CN_FUND_SPLIT_CACHE_TTL = 24 * 3600
+
+
+def _safe_action_number(value):
+    try:
+        if value is None or value == "":
+            return None
+        number = float(value)
+        return number if np.isfinite(number) else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _parse_cn_share_action_events(rows):
+    """Parse implemented A-share bonus/transfer events; ratios are per 10 old shares."""
+    selected = {}
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        raw_date = row.get("EX_DIVIDEND_DATE")
+        event_date = pd.to_datetime(raw_date, errors="coerce")
+        if pd.isna(event_date):
+            continue
+        status = str(row.get("ASSIGN_PROGRESS") or "").strip()
+        if any(token in status for token in ("未实施", "不实施", "停止实施", "终止", "取消")):
+            continue
+        if status and "实施" not in status:
+            continue
+
+        bonus = _safe_action_number(row.get("BONUS_RATIO"))
+        transfer = _safe_action_number(row.get("IT_RATIO"))
+        combined_ratio = _safe_action_number(row.get("BONUS_IT_RATIO"))
+        separate_ratio = (bonus or 0.0) + (transfer or 0.0)
+        if bonus is not None and transfer is not None and separate_ratio > 0:
+            total_ratio = separate_ratio
+        elif combined_ratio is not None:
+            total_ratio = combined_ratio
+        else:
+            total_ratio = separate_ratio
+        if total_ratio is None or total_ratio <= 0:
+            continue
+        factor = 1.0 + total_ratio / 10.0
+        if not np.isfinite(factor) or factor <= 0 or factor > 20:
+            continue
+
+        date_key = event_date.strftime("%Y-%m-%d")
+        notice = str(row.get("NOTICE_DATE") or row.get("PLAN_NOTICE_DATE") or "")
+        candidate = {
+            "ex_date": date_key,
+            "share_factor": float(factor),
+            "source": "eastmoney_sharebonus",
+            "notice_date": notice,
+        }
+        previous = selected.get(date_key)
+        if previous is None or notice >= previous.get("notice_date", ""):
+            selected[date_key] = candidate
+
+    return [
+        {key: value for key, value in event.items() if key != "notice_date"}
+        for _, event in sorted(selected.items())
+    ]
+
+
+def _parse_cn_fund_split_events(response_text, fund_code):
+    """Parse Eastmoney fund split rows; split ratio is the new/old unit multiplier."""
+    text = str(response_text or "")
+    start = text.find("[[")
+    if start < 0:
+        if "var jjcf" in text and "[]" in text:
+            return []
+        raise ValueError("基金拆分接口未返回可识别的数据")
+    end = text.find(";var jjcf_jjgs", start)
+    if end < 0:
+        end = text.find(";", start)
+    if end < 0:
+        end = len(text)
+    rows = json.loads(text[start:end].strip())
+    code = str(fund_code).strip().zfill(6)
+    selected = {}
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, (list, tuple)) or len(row) < 5:
+            continue
+        if str(row[0]).strip().zfill(6) != code:
+            continue
+        event_date = pd.to_datetime(row[2], errors="coerce")
+        factor = _safe_action_number(row[4])
+        split_type = str(row[3] or "").strip()
+        if pd.isna(event_date) or factor is None or factor <= 0:
+            continue
+        if split_type and not any(token in split_type for token in ("分拆", "折算")):
+            continue
+        date_key = event_date.strftime("%Y-%m-%d")
+        selected[date_key] = {
+            "ex_date": date_key,
+            "share_factor": float(factor),
+            "source": "eastmoney_fund_split",
+        }
+    return [selected[key] for key in sorted(selected)]
+
+
+def _apply_cn_share_action_adjustments(frame, events, adjust_prices=False):
+    """Normalize pre-event volume into post-event share units without changing strategy volume."""
+    if frame is None or not isinstance(frame, pd.DataFrame) or frame.empty:
+        return frame
+    if "date" not in frame.columns or "volume" not in frame.columns:
+        return frame
+    out = frame.copy()
+    dates = pd.to_datetime(out["date"], errors="coerce")
+    volume_column = "profile_volume" if "profile_volume" in out.columns else "volume"
+    profile_volume = pd.to_numeric(out[volume_column], errors="coerce").fillna(0.0).astype(float).copy()
+    applied = 0
+    for event in events or []:
+        event_date = pd.to_datetime(event.get("ex_date"), errors="coerce")
+        factor = _safe_action_number(event.get("share_factor"))
+        if pd.isna(event_date) or factor is None or factor <= 0 or np.isclose(factor, 1.0):
+            continue
+        before_event = dates < event_date
+        if not bool(before_event.any()):
+            continue
+        profile_volume.loc[before_event] *= factor
+        if adjust_prices:
+            for column in ("open", "high", "low", "close"):
+                if column in out.columns:
+                    out.loc[before_event, column] = (
+                        pd.to_numeric(out.loc[before_event, column], errors="coerce") / factor
+                    )
+        applied += 1
+
+    out["profile_volume"] = profile_volume
+    attrs = dict(getattr(frame, "attrs", {}) or {})
+    attrs["volume_basis"] = (
+        "corporate_action_adjusted_to_current_share_units"
+        if applied else "provider_volume_no_share_action_in_window"
+    )
+    attrs["share_action_source"] = (
+        ",".join(sorted({str(e.get("source") or "unknown") for e in (events or [])}))
+        if applied else "eastmoney_no_applicable_share_actions"
+    )
+    attrs["share_action_count"] = int(applied)
+    if adjust_prices:
+        attrs["price_basis"] = (
+            "corporate_action_adjusted_share_units"
+            if applied else "raw_no_share_action_in_window"
+        )
+        attrs["data_source"] = attrs.get("data_source") or (
+            "sina_corporate_action_adjusted" if applied else "sina_raw_no_action_in_window"
+        )
+    out.attrs.update(attrs)
+    return out
+
 
 def _kline_cache_prune(now=None):
     now = now if now is not None else time.time()
@@ -1024,6 +1179,7 @@ class DataFetcher:
             "price_basis": "qfq_vendor",
             "volume_basis": "provider_reported_volume_basis_unverified",
             "data_source": "eastmoney",
+            "provider_symbol": sina_symbol,
         })
         if len(df) > days:
             df = df.tail(days).reset_index(drop=True)
@@ -1118,17 +1274,225 @@ class DataFetcher:
             "price_basis": "qfq_vendor",
             "volume_basis": "provider_reported_volume_basis_unverified",
             "data_source": "tencent",
+            "provider_symbol": code,
         })
         if len(out) > days:
             out = out.tail(days).reset_index(drop=True)
         return out
 
+    def _fetch_cn_raw_volume(self, data_source: str, provider_symbol: str, days: int):
+        """Fetch unadjusted same-provider volume so share actions are never applied twice."""
+        try:
+            if not provider_symbol:
+                return None
+            need = min(max(int(days) + 40, 50), 800)
+            rows = []
+            if data_source == "tencent":
+                response = self.session.get(
+                    "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get",
+                    params={"param": f"{provider_symbol},day,,,{need},"},
+                    timeout=3,
+                    headers={"User-Agent": _rotate_ua(), "Referer": "https://finance.qq.com/"},
+                )
+                if response.status_code != 200:
+                    return None
+                body = response.text.strip()
+                if body and body[0] not in "{[" and "=" in body[:24]:
+                    body = body.split("=", 1)[1]
+                payload = json.loads(body)
+                node = ((payload.get("data") or {}).get(provider_symbol) or {})
+                raw_rows = node.get("day") or []
+                for row in raw_rows:
+                    if not row or len(row) < 6:
+                        continue
+                    try:
+                        rows.append({
+                            "date": pd.to_datetime(str(row[0])[:10]),
+                            "volume": float(row[5]),
+                        })
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+            elif data_source == "eastmoney":
+                prefix, code = provider_symbol[:2], provider_symbol[2:]
+                market_id = "1" if prefix == "sh" else "0"
+                response = self.session.get(
+                    "https://push2his.eastmoney.com/api/qt/stock/kline/get",
+                    params={
+                        "secid": f"{market_id}.{code}",
+                        "fields1": "f1,f2,f3,f4,f5,f6",
+                        "fields2": "f51,f52,f53,f54,f55,f56",
+                        "klt": "101",
+                        "fqt": "0",
+                        "end": "20500101",
+                        "lmt": str(need),
+                    },
+                    timeout=3,
+                    headers={"User-Agent": _rotate_ua(), "Referer": "https://quote.eastmoney.com/"},
+                )
+                if response.status_code != 200:
+                    return None
+                payload = response.json() or {}
+                raw_rows = ((payload.get("data") or {}).get("klines") or [])
+                for row in raw_rows:
+                    parts = row.split(",") if isinstance(row, str) else row
+                    if len(parts) < 6:
+                        continue
+                    try:
+                        rows.append({
+                            "date": pd.to_datetime(str(parts[0])[:10]),
+                            "volume": float(parts[5]),
+                        })
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+            if not rows:
+                return None
+            raw = pd.DataFrame(rows).drop_duplicates(subset=["date"], keep="last")
+            return raw.sort_values("date").reset_index(drop=True)
+        except Exception:
+            return None
+
+    def _fetch_cn_share_actions(self, symbol: str, frame: pd.DataFrame):
+        """Fetch implemented stock bonus/transfer or fund split events for the visible history."""
+        global _CN_SHARE_ACTION_CACHE, _CN_FUND_SPLIT_CACHE
+        try:
+            normalized = self._normalize_cn_symbol(symbol)
+            code = normalized[2:]
+            dates = pd.to_datetime(frame["date"], errors="coerce").dropna()
+            if not code or dates.empty:
+                return None
+            first_date = dates.min()
+            last_date = dates.max()
+            is_fund = code.startswith(("15", "16", "50", "51", "56", "58"))
+            if is_fund:
+                events = []
+                for year in range(int(first_date.year), int(last_date.year) + 1):
+                    cached = _CN_FUND_SPLIT_CACHE.get(year)
+                    now = time.time()
+                    cached_ttl = (
+                        _CN_SHARE_ACTION_NEGATIVE_TTL
+                        if cached and cached[1] is None else _CN_FUND_SPLIT_CACHE_TTL
+                    )
+                    if cached and now - cached[0] < cached_ttl:
+                        year_rows = cached[1]
+                    else:
+                        try:
+                            response = self.session.get(
+                                "https://fund.eastmoney.com/Data/funddataIndex_Interface.aspx",
+                                params={
+                                    "dt": "9", "page": "-1", "rank": "FSRQ",
+                                    "sort": "desc", "gs": "", "ftype": "", "year": str(year),
+                                },
+                                timeout=3,
+                                headers={"User-Agent": _rotate_ua(), "Referer": "https://fund.eastmoney.com/"},
+                            )
+                            if response.status_code != 200:
+                                raise ValueError(f"基金拆分接口 HTTP {response.status_code}")
+                            # Parse all rows once; cache the raw decoded records by year.
+                            body = response.text or ""
+                            start = body.find("[[")
+                            if start < 0:
+                                if "var jjcf" in body and "[]" in body:
+                                    year_rows = []
+                                    _CN_FUND_SPLIT_CACHE[year] = (now, year_rows)
+                                    continue
+                                raise ValueError("基金拆分接口响应格式异常")
+                            end = body.find(";var jjcf_jjgs", start)
+                            if end < 0:
+                                end = body.find(";", start)
+                            if end < 0:
+                                end = len(body)
+                            year_rows = json.loads(body[start:end].strip())
+                            _CN_FUND_SPLIT_CACHE[year] = (now, year_rows)
+                        except Exception:
+                            _CN_FUND_SPLIT_CACHE[year] = (now, None)
+                            return None
+                    if year_rows is None:
+                        return None
+                    for row in year_rows:
+                        if not isinstance(row, (list, tuple)) or len(row) < 5:
+                            continue
+                        if str(row[0]).strip().zfill(6) != code:
+                            continue
+                        event_date = pd.to_datetime(row[2], errors="coerce")
+                        factor = _safe_action_number(row[4])
+                        split_type = str(row[3] or "").strip()
+                        if pd.isna(event_date) or factor is None or factor <= 0:
+                            continue
+                        if split_type and not any(token in split_type for token in ("分拆", "折算")):
+                            continue
+                        events.append({
+                            "ex_date": event_date.strftime("%Y-%m-%d"),
+                            "share_factor": float(factor),
+                            "source": "eastmoney_fund_split",
+                        })
+                unique = {event["ex_date"]: event for event in events}
+                return [
+                    unique[key] for key in sorted(unique)
+                    if first_date < pd.Timestamp(key) <= last_date
+                ]
+
+            cached = _CN_SHARE_ACTION_CACHE.get(code)
+            now = time.time()
+            if cached:
+                ttl = _CN_SHARE_ACTION_CACHE_TTL if cached[1] is not None else _CN_SHARE_ACTION_NEGATIVE_TTL
+                if now - cached[0] < ttl:
+                    if cached[1] is None:
+                        return None
+                    all_events = cached[1]
+                else:
+                    all_events = None
+            else:
+                all_events = None
+            if all_events is None:
+                response = self.session.get(
+                    "https://datacenter-web.eastmoney.com/api/data/v1/get",
+                    params={
+                        "reportName": "RPT_SHAREBONUS_DET",
+                        "columns": "ALL",
+                        "filter": f'(SECURITY_CODE="{code}")',
+                        "pageSize": 500,
+                        "pageNumber": 1,
+                        "sortColumns": "EX_DIVIDEND_DATE",
+                        "sortTypes": -1,
+                        "source": "WEB",
+                        "client": "WEB",
+                    },
+                    timeout=3,
+                    headers={"User-Agent": _rotate_ua(), "Referer": "https://data.eastmoney.com/"},
+                )
+                if response.status_code != 200:
+                    raise ValueError(f"公司行为接口 HTTP {response.status_code}")
+                payload = response.json() or {}
+                result = payload.get("result")
+                if not isinstance(result, dict):
+                    raise ValueError("公司行为接口响应缺少 result")
+                data_rows = result.get("data") or []
+                if not isinstance(data_rows, list):
+                    raise ValueError("公司行为接口 result.data 格式异常")
+                all_events = _parse_cn_share_action_events(data_rows)
+                _CN_SHARE_ACTION_CACHE[code] = (now, all_events)
+            return [
+                event for event in all_events
+                if first_date < pd.Timestamp(event["ex_date"]) <= last_date
+            ]
+        except Exception:
+            try:
+                _CN_SHARE_ACTION_CACHE[code] = (time.time(), None)
+            except Exception:
+                pass
+            return None
+
     @staticmethod
-    def _adjust_cn_splits(df: pd.DataFrame, tol: float = 0.08) -> pd.DataFrame:
+    def _adjust_cn_splits(
+        df: pd.DataFrame,
+        tol: float = 0.08,
+        share_actions=None,
+    ) -> pd.DataFrame:
         """
-        未复权序列简易前复权：从最新往前扫，相邻收盘比接近 1/2、1/3、2、3 时
-        缩放更早 OHLC；最新价保持真实市价。用于新浪兜底时消除 ETF 拆分假涨跌。
+        未复权序列优先按已实施公司行为调整；公司行为源不可用时才用价格缺口估算。
         """
+        if share_actions is not None:
+            return _apply_cn_share_action_adjustments(df, share_actions, adjust_prices=True)
         if df is None or len(df) < 2:
             return df
         out = df.copy()
@@ -1224,6 +1588,7 @@ class DataFetcher:
         """
         sina_symbol = self._normalize_cn_symbol(symbol)
         out = pd.DataFrame()
+        used_sina_fallback = False
 
         # 1) 腾讯前复权（海外机房优先，避免先等东财超时）
         for sym in (sina_symbol, self._swap_exchange(sina_symbol)):
@@ -1252,10 +1617,69 @@ class DataFetcher:
                 if alt != sina_symbol:
                     out = self._fetch_sina_kline(alt, days)
             if len(out) > 0:
-                out = self._adjust_cn_splits(out)
+                used_sina_fallback = True
 
         if len(out) == 0:
             raise ValueError("腾讯/东方财富/新浪均未返回数据，请检查股票代码")
+
+        share_actions = self._fetch_cn_share_actions(symbol, out)
+        if used_sina_fallback:
+            # Sina is unadjusted: use dated, implemented corporate actions when available.
+            # Only fall back to the legacy price-gap heuristic if the event feed is unavailable.
+            out = (
+                self._adjust_cn_splits(out, share_actions=share_actions)
+                if share_actions is not None else self._adjust_cn_splits(out)
+            )
+        elif share_actions is None:
+            # Without an event record, do not infer share-count changes from qfq price factors:
+            # cash dividends also affect those prices.
+            out = out.copy()
+            out["profile_volume"] = pd.to_numeric(out["volume"], errors="coerce").fillna(0.0)
+            attrs = dict(getattr(out, "attrs", {}) or {})
+            attrs["volume_basis"] = "provider_volume_actions_unavailable"
+            attrs["share_action_source"] = "unavailable"
+            attrs["share_action_count"] = 0
+            out.attrs.update(attrs)
+        elif share_actions:
+            # qfq vendors may already normalize volume. Re-fetch unadjusted volume from
+            # the same provider, then apply only dated share-unit factors once.
+            raw_volume = self._fetch_cn_raw_volume(
+                out.attrs.get("data_source", ""),
+                out.attrs.get("provider_symbol", ""),
+                days,
+            )
+            if raw_volume is not None:
+                raw_map = dict(zip(
+                    pd.to_datetime(raw_volume["date"]).dt.strftime("%Y-%m-%d"),
+                    pd.to_numeric(raw_volume["volume"], errors="coerce"),
+                ))
+                date_keys = pd.to_datetime(out["date"], errors="coerce").dt.strftime("%Y-%m-%d")
+                aligned_volume = date_keys.map(raw_map)
+                if aligned_volume.notna().all():
+                    out = out.copy()
+                    out["profile_volume"] = aligned_volume.astype(float)
+                    out = _apply_cn_share_action_adjustments(out, share_actions, adjust_prices=False)
+                else:
+                    out = out.copy()
+                    out["profile_volume"] = pd.to_numeric(out["volume"], errors="coerce").fillna(0.0)
+                    attrs = dict(getattr(out, "attrs", {}) or {})
+                    attrs["volume_basis"] = "provider_volume_action_basis_unverified"
+                    attrs["share_action_source"] = "raw_volume_date_alignment_failed"
+                    attrs["share_action_count"] = 0
+                    out.attrs.update(attrs)
+            else:
+                out = out.copy()
+                out["profile_volume"] = pd.to_numeric(out["volume"], errors="coerce").fillna(0.0)
+                attrs = dict(getattr(out, "attrs", {}) or {})
+                attrs["volume_basis"] = "provider_volume_action_basis_unverified"
+                attrs["share_action_source"] = "raw_volume_fetch_unavailable"
+                attrs["share_action_count"] = 0
+                out.attrs.update(attrs)
+        else:
+            # No split/bonus event inside the chart window: the vendor's volume is already
+            # expressed in the current share unit for every bar in this window.
+            out = _apply_cn_share_action_adjustments(out, [], adjust_prices=False)
+
         # 上市日期是独立的辅助元数据；获取失败不影响正常K线返回。
         listing_date = self._fetch_em_listing_date(symbol)
         result = out.tail(days).reset_index(drop=True)

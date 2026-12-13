@@ -21,7 +21,7 @@ def test_profile_conserves_total_volume_and_returns_70_90_value_areas():
     df = _bars()
     result = compute_volume_profile(df)
     assert result["status"] == "ok"
-    assert result["algorithm_version"] == "2.3.0"
+    assert result["algorithm_version"] == "2.4.0"
     assert result["window"] == len(df)
     assert result["data_quality"] == "not_independently_verified"
     assert result["price_basis"] == "unknown"
@@ -87,7 +87,7 @@ def test_profile_reports_vendor_adjustment_provenance_without_claiming_verified_
     assert result["volume_basis"] == "provider_reported_volume_basis_unverified"
     assert result["data_source"] == "tencent"
     assert result["data_quality"] == "not_independently_verified"
-    assert "A股供应商送转股份口径仍待独立核验" in result["source_note"]
+    assert "按实施日期统一历史成交量单位" in result["source_note"]
 
 
 def test_profile_uses_profile_volume_without_mutating_strategy_volume():
@@ -316,5 +316,333 @@ def test_profile_history_requires_matching_split_only_price_series():
 def test_empty_profile_keeps_versioned_cache_metadata_schema():
     result = compute_volume_profile(_bars(10))
     assert result["status"] == "insufficient"
-    assert result["algorithm_version"] == "2.3.0"
+    assert result["algorithm_version"] == "2.4.0"
     assert result["profile_price_basis"] == "unknown"
+
+
+def test_cn_share_action_parser_uses_only_implemented_bonus_and_transfer_ratios():
+    from trading_tool.data_fetcher import _parse_cn_share_action_events
+
+    events = _parse_cn_share_action_events([
+        {
+            "EX_DIVIDEND_DATE": "2025-01-03",
+            "BONUS_RATIO": 3,
+            "IT_RATIO": 2,
+            "BONUS_IT_RATIO": 5,
+            "ASSIGN_PROGRESS": "实施",
+            "NOTICE_DATE": "2025-01-01",
+        },
+        {
+            "EX_DIVIDEND_DATE": "2025-02-03",
+            "BONUS_RATIO": 0,
+            "IT_RATIO": 0,
+            "PRETAX_BONUS_RMB": 1.5,
+            "ASSIGN_PROGRESS": "实施",
+        },
+        {
+            "EX_DIVIDEND_DATE": "2025-03-03",
+            "BONUS_RATIO": 5,
+            "IT_RATIO": 0,
+            "ASSIGN_PROGRESS": "预案",
+        },
+        {
+            "EX_DIVIDEND_DATE": "2025-04-03",
+            "BONUS_RATIO": 5,
+            "IT_RATIO": 0,
+            "ASSIGN_PROGRESS": "未实施",
+        },
+        {
+            "EX_DIVIDEND_DATE": "2025-05-03",
+            "BONUS_RATIO": 3,
+            "IT_RATIO": None,
+            "BONUS_IT_RATIO": 5,
+            "ASSIGN_PROGRESS": "实施",
+        },
+        {
+            "EX_DIVIDEND_DATE": "2025-06-03",
+            "BONUS_RATIO": 0,
+            "IT_RATIO": 0,
+            "BONUS_IT_RATIO": 5,
+            "ASSIGN_PROGRESS": "实施",
+        },
+    ])
+    assert len(events) == 3
+    assert events[0]["ex_date"] == "2025-01-03"
+    assert np.isclose(events[0]["share_factor"], 1.5)
+    assert events[1]["ex_date"] == "2025-05-03"
+    assert np.isclose(events[1]["share_factor"], 1.5)
+    assert events[2]["ex_date"] == "2025-06-03"
+    assert np.isclose(events[2]["share_factor"], 1.5)
+
+
+def test_cn_share_actions_normalize_pre_event_volume_without_mutating_strategy_volume():
+    from trading_tool.data_fetcher import _apply_cn_share_action_adjustments
+
+    frame = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03", "2025-01-06"]),
+        "open": [100.0, 101.0, 67.0, 68.0],
+        "high": [102.0, 103.0, 69.0, 70.0],
+        "low": [99.0, 100.0, 66.0, 67.0],
+        "close": [101.0, 102.0, 68.0, 69.0],
+        "volume": [1000.0, 1200.0, 1300.0, 1400.0],
+    })
+    original_volume = frame["volume"].copy()
+    events = [{"ex_date": "2025-01-03", "share_factor": 1.5, "source": "fixture"}]
+
+    adjusted = _apply_cn_share_action_adjustments(frame, events, adjust_prices=False)
+    assert adjusted["profile_volume"].tolist() == [1500.0, 1800.0, 1300.0, 1400.0]
+    pd.testing.assert_series_equal(adjusted["volume"], original_volume)
+    pd.testing.assert_series_equal(frame["volume"], original_volume)
+    assert adjusted.attrs["share_action_count"] == 1
+    assert adjusted.attrs["volume_basis"] == "corporate_action_adjusted_to_current_share_units"
+
+
+def test_sina_prices_and_profile_volume_use_same_verified_share_action_factor():
+    from trading_tool.data_fetcher import DataFetcher
+
+    raw = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03"]),
+        "open": [100.0, 101.0, 68.0],
+        "high": [102.0, 103.0, 69.0],
+        "low": [99.0, 100.0, 67.0],
+        "close": [101.0, 102.0, 68.0],
+        "volume": [1000.0, 1200.0, 1300.0],
+    })
+    adjusted = DataFetcher._adjust_cn_splits(
+        raw,
+        share_actions=[{"ex_date": "2025-01-03", "share_factor": 1.5, "source": "fixture"}],
+    )
+    assert np.isclose(adjusted.loc[0, "close"], 101.0 / 1.5)
+    assert np.isclose(adjusted.loc[1, "close"], 102.0 / 1.5)
+    assert adjusted.loc[2, "close"] == 68.0
+    assert adjusted["profile_volume"].tolist() == [1500.0, 1800.0, 1300.0]
+    assert adjusted.attrs["price_basis"] == "corporate_action_adjusted_share_units"
+
+
+def test_cn_fund_split_parser_supports_forward_and_reverse_share_conversions():
+    from trading_tool.data_fetcher import _parse_cn_fund_split_events
+
+    payload = 'var jjcf = [["159880","有色ETF","2025-03-03","份额分拆","2.0",""]];var jjcf_jjgs = 1;'
+    events = _parse_cn_fund_split_events(payload, "159880")
+    assert len(events) == 1
+    assert events[0]["ex_date"] == "2025-03-03"
+    assert np.isclose(events[0]["share_factor"], 2.0)
+
+    reverse_payload = 'var jjcf = [["159880","有色ETF","2025-04-03","份额折算","0.01",""]];var jjcf_jjgs = 1;'
+    reverse = _parse_cn_fund_split_events(reverse_payload, "159880")
+    assert np.isclose(reverse[0]["share_factor"], 0.01)
+
+
+def test_cn_stock_share_action_lookup_uses_eastmoney_implemented_event_records_and_cache():
+    import trading_tool.data_fetcher as data_module
+    from trading_tool.data_fetcher import DataFetcher
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "result": {
+                    "data": [{
+                        "EX_DIVIDEND_DATE": "2025-01-03",
+                        "BONUS_RATIO": 3,
+                        "IT_RATIO": 2,
+                        "ASSIGN_PROGRESS": "实施",
+                    }]
+                }
+            }
+
+    class FakeSession:
+        def __init__(self):
+            self.calls = 0
+
+        def get(self, *args, **kwargs):
+            self.calls += 1
+            return FakeResponse()
+
+    data_module._CN_SHARE_ACTION_CACHE.pop("600519", None)
+    fetcher = DataFetcher()
+    fetcher.session = FakeSession()
+    frame = _bars(5)
+    events = fetcher._fetch_cn_share_actions("600519", frame)
+    assert len(events) == 1
+    assert np.isclose(events[0]["share_factor"], 1.5)
+    assert fetcher.session.calls == 1
+    assert fetcher._fetch_cn_share_actions("600519", frame) == events
+    assert fetcher.session.calls == 1
+
+
+def test_cn_fund_share_action_lookup_uses_complete_yearly_split_list():
+    import trading_tool.data_fetcher as data_module
+    from trading_tool.data_fetcher import DataFetcher
+
+    class FakeResponse:
+        status_code = 200
+        text = 'var jjcf = [["159880","有色ETF","2025-03-03","份额分拆","2.0",""]];var jjcf_jjgs = 1;'
+
+    class FakeSession:
+        def __init__(self):
+            self.calls = []
+
+        def get(self, *args, **kwargs):
+            self.calls.append((args, kwargs))
+            return FakeResponse()
+
+    data_module._CN_FUND_SPLIT_CACHE.pop(2025, None)
+    fetcher = DataFetcher()
+    fetcher.session = FakeSession()
+    frame = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-02", "2025-03-04"]),
+        "volume": [100.0, 200.0],
+    })
+    events = fetcher._fetch_cn_share_actions("159880", frame)
+    assert len(events) == 1
+    assert np.isclose(events[0]["share_factor"], 2.0)
+    assert fetcher.session.calls[0][1]["params"]["page"] == "-1"
+
+
+def test_cn_fund_split_parser_accepts_a_valid_empty_year():
+    from trading_tool.data_fetcher import _parse_cn_fund_split_events
+
+    assert _parse_cn_fund_split_events("var jjcf = [];var jjcf_jjgs = 0;", "159880") == []
+
+
+def test_verified_no_action_window_does_not_apply_price_or_volume_guess():
+    from trading_tool.data_fetcher import DataFetcher
+
+    frame = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03"]),
+        "open": [100.0, 101.0, 102.0],
+        "high": [101.0, 102.0, 103.0],
+        "low": [99.0, 100.0, 101.0],
+        "close": [100.5, 101.5, 102.5],
+        "volume": [1000.0, 1200.0, 1300.0],
+    })
+    adjusted = DataFetcher._adjust_cn_splits(frame, share_actions=[])
+    pd.testing.assert_series_equal(adjusted["close"], frame["close"])
+    assert adjusted["profile_volume"].tolist() == frame["volume"].tolist()
+    assert adjusted.attrs["price_basis"] == "raw_no_share_action_in_window"
+
+
+def test_share_action_helper_uses_separate_profile_volume_when_present():
+    from trading_tool.data_fetcher import _apply_cn_share_action_adjustments
+
+    frame = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03"]),
+        "open": [100.0, 101.0, 51.0],
+        "high": [102.0, 103.0, 52.0],
+        "low": [99.0, 100.0, 50.0],
+        "close": [101.0, 102.0, 51.5],
+        "volume": [500.0, 600.0, 700.0],
+        "profile_volume": [1000.0, 1200.0, 1400.0],
+    })
+    adjusted = _apply_cn_share_action_adjustments(
+        frame,
+        [{"ex_date": "2025-01-03", "share_factor": 2.0, "source": "fixture"}],
+    )
+    assert adjusted["profile_volume"].tolist() == [2000.0, 2400.0, 1400.0]
+    assert adjusted["volume"].tolist() == [500.0, 600.0, 700.0]
+
+
+def test_tencent_raw_volume_fetch_reads_unadjusted_day_rows():
+    from trading_tool.data_fetcher import DataFetcher
+
+    class FakeResponse:
+        status_code = 200
+        text = (
+            'var kline = {"data":{"sh600519":{"day":['
+            '["2025-01-01","100","101","102","99","1000"],'
+            '["2025-01-02","101","102","103","100","1200"]'
+            ']}}}'
+        )
+
+    class FakeSession:
+        def get(self, *args, **kwargs):
+            return FakeResponse()
+
+    fetcher = DataFetcher()
+    fetcher.session = FakeSession()
+    raw = fetcher._fetch_cn_raw_volume("tencent", "sh600519", 2)
+    assert raw["volume"].tolist() == [1000.0, 1200.0]
+
+
+def test_qfq_share_action_path_uses_same_provider_raw_volume_and_applies_factor_once():
+    from trading_tool.data_fetcher import DataFetcher
+
+    qfq = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03"]),
+        "open": [50.0, 50.5, 51.0],
+        "high": [51.0, 51.5, 52.0],
+        "low": [49.0, 50.0, 50.5],
+        "close": [50.5, 51.0, 51.5],
+        # Simulate a provider series whose historical volume is already adjusted.
+        "volume": [2000.0, 2000.0, 2000.0],
+    })
+    qfq.attrs.update({"data_source": "tencent", "provider_symbol": "sh600519"})
+    raw_volume = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03"]),
+        "volume": [1000.0, 1000.0, 2000.0],
+    })
+
+    fetcher = DataFetcher()
+    fetcher._fetch_tencent_qfq_kline = lambda symbol, days: qfq.copy()
+    fetcher._fetch_cn_share_actions = lambda symbol, frame: [
+        {"ex_date": "2025-01-03", "share_factor": 2.0, "source": "fixture"}
+    ]
+    fetcher._fetch_cn_raw_volume = lambda source, provider_symbol, days: raw_volume.copy()
+    fetcher._fetch_em_listing_date = lambda symbol: None
+
+    result = fetcher.fetch_cn_stock("600519", days=3)
+    assert result["profile_volume"].tolist() == [2000.0, 2000.0, 2000.0]
+    assert result["volume"].tolist() == [2000.0, 2000.0, 2000.0]
+    assert result.attrs["volume_basis"] == "corporate_action_adjusted_to_current_share_units"
+
+
+def test_qfq_share_action_path_does_not_guess_when_raw_volume_cannot_be_fetched():
+    from trading_tool.data_fetcher import DataFetcher
+
+    qfq = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03"]),
+        "open": [50.0, 50.5, 51.0],
+        "high": [51.0, 51.5, 52.0],
+        "low": [49.0, 50.0, 50.5],
+        "close": [50.5, 51.0, 51.5],
+        "volume": [1000.0, 1000.0, 2000.0],
+    })
+    qfq.attrs.update({"data_source": "tencent", "provider_symbol": "sh600519"})
+
+    fetcher = DataFetcher()
+    fetcher._fetch_tencent_qfq_kline = lambda symbol, days: qfq.copy()
+    fetcher._fetch_cn_share_actions = lambda symbol, frame: [
+        {"ex_date": "2025-01-03", "share_factor": 2.0, "source": "fixture"}
+    ]
+    fetcher._fetch_cn_raw_volume = lambda source, provider_symbol, days: None
+    fetcher._fetch_em_listing_date = lambda symbol: None
+
+    result = fetcher.fetch_cn_stock("600519", days=3)
+    assert result["profile_volume"].tolist() == [1000.0, 1000.0, 2000.0]
+    assert result.attrs["volume_basis"] == "provider_volume_action_basis_unverified"
+
+
+def test_eastmoney_raw_volume_fetch_uses_unadjusted_kline_endpoint():
+    from trading_tool.data_fetcher import DataFetcher
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"data": {"klines": ["2025-01-02,10,10.5,11,9.8,12345,67890"]}}
+
+    class FakeSession:
+        def __init__(self):
+            self.kwargs = None
+
+        def get(self, *args, **kwargs):
+            self.kwargs = kwargs
+            return FakeResponse()
+
+    fetcher = DataFetcher()
+    fetcher.session = FakeSession()
+    raw = fetcher._fetch_cn_raw_volume("eastmoney", "sh600519", 1)
+    assert raw["volume"].tolist() == [12345.0]
+    assert fetcher.session.kwargs["params"]["fqt"] == "0"
