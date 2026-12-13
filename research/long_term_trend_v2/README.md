@@ -16,3 +16,5 @@ PYTHONPATH=. python research/long_term_trend_v2/evaluate_v2.py
 ```
 
 The current listed universe is exploratory and survivorship/selection biased. The report is not an acceptance test for production. The holdout is only a chronological diagnostic until a point-in-time universe including delisted securities is available. Do not tune parameters after inspecting the holdout.
+
+- Confirmation validation exports separate raw-phase and confirmed-phase forward-outcome summaries, plus per-symbol transition-delay diagnostics. The paired summaries use the same event dates and costs, isolating label quality rather than claiming portfolio performance.

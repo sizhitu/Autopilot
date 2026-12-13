@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import numbers
 from pathlib import Path
 
 import pandas as pd
@@ -22,6 +24,21 @@ PARTITIONS = {
     "holdout": ("2022-01-01", "2025-12-31"),
 }
 COSTS_BPS = (20.0, 50.0, 100.0)
+
+
+def _json_safe(value):
+    """Convert non-finite numeric values to JSON null without hiding valid zeros."""
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    if value is pd.NA:
+        return None
+    if isinstance(value, numbers.Real):
+        if not math.isfinite(float(value)):
+            return None
+        return value.item() if hasattr(value, "item") else value
+    return value
 
 
 def _build_state_cache(states: pd.DataFrame) -> dict[str, dict]:
@@ -58,6 +75,41 @@ def _symbol_cluster_interval(values, n_boot: int = 2000, seed: int = 20261213):
     draws = rng.choice(values, size=(n_boot, len(values)), replace=True).mean(axis=1)
     low, high = np.quantile(draws, [0.025, 0.975])
     return float(low), float(high)
+
+
+def _confirmation_transition_diagnostics(states: pd.DataFrame, symbol: str) -> pd.DataFrame:
+    """Measure raw-phase first observation to confirmed-phase transition lag."""
+    if states is None or states.empty:
+        return pd.DataFrame()
+    ordered = states.sort_values("as_of")
+    previous_raw = None
+    previous_confirmed = None
+    first_raw_date: dict[str, str] = {}
+    rows = []
+    for row in ordered.to_dict(orient="records"):
+        raw = row["raw_phase"]
+        confirmed = row["confirmed_phase"]
+        as_of = str(pd.Timestamp(row["as_of"]).date())
+        if raw != previous_raw:
+            first_raw_date[raw] = as_of
+        if confirmed != previous_confirmed and confirmed != "UNCONFIRMED":
+            raw_date = first_raw_date.get(confirmed)
+            lag_weeks = (
+                max(0.0, (pd.Timestamp(as_of) - pd.Timestamp(raw_date)).days / 7.0)
+                if raw_date else None
+            )
+            rows.append({
+                "symbol": symbol,
+                "from_phase": previous_confirmed or "UNCONFIRMED",
+                "to_phase": confirmed,
+                "raw_first_seen_date": raw_date,
+                "confirmed_date": as_of,
+                "confirmation_lag_weeks": lag_weeks,
+                "immediate_break": confirmed == "BROKEN",
+            })
+        previous_raw = raw
+        previous_confirmed = confirmed
+    return pd.DataFrame(rows)
 
 
 def _summary(frame: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
@@ -108,7 +160,7 @@ def main() -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
     meta = manifest.get("symbols", {})
     all_frames = []
-    state_frames = []
+    confirmation_diagnostics = []
     buy_hold_rows = []
     for monthly_path in sorted(data.glob("*_monthly.csv")):
         symbol = monthly_path.name.removesuffix("_monthly.csv")
@@ -145,14 +197,9 @@ def main() -> None:
             # Keep the full as-of feature snapshot for forward labels. The
             # compact state table is only for joining the confirmed phase.
             state_cache = _build_state_cache(states)
-            state_join = states[["as_of", "confirmed_phase"]].rename(
-                columns={"as_of": "signal_date"}
-            )
-            state_join["signal_date"] = pd.to_datetime(
-                state_join["signal_date"]
-            ).dt.strftime("%Y-%m-%d")
-            state_join["symbol"] = symbol
-            state_frames.append(state_join)
+            diagnostics = _confirmation_transition_diagnostics(states, symbol)
+            if not diagnostics.empty:
+                confirmation_diagnostics.append(diagnostics)
         base_outcomes = forward_outcomes(
             monthly, weekly, horizons=(13, 26, 52),
             cost_bps_round_trip=0.0, state_cache=state_cache,
@@ -172,11 +219,8 @@ def main() -> None:
     if not all_frames:
         raise SystemExit(f"No v2 forward outcomes found in {data}")
     outcomes = pd.concat(all_frames, ignore_index=True)
-    if state_frames:
-        states = pd.concat(state_frames, ignore_index=True)
-        outcomes = outcomes.merge(states, on=["symbol", "signal_date"], how="left")
-    else:
-        outcomes["confirmed_phase"] = "UNAVAILABLE"
+    # Both labels are now carried by the same as-of state snapshot.
+    outcomes["raw_phase"] = outcomes["raw_phase"].fillna(outcomes["phase"])
     outcomes["confirmed_phase"] = outcomes["confirmed_phase"].fillna("UNCONFIRMED")
     outcomes["volume_participation_group"] = outcomes["volume_participation_26w"].map(
         lambda value: "UP_VOLUME_DOMINANT" if pd.notna(value) and value > 1.0
@@ -185,11 +229,18 @@ def main() -> None:
     partitioned = _partition(outcomes)
     partitioned.to_csv(out / "forward_outcomes.csv", index=False)
 
-    phase_summary = _summary(
+    # Identical event dates and forward windows; only the phase label differs.
+    raw_phase_summary = _summary(
         partitioned,
-        ["partition", "cost_bps_round_trip", "phase", "confirmed_phase", "horizon_weeks"],
+        ["partition", "cost_bps_round_trip", "raw_phase", "horizon_weeks"],
     )
-    phase_summary.to_csv(out / "phase_summary.csv", index=False)
+    raw_phase_summary.to_csv(out / "raw_phase_summary.csv", index=False)
+    confirmed_phase_summary = _summary(
+        partitioned,
+        ["partition", "cost_bps_round_trip", "confirmed_phase", "horizon_weeks"],
+    )
+    confirmed_phase_summary.to_csv(out / "confirmed_phase_summary.csv", index=False)
+    phase_summary = confirmed_phase_summary
     baseline_summary = _summary(
         partitioned.assign(ma_baseline_eligible=partitioned["ma_baseline_eligible"].astype(bool)),
         ["partition", "cost_bps_round_trip", "ma_baseline_eligible", "horizon_weeks"],
@@ -197,9 +248,15 @@ def main() -> None:
     baseline_summary.to_csv(out / "ma_baseline_summary.csv", index=False)
     volume_summary = _summary(
         partitioned,
-        ["partition", "cost_bps_round_trip", "phase", "volume_participation_group", "horizon_weeks"],
+        ["partition", "cost_bps_round_trip", "raw_phase", "volume_participation_group", "horizon_weeks"],
     )
     volume_summary.to_csv(out / "volume_ablation_summary.csv", index=False)
+
+    transition_frame = (
+        pd.concat(confirmation_diagnostics, ignore_index=True)
+        if confirmation_diagnostics else pd.DataFrame()
+    )
+    transition_frame.to_csv(out / "confirmation_transition_diagnostics.csv", index=False)
 
     buy_hold = pd.DataFrame(buy_hold_rows)
     if not buy_hold.empty:
@@ -224,7 +281,17 @@ def main() -> None:
         "partitions": PARTITIONS,
         "cost_scenarios_bps_round_trip": list(COSTS_BPS),
         "horizons_weeks": [13, 26, 52],
-        "phase_summary": phase_summary.to_dict(orient="records"),
+        "raw_phase_summary": raw_phase_summary.to_dict(orient="records"),
+        "confirmed_phase_summary": confirmed_phase_summary.to_dict(orient="records"),
+        "confirmation_comparison_design": "Both phase summaries use identical signal dates, next-week-open entries, exit dates, horizons and cost scenarios; only the as-of phase label differs. This isolates classification quality, not a portfolio entry/exit strategy.",
+        "confirmation_transition_diagnostics": {
+            "transitions": int(len(transition_frame)),
+            "median_lag_weeks": (
+                float(transition_frame["confirmation_lag_weeks"].dropna().median())
+                if not transition_frame.empty and transition_frame["confirmation_lag_weeks"].notna().any()
+                else None
+            ),
+        },
         "ma_baseline_summary": baseline_summary.to_dict(orient="records"),
         "volume_ablation_summary": volume_summary.to_dict(orient="records"),
         "buy_hold_aggregate": buy_hold_aggregate.to_dict(orient="records"),
@@ -238,11 +305,13 @@ def main() -> None:
             "Holdout is chronological but not untouched if researchers inspect it and subsequently alter rules; freeze code and protocol before interpreting it.",
         ],
     }
-    (out / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
+    (out / "report.json").write_text(json.dumps(_json_safe(report), indent=2, allow_nan=False), encoding="utf-8")
     print(json.dumps({
         "symbols_evaluated": report["symbols_evaluated"],
         "rows_by_partition": report["rows_by_partition"],
-        "phase_summary_rows": len(phase_summary),
+        "raw_phase_summary_rows": len(raw_phase_summary),
+        "confirmed_phase_summary_rows": len(confirmed_phase_summary),
+        "confirmation_transition_rows": len(transition_frame),
         "baseline_summary_rows": len(baseline_summary),
         "volume_summary_rows": len(volume_summary),
     }, indent=2))
