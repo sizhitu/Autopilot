@@ -87,7 +87,7 @@ def test_profile_reports_vendor_adjustment_provenance_without_claiming_verified_
     assert result["volume_basis"] == "provider_reported_volume_basis_unverified"
     assert result["data_source"] == "tencent"
     assert result["data_quality"] == "not_independently_verified"
-    assert "拆股/送转" in result["source_note"]
+    assert "A股供应商送转股份口径仍待独立核验" in result["source_note"]
 
 
 def test_profile_does_not_mutate_input_dataframe_or_its_metadata():
@@ -264,8 +264,8 @@ def test_volume_profile_prefers_split_only_prices_when_available():
     })
     result = compute_volume_profile(df)
     assert result["status"] == "ok"
-    assert result["price_basis"] == "split_adjusted_raw_ohlc"
-    assert result["profile_price_basis"] == "split_adjusted_raw_ohlc"
+    assert result["price_basis"] == "yahoo_split_adjusted_ohlc"
+    assert result["profile_price_basis"] == "yahoo_split_adjusted_ohlc"
     assert np.isclose(result["current_price"], df["profile_close"].iloc[-1])
     assert np.isclose(result["price_low"], df["profile_low"].min())
 
@@ -285,7 +285,7 @@ def test_profile_history_requires_matching_split_only_price_series():
         frame.attrs.update({
             "data_source": "yahoo_chart",
             "price_basis": "adjusted",
-            "profile_price_basis": "split_adjusted_raw_ohlc",
+            "profile_price_basis": "yahoo_split_adjusted_ohlc",
             "volume_basis": "split_adjusted_to_latest_shares",
         })
     assert is_compatible_profile_history(candidate, reference)
