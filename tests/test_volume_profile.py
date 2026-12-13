@@ -176,3 +176,52 @@ def test_yahoo_split_events_adjust_only_pre_split_volume():
     assert frame["volume"].tolist() == [2000.0, 2000.0]
     assert frame.attrs["split_adjustments_applied"] == 1
     assert frame.attrs["volume_basis"] == "split_adjusted_to_latest_shares"
+
+
+
+def test_profile_is_scale_invariant_when_split_prices_and_volumes_are_normalized():
+    original = _bars(80)
+    normalized = original.copy()
+    for column in ("open", "high", "low", "close"):
+        normalized[column] = normalized[column] / 2.0
+    normalized["volume"] = normalized["volume"] * 2.0
+
+    before = compute_volume_profile(original)
+    after = compute_volume_profile(normalized)
+    assert before["status"] == after["status"] == "ok"
+    assert np.isclose(after["poc"], before["poc"] / 2.0)
+    assert np.isclose(after["total_volume"], before["total_volume"] * 2.0)
+    before_shares = [item["share_pct"] for item in before["bins"]]
+    after_shares = [item["share_pct"] for item in after["bins"]]
+    assert np.allclose(before_shares, after_shares)
+
+
+def test_yahoo_cash_dividend_event_does_not_change_historical_volume():
+    from trading_tool.data_fetcher import _parse_yahoo_chart_frame
+
+    timestamps = [
+        int(pd.Timestamp("2025-01-02T15:00:00Z").timestamp()),
+        int(pd.Timestamp("2025-01-03T15:00:00Z").timestamp()),
+    ]
+    payload = {
+        "meta": {"exchangeTimezoneName": "America/New_York"},
+        "timestamp": timestamps,
+        "indicators": {
+            "quote": [{
+                "open": [100.0, 99.0], "high": [101.0, 100.0],
+                "low": [99.0, 98.0], "close": [100.0, 99.0],
+                "volume": [1000.0, 1200.0],
+            }],
+            "adjclose": [{"adjclose": [99.0, 99.0]}],
+        },
+        "events": {
+            "dividends": {
+                "2025-01-03": {
+                    "date": timestamps[1], "amount": 1.0,
+                }
+            }
+        },
+    }
+    frame = _parse_yahoo_chart_frame(payload)
+    assert frame["volume"].tolist() == [1000.0, 1200.0]
+    assert frame.attrs["split_adjustments_applied"] == 0
