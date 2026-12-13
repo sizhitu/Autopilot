@@ -1,0 +1,173 @@
+"""Run frozen v2 forward-outcome research on the existing case-study OHLCV set.
+
+The output is exploratory: current-listed universe, overlapping horizons, and
+no symbol/episode-clustered inference. It deliberately does not fit parameters.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import pandas as pd
+
+from trading_tool.long_term_trend.engine_v2 import (
+    forward_outcomes, summarize_forward_outcomes, walk_forward_states,
+)
+
+
+PARTITIONS = {
+    "train": ("1900-01-01", "2018-12-31"),
+    "validation": ("2019-01-01", "2021-12-31"),
+    "holdout": ("2022-01-01", "2025-12-31"),
+}
+COSTS_BPS = (20.0, 50.0, 100.0)
+
+
+def _partition(frame: pd.DataFrame) -> pd.DataFrame:
+    if frame.empty:
+        return frame.assign(partition=pd.Series(dtype="object"))
+    signal = pd.to_datetime(frame["signal_date"])
+    exit_date = pd.to_datetime(frame["exit_date"])
+    parts = []
+    for name, (start, end) in PARTITIONS.items():
+        mask = (signal >= pd.Timestamp(start)) & (signal <= pd.Timestamp(end)) & (exit_date <= pd.Timestamp(end))
+        if mask.any():
+            piece = frame.loc[mask].copy()
+            piece["partition"] = name
+            parts.append(piece)
+    return pd.concat(parts, ignore_index=True) if parts else frame.iloc[0:0].assign(partition=pd.Series(dtype="object"))
+
+
+def _summary(frame: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
+    if frame.empty:
+        return pd.DataFrame()
+    rows = []
+    for key, group in frame.groupby(keys, dropna=False):
+        if not isinstance(key, tuple):
+            key = (key,)
+        net = pd.to_numeric(group["net_forward_return"], errors="coerce").dropna()
+        row = dict(zip(keys, key))
+        row.update({
+            "events": int(len(net)),
+            "symbols": int(group["symbol"].nunique()),
+            "positive_net_rate": float((net > 0).mean()) if len(net) else None,
+            "mean_net_return": float(net.mean()) if len(net) else None,
+            "median_net_return": float(net.median()) if len(net) else None,
+            "p10_net_return": float(net.quantile(0.10)) if len(net) else None,
+            "p90_net_return": float(net.quantile(0.90)) if len(net) else None,
+            "median_mae": float(group["max_adverse_excursion"].median()),
+            "median_mfe": float(group["max_favorable_excursion"].median()),
+        })
+        positive = net[net > 0].sort_values(ascending=False)
+        top_n = max(1, int(len(net) * 0.07)) if len(net) else 0
+        row["top_7pct_profit_share"] = (
+            float(positive.head(top_n).sum() / positive.sum())
+            if top_n and positive.sum() > 0 else None
+        )
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data", default="research_data/long_term_trend_case_study")
+    parser.add_argument("--out", default="research_results/long_term_trend_v2")
+    args = parser.parse_args()
+    data, out = Path(args.data), Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    manifest_path = data / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
+    meta = manifest.get("symbols", {})
+    all_frames = []
+    state_frames = []
+    for monthly_path in sorted(data.glob("*_monthly.csv")):
+        symbol = monthly_path.name.removesuffix("_monthly.csv")
+        weekly_path = data / f"{symbol}_weekly.csv"
+        if not weekly_path.exists():
+            continue
+        monthly, weekly = pd.read_csv(monthly_path), pd.read_csv(weekly_path)
+        symbol_meta = meta.get(symbol, {})
+        sector = symbol_meta.get("sector", "Unclassified")
+        states = walk_forward_states(monthly, weekly, confirm_weeks=2)
+        if not states.empty:
+            states = states[["as_of", "confirmed_phase"]].rename(columns={"as_of": "signal_date"})
+            states["signal_date"] = pd.to_datetime(states["signal_date"]).dt.strftime("%Y-%m-%d")
+            states["symbol"] = symbol
+            state_frames.append(states)
+        for cost in COSTS_BPS:
+            outcomes = forward_outcomes(
+                monthly, weekly, horizons=(13, 26, 52),
+                cost_bps_round_trip=cost,
+            )
+            if outcomes.empty:
+                continue
+            outcomes["symbol"] = symbol
+            outcomes["sector"] = sector
+            outcomes["cost_bps_round_trip"] = cost
+            all_frames.append(outcomes)
+
+    if not all_frames:
+        raise SystemExit(f"No v2 forward outcomes found in {data}")
+    outcomes = pd.concat(all_frames, ignore_index=True)
+    if state_frames:
+        states = pd.concat(state_frames, ignore_index=True)
+        outcomes = outcomes.merge(states, on=["symbol", "signal_date"], how="left")
+    else:
+        outcomes["confirmed_phase"] = "UNAVAILABLE"
+    outcomes["confirmed_phase"] = outcomes["confirmed_phase"].fillna("UNCONFIRMED")
+    outcomes["volume_participation_group"] = outcomes["volume_participation_26w"].map(
+        lambda value: "UP_VOLUME_DOMINANT" if pd.notna(value) and value > 1.0
+        else "DOWN_VOLUME_DOMINANT" if pd.notna(value) else "MISSING"
+    )
+    partitioned = _partition(outcomes)
+    partitioned.to_csv(out / "forward_outcomes.csv", index=False)
+
+    phase_summary = _summary(
+        partitioned,
+        ["partition", "cost_bps_round_trip", "phase", "confirmed_phase", "horizon_weeks"],
+    )
+    phase_summary.to_csv(out / "phase_summary.csv", index=False)
+    baseline_summary = _summary(
+        partitioned.assign(ma_baseline_eligible=partitioned["ma_baseline_eligible"].astype(bool)),
+        ["partition", "cost_bps_round_trip", "ma_baseline_eligible", "horizon_weeks"],
+    )
+    baseline_summary.to_csv(out / "ma_baseline_summary.csv", index=False)
+    volume_summary = _summary(
+        partitioned,
+        ["partition", "cost_bps_round_trip", "phase", "volume_participation_group", "horizon_weeks"],
+    )
+    volume_summary.to_csv(out / "volume_ablation_summary.csv", index=False)
+
+    report = {
+        "scope": "exploratory v2 forward-outcome study on frozen current-listed sample; survivorship/selection biased",
+        "symbols_evaluated": int(outcomes["symbol"].nunique()),
+        "outcome_rows_all_cost_scenarios": int(len(outcomes)),
+        "rows_by_partition": {name: int((partitioned["partition"] == name).sum()) for name in PARTITIONS},
+        "partitions": PARTITIONS,
+        "cost_scenarios_bps_round_trip": list(COSTS_BPS),
+        "horizons_weeks": [13, 26, 52],
+        "phase_summary": phase_summary.to_dict(orient="records"),
+        "ma_baseline_summary": baseline_summary.to_dict(orient="records"),
+        "volume_ablation_summary": volume_summary.to_dict(orient="records"),
+        "limitations": [
+            "Current-listed curated sample has survivorship and selection bias; no delisted securities or point-in-time membership.",
+            "Overlapping forward horizons are dependent; event rows are not independent observations.",
+            "No symbol/market-episode clustered confidence intervals are calculated in this exploratory report.",
+            "Costs are fixed round-trip bps scenarios, not a full spread, impact, borrow, tax or gap execution model.",
+            "Forward outcome labels are not a position-sizing or portfolio backtest and do not imply calibrated probabilities.",
+            "Holdout is chronological but not untouched if researchers inspect it and subsequently alter rules; freeze code and protocol before interpreting it.",
+        ],
+    }
+    (out / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
+    print(json.dumps({
+        "symbols_evaluated": report["symbols_evaluated"],
+        "rows_by_partition": report["rows_by_partition"],
+        "phase_summary_rows": len(phase_summary),
+        "baseline_summary_rows": len(baseline_summary),
+        "volume_summary_rows": len(volume_summary),
+    }, indent=2))
+
+
+if __name__ == "__main__":
+    main()
