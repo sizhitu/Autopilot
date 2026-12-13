@@ -95,13 +95,17 @@ def main() -> None:
             states["signal_date"] = pd.to_datetime(states["signal_date"]).dt.strftime("%Y-%m-%d")
             states["symbol"] = symbol
             state_frames.append(states)
+        base_outcomes = forward_outcomes(
+            monthly, weekly, horizons=(13, 26, 52),
+            cost_bps_round_trip=0.0,
+        )
+        if base_outcomes.empty:
+            continue
         for cost in COSTS_BPS:
-            outcomes = forward_outcomes(
-                monthly, weekly, horizons=(13, 26, 52),
-                cost_bps_round_trip=cost,
+            outcomes = base_outcomes.copy()
+            outcomes["net_forward_return"] = (
+                outcomes["gross_forward_return"] - cost / 10000.0
             )
-            if outcomes.empty:
-                continue
             outcomes["symbol"] = symbol
             outcomes["sector"] = sector
             outcomes["cost_bps_round_trip"] = cost
