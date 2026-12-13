@@ -57,12 +57,18 @@ def main():
     if not rows:
         raise SystemExit(f"No monthly/weekly pairs found in {data}")
     pd.DataFrame(rows).to_csv(out / "strategy_comparison.csv", index=False)
-    if trial_frames:
-        pd.concat(trial_frames, ignore_index=True).to_csv(out / "paper_trials.csv", index=False)
+    combined_trials = pd.concat(trial_frames, ignore_index=True) if trial_frames else pd.DataFrame()
+    if not combined_trials.empty:
+        combined_trials.to_csv(out / "paper_trials.csv", index=False)
+    aggregate_by_mode = {}
+    for mode in ("ma_baseline", "structure_only", "full"):
+        subset = combined_trials.loc[combined_trials["signal_mode"] == mode] if not combined_trials.empty else pd.DataFrame()
+        aggregate_by_mode[mode] = summarize_trials(subset)
     report = {
         "scope": "case-study only; current watchlist and benchmarks, not survivorship-bias-free",
         "symbols_evaluated": len({r["symbol"] for r in rows}),
         "strategy_modes": ["ma_baseline", "structure_only", "full"],
+        "aggregate_by_mode": aggregate_by_mode,
         "results": rows,
         "limitations": [
             "No claim of 95% accuracy or generalized predictive validity.",
