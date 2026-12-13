@@ -105,9 +105,18 @@ def _structure(df: pd.DataFrame, cfg: TrendConfig) -> dict:
     hl = len(lows) >= 2 and lows[-1][1] > lows[-2][1]
     lh = len(highs) >= 2 and highs[-1][1] < highs[-2][1]
     ll = len(lows) >= 2 and lows[-1][1] < lows[-2][1]
-    state = "BULLISH" if hh and hl else "BEARISH" if lh and ll else "MIXED"
+    current_close = float(df["close"].iloc[-1])
+    bullish_broken = hh and hl and lows and current_close <= lows[-1][1]
+    bearish_broken = lh and ll and highs and current_close >= highs[-1][1]
+    state = (
+        "BROKEN" if bullish_broken or bearish_broken
+        else "BULLISH" if hh and hl
+        else "BEARISH" if lh and ll
+        else "MIXED"
+    )
     return {
         "state": state,
+        "broken": bool(bullish_broken or bearish_broken),
         "last_high": highs[-1][1] if highs else None,
         "last_low": lows[-1][1] if lows else None,
         "highs": highs,
@@ -186,6 +195,8 @@ def analyze(monthly: pd.DataFrame, weekly: pd.DataFrame,
         reasons.append("月线高低点结构同步抬高")
     elif ms["state"] == "BEARISH":
         risks.append("月线高低点结构同步走低")
+    elif ms["state"] == "BROKEN":
+        risks.append("月线关键结构支撑/阻力已被收盘价破坏")
     else:
         risks.append("月线结构尚未形成明确的高低点序列")
 
@@ -194,6 +205,8 @@ def analyze(monthly: pd.DataFrame, weekly: pd.DataFrame,
         reasons.append("周线高低点结构同步抬高")
     elif ws["state"] == "BEARISH":
         risks.append("周线高低点结构同步走低")
+    elif ws["state"] == "BROKEN":
+        risks.append("周线关键结构支撑/阻力已被收盘价破坏")
     else:
         risks.append("周线结构尚未形成明确的高低点序列")
 
