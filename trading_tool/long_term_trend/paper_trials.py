@@ -15,9 +15,12 @@ from .engine import TrendConfig, _bars, analyze
 
 def simulate_paper_trials(monthly: pd.DataFrame, weekly: pd.DataFrame,
                           config: Optional[TrendConfig] = None,
-                          reward_risk: float = 2.0) -> pd.DataFrame:
+                          reward_risk: float = 2.0,
+                          mode: str = "full") -> pd.DataFrame:
     if reward_risk <= 0:
         raise ValueError("reward_risk must be positive")
+    if mode not in {"full", "structure_only", "ma_baseline"}:
+        raise ValueError("mode must be full, structure_only, or ma_baseline")
     cfg = config or TrendConfig()
     m = _bars(monthly, "monthly")
     w = _bars(weekly, "weekly")
@@ -58,8 +61,23 @@ def simulate_paper_trials(monthly: pd.DataFrame, weekly: pd.DataFrame,
             m_slice = m.loc[m.index <= cutoff]
             if len(m_slice) < cfg.min_monthly_bars:
                 continue
-            signal = analyze(m_slice, w.iloc[:signal_end + 1], config=cfg)
-            if signal.tier != "HIGH_CANDIDATE" or signal.atr is None or signal.support is None:
+            w_slice = w.iloc[:signal_end + 1]
+            signal = analyze(m_slice, w_slice, config=cfg)
+            if mode == "full":
+                candidate = signal.tier == "HIGH_CANDIDATE"
+            elif mode == "structure_only":
+                candidate = signal.direction == "UPTREND"
+            else:
+                m_sma = m_slice["close"].rolling(10, min_periods=10).mean()
+                w_sma = w_slice["close"].rolling(26, min_periods=26).mean()
+                candidate = (
+                    len(m_sma.dropna()) >= 4 and len(w_sma.dropna()) >= 4
+                    and float(m_slice["close"].iloc[-1]) > float(m_sma.iloc[-1])
+                    and float(w_slice["close"].iloc[-1]) > float(w_sma.iloc[-1])
+                    and float(m_sma.iloc[-1]) > float(m_sma.iloc[-4])
+                    and float(w_sma.iloc[-1]) > float(w_sma.iloc[-4])
+                )
+            if not candidate or signal.atr is None or signal.support is None:
                 continue
             entry = float(bar["open"])
             invalidation = float(signal.support) - 0.5 * float(signal.atr)
@@ -67,6 +85,7 @@ def simulate_paper_trials(monthly: pd.DataFrame, weekly: pd.DataFrame,
             if risk <= 0:
                 continue
             active = {
+                "signal_mode": mode,
                 "signal_date": str(cutoff.date()),
                 "entry_date": str(date.date()),
                 "entry_price": entry,
