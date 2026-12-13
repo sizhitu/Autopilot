@@ -1,5 +1,8 @@
 import numpy as np
 import pandas as pd
+from types import SimpleNamespace
+
+import trading_tool.long_term_trend.paper_trials as paper_trials_module
 
 from trading_tool.long_term_trend import TrendConfig, analyze, walk_forward, simulate_paper_trials, summarize_trials
 from trading_tool.long_term_trend.engine import _confirmed_pivots
@@ -120,3 +123,16 @@ def test_trial_summary_reports_r_multiple_expectancy_without_claiming_costs():
     summary = summarize_trials(trials)
     assert summary["gross_mean_R"] == 0.5
     assert summary["gross_total_R"] == 1.0
+
+
+
+def test_continuous_candidate_regime_does_not_create_repeated_trials(monkeypatch):
+    monthly = make_bars(60, "MONTH_END")
+    weekly = make_bars(240, "W-FRI")
+    fake = SimpleNamespace(
+        tier="HIGH_CANDIDATE", direction="UPTREND", atr=1.0,
+        support=10.0, score=95, efficiency_ratio=0.8,
+    )
+    monkeypatch.setattr(paper_trials_module, "analyze", lambda *args, **kwargs: fake)
+    trials = paper_trials_module.simulate_paper_trials(monthly, weekly, mode="full")
+    assert len(trials) == 1
