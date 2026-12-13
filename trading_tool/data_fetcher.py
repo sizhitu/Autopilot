@@ -1204,7 +1204,7 @@ class DataFetcher:
                     ratio_per_10 = float(raw_ratio)
                 except (TypeError, ValueError):
                     ratio_per_10 = 0.0
-                if ratio_per_10 <= 0:
+                if not np.isfinite(ratio_per_10) or ratio_per_10 <= 0:
                     parts = []
                     for key in ("BONUS_RATIO", "IT_RATIO"):
                         try:
@@ -1214,9 +1214,11 @@ class DataFetcher:
                         except (TypeError, ValueError):
                             continue
                     ratio_per_10 = sum(parts)
+                if not np.isfinite(ratio_per_10) or ratio_per_10 <= 0:
+                    continue
                 # Eastmoney RPT_SHAREBONUS_DET 的送转比例按每10股披露。
                 share_factor = 1.0 + ratio_per_10 / 10.0
-                if share_factor <= 1.0 or share_factor > 10.0:
+                if not np.isfinite(share_factor) or share_factor <= 1.0 or share_factor > 10.0:
                     continue
                 mask = (dates < ex_date).fillna(False).to_numpy()
                 if not mask.any():
