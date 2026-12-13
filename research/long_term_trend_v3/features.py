@@ -125,6 +125,12 @@ def pullback_quality(weekly: pd.DataFrame, periods: int = 26, atr_periods: int =
     low_series = pd.to_numeric(bars["low"], errors="coerce")
     close_series = pd.to_numeric(bars["close"], errors="coerce")
     previous_close = close_series.shift(1)
+    # A zero, negative, or infinite prior close is not a valid reference.
+    # Fall back to the current bar's high-low range instead of letting bad
+    # prior data inflate true range.
+    previous_close = previous_close.where(
+        np.isfinite(previous_close) & previous_close.gt(0)
+    )
     true_range = pd.concat([
         high_series - low_series,
         (high_series - previous_close).abs(),
@@ -132,7 +138,7 @@ def pullback_quality(weekly: pd.DataFrame, periods: int = 26, atr_periods: int =
     ], axis=1).max(axis=1)
     # Never calculate a partial true range from a malformed OHLC bar.
     valid_ohl = (
-        high_series.notna() & low_series.notna() & close_series.notna()
+        np.isfinite(high_series) & np.isfinite(low_series) & np.isfinite(close_series)
         & high_series.gt(0) & low_series.gt(0) & close_series.gt(0)
         & high_series.ge(low_series)
         & close_series.ge(low_series) & close_series.le(high_series)
