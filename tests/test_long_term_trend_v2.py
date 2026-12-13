@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 
 from trading_tool.long_term_trend.engine import TrendConfig
+from research.long_term_trend_v2.evaluate_v2 import _build_state_cache
 from trading_tool.long_term_trend.engine_v2 import (
     analyze_v2, directional_efficiency_ratio, forward_outcomes,
     summarize_forward_outcomes, walk_forward_states,
@@ -108,3 +109,23 @@ def test_cached_walk_forward_states_preserve_forward_outcomes():
         state_cache=cache,
     )
     pd.testing.assert_frame_equal(cached, baseline)
+
+
+
+def test_evaluator_cache_keeps_all_forward_feature_fields():
+    monthly = make_bars(72, "M")
+    weekly = make_bars(300, "W-FRI")
+    states = walk_forward_states(monthly, weekly, confirm_weeks=2)
+    cache = _build_state_cache(states)
+    first = next(iter(cache.values()))
+    required = {
+        "phase", "direction", "ma_baseline_eligible",
+        "monthly_return_3m", "monthly_return_6m", "monthly_return_12m",
+        "weekly_der_13w", "weekly_der_26w", "volume_participation_26w",
+    }
+    assert required.issubset(first)
+    outcomes = forward_outcomes(
+        monthly, weekly, horizons=(13,), cost_bps_round_trip=0,
+        state_cache=cache,
+    )
+    assert not outcomes.empty
