@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import trading_tool.long_term_trend.paper_trials as paper_trials_module
 
 from trading_tool.long_term_trend import TrendConfig, analyze, walk_forward, simulate_paper_trials, summarize_trials
-from trading_tool.long_term_trend.engine import _confirmed_pivots
+from trading_tool.long_term_trend.engine import _confirmed_pivots, _structure
 
 
 def make_bars(n, freq, trend=0.8):
@@ -136,3 +136,18 @@ def test_continuous_candidate_regime_does_not_create_repeated_trials(monkeypatch
     monkeypatch.setattr(paper_trials_module, "analyze", lambda *args, **kwargs: fake)
     trials = paper_trials_module.simulate_paper_trials(monthly, weekly, mode="full")
     assert len(trials) == 1
+
+
+
+def test_close_below_confirmed_higher_low_invalidates_bullish_structure():
+    close = np.array([9.0, 11.0, 8.0, 12.0, 10.0, 13.0, 6.5])
+    bars = pd.DataFrame({
+        "open": close,
+        "high": [10.0, 12.0, 11.0, 13.0, 12.0, 14.0, 13.0],
+        "low": [8.0, 9.0, 7.0, 10.0, 9.0, 11.0, 6.0],
+        "close": close,
+        "volume": [1000.0] * len(close),
+    }, index=pd.date_range("2024-01-05", periods=len(close), freq="W-FRI"))
+    state = _structure(bars, TrendConfig(pivot_left=1, pivot_right=1))
+    assert state["state"] == "BROKEN"
+    assert state["broken"] is True
