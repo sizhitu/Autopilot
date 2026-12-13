@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install test dependencies
-        run: python -m pip install --upgrade pip numpy pandas pytest
+        run: python -m pip install --upgrade pip numpy pandas pytest requests
       - name: Compile changed Python modules
         run: python -m compileall -q trading_tool/volume_profile.py trading_tool/data_fetcher.py trading_tool/web_app.py
       - name: Run volume profile regression tests
