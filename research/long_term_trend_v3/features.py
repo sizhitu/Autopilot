@@ -117,7 +117,7 @@ def trend_episodes(
     eligible_phases: tuple[str, ...] = ("FORMING", "CONTINUING", "ACCELERATING"),
     reentry_gap_weeks: int = 0,
 ) -> pd.DataFrame:
-    """Collapse contiguous eligible weekly states into distinct episodes per symbol."""
+    """Collapse eligible weekly states; optionally bridge a fixed number of non-eligible weeks."""
     if reentry_gap_weeks < 0:
         raise ValueError("reentry_gap_weeks must be >= 0")
     columns = ["symbol", "episode_start", "episode_end", "signal_count", "first_phase", "last_phase"]
@@ -131,27 +131,25 @@ def trend_episodes(
     frame["as_of"] = pd.to_datetime(frame["as_of"])
     frame = frame.sort_values(["symbol", "as_of"])
     rows = []
+    max_elapsed_weeks = 1 + reentry_gap_weeks
     for symbol, group in frame.groupby("symbol", sort=False):
         current = []
-        previous_date = None
         for row in group.to_dict("records"):
+            if row[phase_column] not in eligible_phases:
+                continue
             date = row["as_of"]
-            eligible = row[phase_column] in eligible_phases
-            gap = ((date - previous_date).days / 7.0) if previous_date is not None else None
-            if not eligible or (current and gap is not None and gap > 1.8 + reentry_gap_weeks):
-                if current:
-                    rows.append({
-                        "symbol": symbol,
-                        "episode_start": current[0]["as_of"].date().isoformat(),
-                        "episode_end": current[-1]["as_of"].date().isoformat(),
-                        "signal_count": len(current),
-                        "first_phase": current[0][phase_column],
-                        "last_phase": current[-1][phase_column],
-                    })
-                    current = []
-            if eligible:
-                current.append(row)
-            previous_date = date
+            gap = ((date - current[-1]["as_of"]).days / 7.0) if current else None
+            if current and gap > max_elapsed_weeks + 0.01:
+                rows.append({
+                    "symbol": symbol,
+                    "episode_start": current[0]["as_of"].date().isoformat(),
+                    "episode_end": current[-1]["as_of"].date().isoformat(),
+                    "signal_count": len(current),
+                    "first_phase": current[0][phase_column],
+                    "last_phase": current[-1][phase_column],
+                })
+                current = []
+            current.append(row)
         if current:
             rows.append({
                 "symbol": symbol,
