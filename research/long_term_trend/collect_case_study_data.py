@@ -1,7 +1,8 @@
-"""Collect a reproducible *case-study* sample using the repository's existing data source.
+"""Collect a sector-stratified *current-survivor* exploratory sample.
 
-This is not a survivorship-bias-free universe and must not be used to claim 95%
-generalized precision. It only prepares user-watchlist/benchmark case studies.
+This is not a point-in-time or survivorship-bias-free universe and cannot
+support generalized 95% accuracy claims. The universe is deliberately frozen
+in a checked-in CSV so every run uses the same ticker/sector membership.
 """
 from __future__ import annotations
 
@@ -18,7 +19,6 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "trading_tool"))
 from data_fetcher import DataFetcher, _parse_yahoo_chart_frame  # noqa: E402
 
-SYMBOLS = ["ASTS", "OUST", "ETN", "FCX", "ICE", "ISRG", "CEG", "GOOGL", "SPY", "QQQ"]
 AGG = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
 
 
@@ -60,8 +60,6 @@ def completed_period_bars(daily: pd.DataFrame, rule) -> pd.DataFrame:
     frame = frame.dropna(subset=["date"]).sort_values("date").set_index("date")
     frame = frame[["open", "high", "low", "close", "volume"]].apply(pd.to_numeric, errors="coerce").dropna()
     result = frame.resample(rule, label="right", closed="right").agg(AGG).dropna()
-    # Conservative: only retain periods whose calendar end is no later than
-    # the last available daily bar. Holiday-shortened weeks may be omitted.
     last_daily_date = frame.index.max()
     result = result.loc[result.index <= last_daily_date]
     result.index.name = "date"
@@ -71,10 +69,25 @@ def completed_period_bars(daily: pd.DataFrame, rule) -> pd.DataFrame:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", default="research_data/long_term_trend_case_study")
-    parser.add_argument("--days", type=int, default=2500)
+    parser.add_argument("--days", type=int, default=3500,
+                        help="Approximate requested daily bars per symbol; default ~14 years")
+    parser.add_argument("--universe", default="research/long_term_trend/universe.csv")
+    parser.add_argument("--limit", type=int, default=0,
+                        help="Optional first-N-symbol smoke test; 0 evaluates the full frozen universe")
     args = parser.parse_args()
     if args.days < 1200:
         raise SystemExit("--days must be >= 1200 to cover long-term monthly/weekly history")
+
+    universe_path = Path(args.universe)
+    universe = pd.read_csv(universe_path).fillna("")
+    required = {"symbol", "sector", "group"}
+    if not required.issubset(universe.columns):
+        raise SystemExit(f"Universe CSV must contain columns: {sorted(required)}")
+    universe["symbol"] = universe["symbol"].astype(str).str.strip().str.upper()
+    if universe["symbol"].eq("").any() or universe["symbol"].duplicated().any():
+        raise SystemExit("Universe contains blank or duplicate symbols")
+    if args.limit > 0:
+        universe = universe.head(args.limit)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     fetcher = DataFetcher()
@@ -82,14 +95,19 @@ def main():
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "provider": "Yahoo Finance v8 only; adjusted OHLCV parser; no cross-vendor fallback",
         "requested_daily_bars": args.days,
-        "universe_type": "current user-watchlist and benchmark case studies; survivorship-biased",
+        "universe_file": str(universe_path),
+        "universe_type": "frozen sector-stratified list of currently listed symbols; survivorship and selection biased",
+        "symbols_requested": len(universe),
         "symbols": {},
     }
-    for symbol in SYMBOLS:
+    for row in universe.to_dict("records"):
+        symbol = row["symbol"]
         try:
             daily = fetch_yahoo_adjusted(fetcher, symbol, days=args.days)
             if daily is None or len(daily) < 500:
-                manifest["symbols"][symbol] = {"status": "SKIPPED", "rows": 0 if daily is None else len(daily)}
+                manifest["symbols"][symbol] = {
+                    "status": "SKIPPED", "sector": row["sector"], "group": row["group"],
+                    "rows": 0 if daily is None else len(daily)}
                 continue
             source = (getattr(daily, "attrs", {}) or {}).get("source", "UNKNOWN")
             daily = daily[["date", "open", "high", "low", "close", "volume"]].copy()
@@ -97,26 +115,42 @@ def main():
             weekly = completed_period_bars(daily, "W-FRI")
             monthly = completed_period_bars(daily, pd.offsets.MonthEnd())
             if len(weekly) < 52 or len(monthly) < 24:
-                manifest["symbols"][symbol] = {"status": "INSUFFICIENT_HISTORY", "daily": len(daily),
-                                               "weekly": len(weekly), "monthly": len(monthly)}
+                manifest["symbols"][symbol] = {
+                    "status": "INSUFFICIENT_HISTORY", "sector": row["sector"], "group": row["group"],
+                    "daily": len(daily), "weekly": len(weekly), "monthly": len(monthly)}
                 continue
             daily.to_csv(out / f"{symbol}_daily.csv", index=False)
             weekly.to_csv(out / f"{symbol}_weekly.csv", index=False)
             monthly.to_csv(out / f"{symbol}_monthly.csv", index=False)
             manifest["symbols"][symbol] = {
-                "status": "OK", "daily": len(daily), "weekly": len(weekly), "monthly": len(monthly),
+                "status": "OK", "sector": row["sector"], "group": row["group"],
+                "daily": len(daily), "weekly": len(weekly), "monthly": len(monthly),
                 "first_date": str(pd.to_datetime(daily["date"]).min().date()),
                 "last_date": str(pd.to_datetime(daily["date"]).max().date()),
                 "source": str(source),
                 "adjustment_policy": "Yahoo adjusted OHLCV parser applies adjusted-close factor consistently to OHLC",
             }
         except Exception as exc:
-            manifest["symbols"][symbol] = {"status": "ERROR", "error": str(exc)[:500]}
+            manifest["symbols"][symbol] = {
+                "status": "ERROR", "sector": row["sector"], "group": row["group"],
+                "error": str(exc)[:500]}
         time.sleep(1.0)
+
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    ok = sum(v.get("status") == "OK" for v in manifest["symbols"].values())
-    print(json.dumps({"output": str(out), "successful_symbols": ok, "manifest": manifest}, indent=2))
-    if ok == 0:
+    counts = pd.Series([v["status"] for v in manifest["symbols"].values()]).value_counts().to_dict()
+    sector_counts = {}
+    for sector in sorted(set(universe["sector"])):
+        items = [v for v in manifest["symbols"].values() if v.get("sector") == sector]
+        sector_counts[sector] = {
+            "requested": len(items), "ok": sum(v["status"] == "OK" for v in items),
+            "failed_or_insufficient": sum(v["status"] != "OK" for v in items),
+        }
+    summary = {
+        "output": str(out), "requested_symbols": len(universe),
+        "status_counts": counts, "sector_coverage": sector_counts,
+    }
+    print(json.dumps(summary, indent=2))
+    if counts.get("OK", 0) == 0:
         raise SystemExit("No symbols produced sufficient history")
 
 
