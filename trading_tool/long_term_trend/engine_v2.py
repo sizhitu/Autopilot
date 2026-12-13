@@ -244,7 +244,11 @@ def forward_outcomes(
                 "signal_date": str(cutoff.date()),
                 "entry_date": str(w.index[entry_idx].date()),
                 "exit_date": str(w.index[exit_idx].date()),
-                "phase": state["phase"],
+                # Keep raw and confirmed classifications separately. The
+                # cache contains the as-of confirmed state from walk_forward_states.
+                "phase": state["phase"],  # backward-compatible alias for raw phase
+                "raw_phase": state["phase"],
+                "confirmed_phase": state.get("confirmed_phase", state["phase"]),
                 "direction": state["direction"],
                 "ma_baseline_eligible": state["ma_baseline_eligible"],
                 "horizon_weeks": horizon,
