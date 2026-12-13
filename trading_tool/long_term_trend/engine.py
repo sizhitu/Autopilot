@@ -116,7 +116,7 @@ def _efficiency_ratio(close: pd.Series, period: int) -> Optional[float]:
     if len(close) <= period:
         return None
     change = abs(float(close.iloc[-1] - close.iloc[-1-period]))
-    volatility = float(close.diff().abs().iloc[-period+1:].sum())
+    volatility = float(close.diff().abs().iloc[-period:].sum())
     return change / volatility if volatility > 0 else 0.0
 
 
@@ -151,6 +151,9 @@ def analyze(monthly: pd.DataFrame, weekly: pd.DataFrame,
     cfg = config or TrendConfig()
     m = _bars(monthly, "monthly")
     w = _bars(weekly, "weekly")
+    # Never consume a monthly bar whose timestamp is later than the weekly as-of.
+    if len(w):
+        m = m.loc[m.index <= w.index[-1]]
     if len(m) < cfg.min_monthly_bars or len(w) < cfg.min_weekly_bars:
         return TrendResult(
             direction="INSUFFICIENT_DATA", phase="UNCONFIRMED", score=None,
@@ -223,14 +226,14 @@ def analyze(monthly: pd.DataFrame, weekly: pd.DataFrame,
         and not overextended
     )
     if direction == "UPTREND":
-        phase = "MATURE" if overextended else "CONFIRMED"
+        phase = "EXTENDED" if overextended else "CONFIRMED"
     elif direction == "DOWNTREND":
         phase = "DECLINING"
     else:
         phase = "TRANSITION_OR_RANGE"
 
     tier = "HIGH_CANDIDATE" if strict else "WATCH" if direction == "UPTREND" else "NONE"
-    participation = "WAIT_PULLBACK" if strict and overextended else (
+    participation = "WAIT_PULLBACK" if direction == "UPTREND" and overextended else (
         "ELIGIBLE_FOR_PAPER_TRIAL" if strict else "NO_SIGNAL"
     )
     # Do not let daily bars affect direction, score, tier, or participation.
