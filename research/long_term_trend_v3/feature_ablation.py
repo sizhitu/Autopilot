@@ -312,10 +312,21 @@ def main() -> None:
     top_bottom = compare_top_bottom(long_frame)
     top_bottom.to_csv(out_dir / "feature_top_bottom_comparison.csv", index=False)
 
+    feature_coverage = {
+        feature: {
+            "observations": int(pd.to_numeric(feature_frame[feature], errors="coerce").notna().sum()),
+            "missing_rate": float(pd.to_numeric(feature_frame[feature], errors="coerce").isna().mean()),
+        }
+        for feature in FEATURES
+    }
     report = {
         "symbols": int(feature_frame["symbol"].nunique()),
         "episodes": int(feature_frame[["symbol", "signal_date"]].drop_duplicates().shape[0]),
         "feature_count": len(FEATURES),
+        "feature_coverage": feature_coverage,
+        "mean_spy_benchmark_coverage": float(
+            pd.to_numeric(feature_frame["benchmark_coverage"], errors="coerce").mean()
+        ),
         "features": list(FEATURES),
         "train_only_quantile_edges": True,
         "as_of_rule": "Only weekly stock and SPY bars with date <= signal_date are used.",
