@@ -561,3 +561,52 @@ def test_reentry_gap_sensitivity_reports_changes_against_zero_gap():
     assert merged["episodes"] == 1
     assert merged["episode_count_delta"] == -1
     assert merged["positive_rate_delta_pp"] == pytest.approx(0.0)
+
+
+def test_grouped_ablation_trains_on_train_only_and_evaluates_chronological_partitions():
+    from research.long_term_trend_v3.grouped_ablation import run_grouped_ablation
+
+    outcome_rows = []
+    feature_rows = []
+    for partition, start in (("train", 0), ("validation", 100), ("holdout", 200)):
+        for i in range(30):
+            symbol = f"S{i % 10:02d}"
+            signal_date = (pd.Timestamp("2010-01-01") + pd.Timedelta(days=start + i)).date().isoformat()
+            positive = i % 2 == 0
+            outcome_rows.append({
+                "symbol": symbol, "signal_date": signal_date,
+                "partition": partition, "first_phase": "CONTINUING" if i % 3 else "FORMING",
+                "cost_bps_round_trip": 50.0, "horizon_weeks": 13,
+                "net_forward_return": 0.03 if positive else -0.02,
+            })
+            feature_rows.append({
+                "symbol": symbol, "signal_date": signal_date,
+                "partition": partition, "first_phase": "CONTINUING" if i % 3 else "FORMING",
+                "monthly_return_3m": 0.1 if positive else -0.1,
+                "monthly_return_6m": 0.2 if positive else -0.2,
+                "monthly_return_12m": 0.3 if positive else -0.3,
+                "weekly_der_13w": 0.5 if positive else -0.5,
+                "weekly_der_26w": 0.4 if positive else -0.4,
+                "ma_baseline_eligible": float(positive),
+                "positive_week_share_26w": 0.7 if positive else 0.3,
+                "negative_week_share_26w": 0.3 if positive else 0.7,
+                "longest_positive_run_26w": 8 if positive else 2,
+                "drawdown_from_trailing_high_26w": -0.02 if positive else -0.2,
+                "weeks_since_trailing_high_26w": 1 if positive else 20,
+                "recovery_from_trailing_low_26w": 0.2 if positive else 0.01,
+                "range_to_median_range_26w": 1.0,
+                "up_down_volume_ratio_26w": 1.2 if positive else 0.8,
+                "excess_return_13w_vs_spy": 0.1 if positive else -0.1,
+                "excess_return_26w_vs_spy": 0.2 if positive else -0.2,
+                "excess_return_52w_vs_spy": 0.3 if positive else -0.3,
+            })
+    result = run_grouped_ablation(
+        pd.DataFrame(outcome_rows), pd.DataFrame(feature_rows), horizons=(13,)
+    )
+    assert len(result) == 10
+    assert set(result["partition"]) == {"validation", "holdout"}
+    assert set(result["feature_group"]) == {
+        "v2_price_only", "v2_plus_persistence", "v2_plus_pullback",
+        "v2_plus_corrected_volume", "combined_v3_quality",
+    }
+    assert result["brier_score"].notna().all()
