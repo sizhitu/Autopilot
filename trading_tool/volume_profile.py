@@ -184,6 +184,7 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
         "data_start_date": data_start_date,
         "data_end_date": data_end_date,
         "price_basis": price_basis,
+        "profile_price_basis": price_basis,
         "volume_basis": volume_basis,
         "data_source": data_source,
         "data_quality": "not_independently_verified",
