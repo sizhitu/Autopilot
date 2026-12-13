@@ -17,7 +17,14 @@ def _empty(reason: str = "数据不足") -> dict[str, Any]:
         "status": "insufficient",
         "reason": reason,
         "method": "daily_ohlcv_uniform_range_estimate",
+        "algorithm_version": "2.0.0",
+        "window": 0,
         "lookback": 0,
+        "data_start_date": None,
+        "data_end_date": None,
+        "price_basis": "unknown",
+        "volume_basis": "unknown",
+        "data_quality": "not_independently_verified",
         "price_low": None,
         "price_high": None,
         "current_price": None,
@@ -129,6 +136,17 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
         "70": _value_area(hist, edges, poc_idx, 0.70),
         "90": _value_area(hist, edges, poc_idx, 0.90),
     }
+    attrs = getattr(df, "attrs", {}) or {}
+    price_basis = str(attrs.get("price_basis") or "unknown")
+    volume_basis = str(attrs.get("volume_basis") or "unknown")
+    data_source = str(attrs.get("data_source") or "unknown")
+    data_start_date = data_end_date = None
+    if "date" in df.columns:
+        dates = pd.to_datetime(df["date"], errors="coerce").dropna()
+        if not dates.empty:
+            data_start_date = dates.iloc[0].strftime("%Y-%m-%d")
+            data_end_date = dates.iloc[-1].strftime("%Y-%m-%d")
+
     current = float(close[-1])
     area70 = areas["70"]
     if current > area70["vah"]:
@@ -151,7 +169,15 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
         "status": "ok",
         "reason": "",
         "method": "daily_ohlcv_uniform_range_estimate",
+        "algorithm_version": "2.0.0",
+        "window": int(len(data)),
         "lookback": int(len(data)),
+        "data_start_date": data_start_date,
+        "data_end_date": data_end_date,
+        "price_basis": price_basis,
+        "volume_basis": volume_basis,
+        "data_source": data_source,
+        "data_quality": "not_independently_verified",
         "price_low": price_low,
         "price_high": price_high,
         "current_price": current,
@@ -161,5 +187,5 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
         "poc": areas["70"]["poc"],
         "value_areas": areas,
         "bins": distribution,
-        "source_note": "日线OHLCV区间均匀分配估算；非逐笔成交分布，不代表真实持仓成本。",
+        "source_note": "日线OHLCV区间均匀分配估算；非逐笔成交分布，不代表真实持仓成本。历史成交量的拆股/送转股份单位尚未完成跨数据源独立核验。",
     }
