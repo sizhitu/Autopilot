@@ -79,6 +79,13 @@ def simulate_paper_trials(monthly: pd.DataFrame, weekly: pd.DataFrame,
                 trials.append(_close_trial(active, bar, date, "REACHED_2R"))
                 active = None
 
+        # While a trial is open (or on the bar it closes), do not start another
+        # event. Re-arm only after a later completed week is observed without
+        # the candidate condition; this is conservative if a reset occurred
+        # and recovered while the previous trial was still active.
+        if had_active_at_bar_start:
+            continue
+
         # A signal is known only from the prior completed weekly close.
         signal = None
         candidate = False
@@ -97,7 +104,7 @@ def simulate_paper_trials(monthly: pd.DataFrame, weekly: pd.DataFrame,
 
         # Never exit and re-enter in the same bar. A persistent candidate cannot
         # create repeated dependent trials; it must reset before another entry.
-        if active is None and not had_active_at_bar_start and candidate and armed:
+        if active is None and candidate and armed:
             if signal is None or signal.atr is None or signal.support is None:
                 continue
             # Consume this candidate event once, even if its risk geometry is invalid.
