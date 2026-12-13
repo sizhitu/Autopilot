@@ -342,3 +342,43 @@ def test_matched_comparison_reports_symbol_cluster_uncertainty():
     assert np.isfinite(result.iloc[0]["symbol_balanced_positive_rate_delta_ci_high_pp"])
     assert result.iloc[0]["symbol_balanced_positive_rate_delta_ci_low_pp"] <= result.iloc[0]["symbol_balanced_positive_rate_delta_pp"]
     assert result.iloc[0]["symbol_balanced_positive_rate_delta_pp"] <= result.iloc[0]["symbol_balanced_positive_rate_delta_ci_high_pp"]
+
+
+
+def test_train_quantile_edges_are_fitted_only_from_supplied_training_values():
+    from research.long_term_trend_v3.feature_ablation import (
+        apply_quantile_bins, fit_train_quantile_edges,
+    )
+
+    train = pd.Series([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    edges = fit_train_quantile_edges(train, bins=5)
+    bins = apply_quantile_bins(pd.Series([1, 5, 10, 100]), edges)
+    assert edges == pytest.approx([2.8, 4.6, 6.4, 8.2])
+    assert bins.tolist() == ["Q1", "Q3", "Q5", "Q5"]
+
+
+def test_asof_feature_ablation_ignores_all_future_stock_and_benchmark_bars():
+    from research.long_term_trend_v3.feature_ablation import compute_asof_features
+
+    close = np.linspace(30, 70, 80) + np.sin(np.arange(80)) * 2
+    stock = bars(close)
+    benchmark = bars(np.linspace(100, 130, 80) + np.cos(np.arange(80)))
+    as_of = stock.loc[69, "date"]
+    baseline = compute_asof_features(stock, benchmark, as_of)
+
+    future_stock = pd.concat([
+        stock,
+        pd.DataFrame({
+            "date": [as_of + pd.Timedelta(days=7)],
+            "high": [10000.0], "low": [1.0], "close": [9000.0], "volume": [1e12],
+        }),
+    ], ignore_index=True)
+    future_benchmark = pd.concat([
+        benchmark,
+        pd.DataFrame({
+            "date": [as_of + pd.Timedelta(days=7)],
+            "high": [10000.0], "low": [1.0], "close": [9000.0], "volume": [1e12],
+        }),
+    ], ignore_index=True)
+    extended = compute_asof_features(future_stock, future_benchmark, as_of)
+    assert extended == baseline
