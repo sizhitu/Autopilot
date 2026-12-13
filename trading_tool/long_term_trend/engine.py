@@ -70,9 +70,12 @@ def _bars(frame: pd.DataFrame, name: str) -> pd.DataFrame:
         raise ValueError(f"{name} contains duplicate bar dates")
     if (df[["high", "low", "open", "close"]] <= 0).any().any():
         raise ValueError(f"{name} contains non-positive prices")
-    if (df["high"] < df[["open", "low", "close"]].max(axis=1)).any():
+    # Floating-point adjustment/resampling can create sub-ULP OHLC differences.
+    # Tolerate numerical noise, but still reject economically meaningful violations.
+    tolerance = np.maximum(1e-8, df[["open", "high", "low", "close"]].abs().max(axis=1) * 1e-10)
+    if (df["high"] + tolerance < df[["open", "low", "close"]].max(axis=1)).any():
         raise ValueError(f"{name} has invalid high values")
-    if (df["low"] > df[["open", "high", "close"]].min(axis=1)).any():
+    if (df["low"] - tolerance > df[["open", "high", "close"]].min(axis=1)).any():
         raise ValueError(f"{name} has invalid low values")
     return df
 
