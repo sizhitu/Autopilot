@@ -537,3 +537,27 @@ def test_discrete_feature_compares_highest_available_training_quantile_bin():
     assert row["top_bin"] == "Q4"
     assert row["paired_symbols"] == 2
     assert row["symbol_balanced_positive_delta_pp"] == pytest.approx(100.0)
+
+
+def test_reentry_gap_sensitivity_reports_changes_against_zero_gap():
+    from research.long_term_trend_v3.reentry_sensitivity import evaluate_reentry_gaps
+
+    dates = pd.date_range("2022-01-07", periods=3, freq="W-FRI")
+    outcomes = pd.DataFrame({
+        "symbol": ["AAA"] * 3,
+        "signal_date": [date.date().isoformat() for date in dates],
+        "confirmed_phase": ["CONTINUING", "RANGE", "CONTINUING"],
+        "partition": ["holdout"] * 3,
+        "cost_bps_round_trip": [50.0] * 3,
+        "horizon_weeks": [13] * 3,
+        "net_forward_return": [0.10, -0.20, 0.05],
+        "max_adverse_excursion": [-0.10, -0.25, -0.12],
+        "max_favorable_excursion": [0.15, 0.05, 0.10],
+    })
+    result = evaluate_reentry_gaps(outcomes, gaps=(0, 1))
+    base = result.loc[result.reentry_gap_weeks == 0].iloc[0]
+    merged = result.loc[result.reentry_gap_weeks == 1].iloc[0]
+    assert base["episodes"] == 2
+    assert merged["episodes"] == 1
+    assert merged["episode_count_delta"] == -1
+    assert merged["positive_rate_delta_pp"] == pytest.approx(0.0)
