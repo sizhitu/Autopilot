@@ -1,5 +1,9 @@
 name: Long-term trend V3 research feature tests
 
+concurrency:
+  group: long-term-trend-v3-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches:
@@ -40,6 +44,10 @@ jobs:
       - run: python -m pip install "numpy>=1.26" "pandas>=2.1" "requests>=2.28"
       - name: Collect the frozen exploratory universe
         run: python research/long_term_trend/collect_case_study_data.py --days 3500
+      - name: Validate V2 quality diagnostics across the same frozen 113-symbol dataset
+        env:
+          PYTHONPATH: .
+        run: python research/long_term_trend_v3/validate_quality_universe.py --min-symbols 30 --step-weeks 13
       - name: Generate frozen V2 snapshot comparator
         env:
           PYTHONPATH: .
@@ -68,5 +76,6 @@ jobs:
             research_data/long_term_trend_case_study/
             research_results/long_term_trend_v2/
             research_results/long_term_trend_v3/
+            research_results/v2_trend_quality_universe/
           if-no-files-found: warn
           retention-days: 30
