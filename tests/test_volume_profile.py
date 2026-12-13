@@ -289,3 +289,6 @@ def test_profile_history_requires_matching_split_only_price_series():
     mismatch = candidate.copy()
     mismatch.loc[mismatch.index[-1], "profile_close"] += 1
     assert not is_compatible_profile_history(mismatch, reference)
+    date_mismatch = candidate.copy()
+    date_mismatch.loc[date_mismatch.index[-5], "date"] += pd.Timedelta(days=1)
+    assert not is_compatible_profile_history(date_mismatch, reference)
