@@ -154,7 +154,7 @@ def test_sina_split_heuristic_adjusts_historical_volume_to_current_share_units()
     assert adjusted.attrs["volume_basis"] == "split_adjusted_estimate"
 
 
-def test_yahoo_split_events_adjust_only_pre_split_volume():
+def test_yahoo_split_adjusted_ohlc_and_volume_are_not_adjusted_twice():
     from trading_tool.data_fetcher import _parse_yahoo_chart_frame
 
     timestamps = [
@@ -167,11 +167,11 @@ def test_yahoo_split_events_adjust_only_pre_split_volume():
         "timestamp": timestamps,
         "indicators": {
             "quote": [{
-                "open": [100.0, 50.0], "high": [101.0, 51.0],
-                "low": [99.0, 49.0], "close": [100.0, 50.0],
-                "volume": [1000.0, 2000.0],
+                "open": [49.0, 50.0], "high": [51.0, 51.0],
+                "low": [48.0, 49.0], "close": [50.0, 50.0],
+                "volume": [2000.0, 2000.0],
             }],
-            "adjclose": [{"adjclose": [100.0, 50.0]}],
+            "adjclose": [{"adjclose": [50.0, 50.0]}],
         },
         "events": {
             "splits": {
@@ -185,10 +185,10 @@ def test_yahoo_split_events_adjust_only_pre_split_volume():
     frame = _parse_yahoo_chart_frame(payload)
     assert frame["volume"].tolist() == [2000.0, 2000.0]
     assert frame["profile_close"].tolist() == [50.0, 50.0]
-    assert frame["profile_open"].tolist() == [50.0, 50.0]
-    assert frame.attrs["profile_price_basis"] == "split_adjusted_raw_ohlc"
-    assert frame.attrs["split_adjustments_applied"] == 1
-    assert frame.attrs["volume_basis"] == "split_adjusted_to_latest_shares"
+    assert frame["profile_open"].tolist() == [49.0, 50.0]
+    assert frame.attrs["profile_price_basis"] == "yahoo_split_adjusted_ohlc"
+    assert frame.attrs["split_events_observed"] == 1
+    assert frame.attrs["volume_basis"] == "yahoo_split_adjusted_shares"
 
 
 
@@ -241,8 +241,9 @@ def test_yahoo_cash_dividend_event_does_not_change_historical_volume():
     # because a cash dividend does not change the traded share count.
     assert frame["close"].tolist() == [99.0, 99.0]
     assert frame["profile_close"].tolist() == [100.0, 99.0]
-    assert frame.attrs["profile_price_basis"] == "split_adjusted_raw_ohlc"
-    assert frame.attrs["split_adjustments_applied"] == 0
+    assert frame.attrs["profile_price_basis"] == "yahoo_split_adjusted_ohlc"
+    assert frame.attrs["split_events_observed"] == 0
+    assert frame.attrs["volume_basis"] == "yahoo_split_adjusted_shares"
 
 
 
@@ -257,8 +258,8 @@ def test_volume_profile_prefers_split_only_prices_when_available():
         df[column] = df[column] * 0.90
     df.attrs.update({
         "price_basis": "dividend_adjusted",
-        "profile_price_basis": "split_adjusted_raw_ohlc",
-        "volume_basis": "split_adjusted_to_latest_shares",
+        "profile_price_basis": "yahoo_split_adjusted_ohlc",
+        "volume_basis": "yahoo_split_adjusted_shares",
         "data_source": "yahoo_chart",
     })
     result = compute_volume_profile(df)
@@ -300,5 +301,5 @@ def test_profile_history_requires_matching_split_only_price_series():
 def test_empty_profile_keeps_versioned_cache_metadata_schema():
     result = compute_volume_profile(_bars(10))
     assert result["status"] == "insufficient"
-    assert result["algorithm_version"] == "2.1.0"
+    assert result["algorithm_version"] == "2.2.0"
     assert result["profile_price_basis"] == "unknown"
