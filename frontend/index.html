@@ -322,6 +322,15 @@ body {
   font-size:11px; line-height:1.6;
 }
 .vp-summary b { color:var(--gold); font-weight:600; }
+.vp-area-90 { fill:rgba(214,168,75,.075); animation:vpAreaReveal .32s ease-out both; }
+.vp-area-70 { fill:rgba(214,168,75,.17); animation:vpCoreReveal .32s ease-out both; }
+.vp-area-edge { stroke:rgba(214,168,75,.62); stroke-width:1; stroke-dasharray:3 3; }
+.vp-area-label { fill:#e6c477; font-size:8px; font-weight:700; letter-spacing:.2px; }
+@keyframes vpAreaReveal { from { opacity:.015; } to { opacity:.11; } }
+@keyframes vpCoreReveal { from { opacity:.3; } to { opacity:.78; } }
+@media (prefers-reduced-motion: reduce) {
+  .vp-area-90,.vp-area-70 { animation:none; }
+}
 .toolbar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
 .toolbar label { font-size:11px; color:var(--text-dim); }
 .toolbar input[type="number"], .toolbar input[type="text"] {
@@ -3267,6 +3276,8 @@ function renderVolumeProfile(profile) {
   const maxVol = Math.max(1, ...bins.map(x => Number(x.volume) || 0));
   const current = Number(profile.current_price);
   const poc = Number(area.poc), vah = Number(area.vah), val = Number(area.val);
+  const area70 = profile.value_areas['70'] || area;
+  const area90 = profile.value_areas['90'] || area;
   if (![minP, maxP, current, poc, vah, val].every(Number.isFinite) || maxP <= minP) {
     body.innerHTML = '<div style="padding:10px 2px;text-align:center;">价格分布数据无效</div>';
     return;
@@ -3292,20 +3303,28 @@ function renderVolumeProfile(profile) {
     const outline = isPoc ? ' stroke="#fff0a6" stroke-width="1" stroke-opacity=".95"' : '';
     return '<rect x="' + x0 + '" y="' + y.toFixed(2) + '" width="' + width.toFixed(2) + '" height="' + h.toFixed(2) + '" rx="1" fill="' + fill + '" opacity="' + opacity.toFixed(2) + '"' + outline + '/>';
   }).join('');
-  const yVah = yAt(vah), yVal = yAt(val), yCurrent = yAt(current);
-  const svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="筹码峰估算成交量分布图" style="width:100%;height:auto;display:block;">'
+  const yVah = yAt(vah), yVal = yAt(val), yCurrent = yAt(current), yPoc = yAt(poc);
+  const a70Top = yAt(Number(area70.vah)), a70Bottom = yAt(Number(area70.val));
+  const a90Top = yAt(Number(area90.vah)), a90Bottom = yAt(Number(area90.val));
+  const regionRect = function (cls, y1, y2, opacity) {
+    const yy = Math.min(y1, y2), hh = Math.max(0, Math.abs(y2 - y1));
+    return '<rect class="' + cls + '" x="' + (x0 - 5) + '" y="' + yy.toFixed(2) + '" width="' + (maxW + 7) + '" height="' + hh.toFixed(2) + '" rx="2" opacity="' + opacity + '"/>';
+  };
+  const svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="筹码峰估算成交量分布图，显示70%核心价值区和90%扩展价值区" style="width:100%;height:auto;display:block;">'
     + '<text x="3" y="14" fill="var(--text-dim)" font-size="10">' + maxP.toFixed(2) + '</text>'
     + '<text x="3" y="' + (top + plotH + 3) + '" fill="var(--text-dim)" font-size="10">' + minP.toFixed(2) + '</text>'
+    + regionRect('vp-area-90', a90Top, a90Bottom, _volumeProfileCoverage === 90 ? '.72' : '.28')
+    + regionRect('vp-area-70', a70Top, a70Bottom, _volumeProfileCoverage === 70 ? '.88' : '.48')
     + '<line x1="' + (x0 - 5) + '" y1="' + top + '" x2="' + (x0 - 5) + '" y2="' + (top + plotH) + '" stroke="var(--border)" stroke-width="1"/>'
     + bars
-    + '<line x1="' + (x0 - 4) + '" y1="' + yVah.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVah.toFixed(2) + '" stroke="#101820" stroke-width="4" opacity=".9"/>'
-    + '<line x1="' + (x0 - 4) + '" y1="' + yVah.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVah.toFixed(2) + '" stroke="#38bdf8" stroke-width="2" stroke-dasharray="6 3"/>'
-    + '<line x1="' + (x0 - 4) + '" y1="' + yVal.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVal.toFixed(2) + '" stroke="#101820" stroke-width="4" opacity=".9"/>'
-    + '<line x1="' + (x0 - 4) + '" y1="' + yVal.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVal.toFixed(2) + '" stroke="#38bdf8" stroke-width="2" stroke-dasharray="6 3"/>'
-    + '<line x1="' + (x0 - 4) + '" y1="' + yCurrent.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yCurrent.toFixed(2) + '" stroke="var(--text)" stroke-width="1.4"/>'
-    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.max(10, yVah - 2).toFixed(2) + '" fill="#38bdf8" font-size="9" font-weight="700" stroke="#101820" stroke-width="2.5" paint-order="stroke">VAH</text>'
-    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.min(H - 2, yVal + 9).toFixed(2) + '" fill="#38bdf8" font-size="9" font-weight="700" stroke="#101820" stroke-width="2.5" paint-order="stroke">VAL</text>'
-    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.max(10, Math.min(H - 2, yCurrent - 2)).toFixed(2) + '" fill="var(--text)" font-size="9">现价</text>'
+    + '<line x1="' + (x0 - 4) + '" y1="' + yVah.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVah.toFixed(2) + '" stroke="#e6b65c" stroke-width="1.6" stroke-dasharray="5 3"/>'
+    + '<line x1="' + (x0 - 4) + '" y1="' + yVal.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVal.toFixed(2) + '" stroke="#e6b65c" stroke-width="1.6" stroke-dasharray="5 3"/>'
+    + '<line x1="' + (x0 - 4) + '" y1="' + yPoc.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yPoc.toFixed(2) + '" stroke="#f1c40f" stroke-width="1.5"/>'
+    + '<line x1="' + (x0 - 4) + '" y1="' + yCurrent.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yCurrent.toFixed(2) + '" stroke="#35c995" stroke-width="1.8"/>'
+    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.max(10, yVah - 2).toFixed(2) + '" fill="#e6b65c" font-size="8.5" font-weight="700" stroke="#101820" stroke-width="2.5" paint-order="stroke">VAH ' + vah.toFixed(2) + '</text>'
+    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.min(H - 2, yVal + 9).toFixed(2) + '" fill="#e6b65c" font-size="8.5" font-weight="700" stroke="#101820" stroke-width="2.5" paint-order="stroke">VAL ' + val.toFixed(2) + '</text>'
+    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.max(10, Math.min(H - 2, yPoc - 3)).toFixed(2) + '" fill="#f1c40f" font-size="8.5" font-weight="700" stroke="#101820" stroke-width="2.5" paint-order="stroke">POC ' + poc.toFixed(2) + '</text>'
+    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.max(10, Math.min(H - 2, yCurrent - 3)).toFixed(2) + '" fill="#35c995" font-size="8.5" font-weight="700" stroke="#101820" stroke-width="2.5" paint-order="stroke">现价 ' + current.toFixed(2) + '</text>'
     + '</svg>';
   const position = profile.current_position_label || '位置未知';
   const binWidth = (maxP - minP) / bins.length;
@@ -3326,8 +3345,10 @@ function renderVolumeProfile(profile) {
     + '<span><i style="background:#35b779;"></i>低密度</span>'
     + '<span><i style="background:#e68e35;"></i>高密度</span>'
     + '<span><i style="background:#d4af37;border:1px solid #fff0a6;"></i>POC 核心</span>'
-    + '<span><i style="width:14px;height:0;border-top:2px dashed #38bdf8;background:transparent;border-radius:0;"></i>价值区间</span>'
-    + '<span><i style="width:14px;height:0;border-top:2px solid var(--text);background:transparent;border-radius:0;"></i>现价</span>'
+    + '<span><i style="background:rgba(214,168,75,.18);border:1px solid rgba(214,168,75,.5);"></i>90%扩展区</span>'
+    + '<span><i style="background:rgba(214,168,75,.55);border:1px solid #d6a84b;"></i>70%核心区</span>'
+    + '<span><i style="width:14px;height:0;border-top:2px solid #f1c40f;background:transparent;border-radius:0;"></i>POC</span>'
+    + '<span><i style="width:14px;height:0;border-top:2px solid #35c995;background:transparent;border-radius:0;"></i>现价</span>'
     + '</div>'
     + '<div style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:5px;">'
     + '<span>POC <b style="color:#d4af37;">' + poc.toFixed(2) + '</b></span>'
