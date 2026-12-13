@@ -1590,6 +1590,24 @@ body.landing-locked #freeBanner { display: none !important; }
       <div id="volConvPanels" style="display:grid;grid-template-columns:1fr;gap:10px;"></div>
     </div>
 
+    <div class="card" id="volumeProfileCard" style="margin-top:8px;">
+      <div class="card-title" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <span>筹码峰 · 成交量分布
+          <span class="help-q" onclick="event.stopPropagation();toggleHelp(this)" title="说明">?
+            <span class="help-pop" onclick="event.stopPropagation()">
+              <div class="hp-row"><b>70% / 90%</b><br>表示从最大成交量价位（POC）向两侧累加，覆盖样本成交量的目标比例；不是上涨概率或真实持仓者成本比例。</div>
+              <div class="hp-row"><b>POC / VAH / VAL</b><br>POC 是估算成交量最大的价格档；VAH / VAL 是对应成交量价值区间的上沿与下沿。</div>
+              <div class="hp-row"><b>数据口径</b><br>当前使用日线 OHLCV，将每根 K 线成交量按其高低价区间均匀分配到价格档。它是成交量分布估算，不是逐笔成交还原，也不代表真实股东持仓成本；只作独立结构参考，不改变策略信号。</div>
+            </span>
+          </span>
+        </span>
+        <span style="display:flex;gap:4px;flex-shrink:0;">
+          <button type="button" id="vpCoverage70" class="on" onclick="setVolumeProfileCoverage(70)" style="padding:3px 9px;font-size:11px;">70%</button>
+          <button type="button" id="vpCoverage90" onclick="setVolumeProfileCoverage(90)" style="padding:3px 9px;font-size:11px;">90%</button>
+        </span>
+      </div>
+      <div id="volumeProfileBody" style="font-size:12px;line-height:1.5;color:var(--text-dim);">等待分析</div>
+    </div>
     <div class="card">
       <div class="card-title">三层一致性检验
         <span class="help-q" onclick="event.stopPropagation();toggleHelp(this)" title="三层说明">?
@@ -3199,6 +3217,78 @@ function switchTab(name, el) {
   if (name === 'admin') loadAdmin();
 }
 
+let _lastVolumeProfile = null;
+let _volumeProfileCoverage = 70;
+
+function setVolumeProfileCoverage(value) {
+  _volumeProfileCoverage = Number(value) === 90 ? 90 : 70;
+  renderVolumeProfile(_lastVolumeProfile);
+}
+
+function updateVolumeProfile(profile) {
+  _lastVolumeProfile = profile && typeof profile === 'object' ? profile : null;
+  renderVolumeProfile(_lastVolumeProfile);
+}
+
+function renderVolumeProfile(profile) {
+  const body = document.getElementById('volumeProfileBody');
+  const b70 = document.getElementById('vpCoverage70');
+  const b90 = document.getElementById('vpCoverage90');
+  if (!body) return;
+  if (b70) b70.classList.toggle('on', _volumeProfileCoverage === 70);
+  if (b90) b90.classList.toggle('on', _volumeProfileCoverage === 90);
+  const area = profile && profile.value_areas && profile.value_areas[String(_volumeProfileCoverage)];
+  const bins = profile && Array.isArray(profile.bins) ? profile.bins : [];
+  if (!profile || profile.status !== 'ok' || !area || bins.length < 8) {
+    body.innerHTML = '<div style="padding:10px 2px;text-align:center;">样本或成交量不足，暂不绘制筹码分布</div>';
+    return;
+  }
+  const minP = Number(profile.price_low), maxP = Number(profile.price_high);
+  const maxVol = Math.max(1, ...bins.map(x => Number(x.volume) || 0));
+  const current = Number(profile.current_price);
+  const poc = Number(area.poc), vah = Number(area.vah), val = Number(area.val);
+  if (![minP, maxP, current, poc, vah, val].every(Number.isFinite) || maxP <= minP) {
+    body.innerHTML = '<div style="padding:10px 2px;text-align:center;">价格分布数据无效</div>';
+    return;
+  }
+  const W = 320, H = 224, top = 12, plotH = 184, x0 = 74, maxW = 184;
+  const yAt = p => top + (maxP - p) / (maxP - minP) * plotH;
+  const rows = bins.slice().reverse();
+  const rowH = plotH / rows.length;
+  const bars = rows.map((b, i) => {
+    const lo = Number(b.low), hi = Number(b.high), v = Number(b.volume) || 0;
+    const mid = (lo + hi) / 2;
+    const y = top + i * rowH + Math.max(0.3, rowH * 0.12);
+    const h = Math.max(1, rowH * 0.76);
+    const width = Math.max(0.5, v / maxVol * maxW);
+    const inArea = mid >= val && mid <= vah;
+    const isPoc = mid >= Number(area.poc_low) && mid <= Number(area.poc_high);
+    const fill = isPoc ? '#d4af37' : (inArea ? '#4b8bc7' : '#718096');
+    return '<rect x="' + x0 + '" y="' + y.toFixed(2) + '" width="' + width.toFixed(2) + '" height="' + h.toFixed(2) + '" rx="1" fill="' + fill + '" opacity="' + (inArea ? '.92' : '.62') + '"/>';
+  }).join('');
+  const yVah = yAt(vah), yVal = yAt(val), yCurrent = yAt(current);
+  const svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="筹码峰估算成交量分布图" style="width:100%;height:auto;display:block;">'
+    + '<text x="3" y="14" fill="var(--text-dim)" font-size="10">' + maxP.toFixed(2) + '</text>'
+    + '<text x="3" y="' + (top + plotH + 3) + '" fill="var(--text-dim)" font-size="10">' + minP.toFixed(2) + '</text>'
+    + '<line x1="' + (x0 - 5) + '" y1="' + top + '" x2="' + (x0 - 5) + '" y2="' + (top + plotH) + '" stroke="var(--border)" stroke-width="1"/>'
+    + bars
+    + '<line x1="' + (x0 - 4) + '" y1="' + yVah.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVah.toFixed(2) + '" stroke="#4b8bc7" stroke-width="1" stroke-dasharray="3 2"/>'
+    + '<line x1="' + (x0 - 4) + '" y1="' + yVal.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVal.toFixed(2) + '" stroke="#4b8bc7" stroke-width="1" stroke-dasharray="3 2"/>'
+    + '<line x1="' + (x0 - 4) + '" y1="' + yCurrent.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yCurrent.toFixed(2) + '" stroke="var(--text)" stroke-width="1.4"/>'
+    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.max(10, yVah - 2).toFixed(2) + '" fill="#4b8bc7" font-size="9">VAH</text>'
+    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.min(H - 2, yVal + 9).toFixed(2) + '" fill="#4b8bc7" font-size="9">VAL</text>'
+    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.max(10, Math.min(H - 2, yCurrent - 2)).toFixed(2) + '" fill="var(--text)" font-size="9">现价</text>'
+    + '</svg>';
+  const position = profile.current_position_label || '位置未知';
+  body.innerHTML = svg
+    + '<div style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:5px;">'
+    + '<span>POC <b style="color:var(--gold);">' + poc.toFixed(2) + '</b></span>'
+    + '<span>VAH <b>' + vah.toFixed(2) + '</b></span>'
+    + '<span>VAL <b>' + val.toFixed(2) + '</b></span>'
+    + '<span>现价 <b>' + current.toFixed(2) + '</b> · ' + position + '</span>'
+    + '</div><div style="font-size:10px;color:var(--text-dim);margin-top:5px;">覆盖约 ' + _volumeProfileCoverage + '% 样本成交量 · ' + Number(profile.lookback || bins.length) + ' 根日线估算</div>';
+}
+
 function updateVolumeConvergence(vc) {
   const overall = document.getElementById('volConvOverall');
   const panels = document.getElementById('volConvPanels');
@@ -3924,6 +4014,7 @@ async function fetchQuote(symbol, name, market) {
     updateNineTurnDetail(json.nine_turn);
     updateHlVal(json.high_low, json.valuation);
     updateVolumeConvergence(json.volume_convergence);
+    updateVolumeProfile(json.chart && json.chart.volume_profile);
     applyProfileBits(json.industry, json.business_summary);
     if (!json.industry || !json.business_summary) {
       fetchProfile(symbol);
