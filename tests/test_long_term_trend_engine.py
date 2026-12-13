@@ -97,3 +97,13 @@ def test_wilson_interval_does_not_claim_95_percent_from_small_sample():
     summary = summarize_trials(trials)
     assert summary["success_rate"] == 0.95
     assert summary["wilson_95_low"] < 0.95
+
+
+def test_comparison_modes_share_same_weekly_entry_and_exit_framework():
+    monthly = make_bars(60, "MONTH_END")
+    weekly = make_bars(240, "W-FRI")
+    for mode in ("ma_baseline", "structure_only", "full"):
+        trials = simulate_paper_trials(monthly, weekly, mode=mode)
+        if not trials.empty:
+            assert set(trials["signal_mode"]) == {mode}
+            assert (pd.to_datetime(trials["entry_date"]) > pd.to_datetime(trials["signal_date"])).all()
