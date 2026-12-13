@@ -6,6 +6,7 @@ from research.long_term_trend_v3.features import (
     close_to_close_volume_participation,
     episode_forward_outcomes,
     pullback_quality,
+    relative_strength,
     trend_episodes,
     trend_persistence,
 )
@@ -143,3 +144,25 @@ def test_features_fail_closed_on_non_finite_market_data():
     assert pullback["drawdown_from_trailing_high"] is None
     assert pullback["range_to_median_range"] is None
     assert persistence["positive_week_share"] is None
+
+
+
+def test_relative_strength_uses_only_benchmark_data_available_as_of_stock_date():
+    stock = bars([10 + i for i in range(60)])
+    benchmark = bars([10 + i * 0.5 for i in range(60)])
+    future = bars([1000, 2000, 3000])
+    future["date"] = pd.date_range("2025-01-03", periods=3, freq="W-FRI")
+    extended_benchmark = pd.concat([benchmark, future], ignore_index=True)
+    baseline = relative_strength(stock, benchmark, periods=(13, 26))
+    extended = relative_strength(stock, extended_benchmark, periods=(13, 26))
+    assert baseline == extended
+    assert baseline["excess_return_13w"] is not None
+    assert baseline["benchmark_coverage"] == 1.0
+
+
+def test_relative_strength_reports_missing_benchmark_coverage():
+    stock = bars([10 + i for i in range(10)])
+    benchmark = bars([10 + i for i in range(3)])
+    result = relative_strength(stock, benchmark, periods=(5,))
+    assert result["benchmark_coverage"] < 1.0
+    assert result["excess_return_5w"] is None
