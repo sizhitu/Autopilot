@@ -544,7 +544,7 @@ def test_tencent_raw_volume_fetch_reads_unadjusted_day_rows():
             'var kline = {"data":{"sh600519":{"day":['
             '["2025-01-01","100","101","102","99","1000"],'
             '["2025-01-02","101","102","103","100","1200"]'
-            ']}}};'
+            ']}}}'
         )
 
     class FakeSession:
