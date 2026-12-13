@@ -90,6 +90,16 @@ def test_profile_reports_vendor_adjustment_provenance_without_claiming_verified_
     assert "A股供应商送转股份口径仍待独立核验" in result["source_note"]
 
 
+def test_profile_uses_profile_volume_without_mutating_strategy_volume():
+    df = _bars(80)
+    df["profile_volume"] = df["volume"] * 2.0
+    original_strategy_volume = df["volume"].copy()
+    result = compute_volume_profile(df)
+    assert result["status"] == "ok"
+    assert np.isclose(result["total_volume"], df["profile_volume"].sum())
+    pd.testing.assert_series_equal(df["volume"], original_strategy_volume)
+
+
 def test_profile_does_not_mutate_input_dataframe_or_its_metadata():
     df = _bars(80)
     df.attrs["price_basis"] = "raw"
@@ -150,7 +160,8 @@ def test_sina_split_heuristic_adjusts_historical_volume_to_current_share_units()
     })
     adjusted = DataFetcher._adjust_cn_splits(raw)
     assert adjusted["close"].tolist() == [50.0, 50.0, 51.0]
-    assert adjusted["volume"].tolist() == [2000.0, 2000.0, 1500.0]
+    assert adjusted["volume"].tolist() == [1000.0, 2000.0, 1500.0]
+    assert adjusted["profile_volume"].tolist() == [2000.0, 2000.0, 1500.0]
     assert adjusted.attrs["volume_basis"] == "split_adjusted_estimate"
 
 
@@ -282,6 +293,7 @@ def test_profile_history_requires_matching_split_only_price_series():
     for frame in (reference, candidate):
         for name in ("open", "high", "low", "close"):
             frame[f"profile_{name}"] = frame[name]
+        frame["profile_volume"] = frame["volume"] * 1.5
         frame.attrs.update({
             "data_source": "yahoo_chart",
             "price_basis": "adjusted",
@@ -292,6 +304,9 @@ def test_profile_history_requires_matching_split_only_price_series():
     mismatch = candidate.copy()
     mismatch.loc[mismatch.index[-1], "profile_close"] += 1
     assert not is_compatible_profile_history(mismatch, reference)
+    volume_mismatch = candidate.copy()
+    volume_mismatch.loc[volume_mismatch.index[-1], "profile_volume"] += 1
+    assert not is_compatible_profile_history(volume_mismatch, reference)
     date_mismatch = candidate.copy()
     date_mismatch.loc[date_mismatch.index[-5], "date"] += pd.Timedelta(days=1)
     assert not is_compatible_profile_history(date_mismatch, reference)
