@@ -189,3 +189,23 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
         "bins": distribution,
         "source_note": "日线OHLCV区间均匀分配估算；非逐笔成交分布，不代表真实持仓成本。历史成交量的拆股/送转股份单位尚未完成跨数据源独立核验。",
     }
+
+
+def is_compatible_profile_history(candidate: pd.DataFrame, reference: pd.DataFrame) -> bool:
+    """Only extend the profile window when the final bar and all data bases match."""
+    if (not isinstance(candidate, pd.DataFrame) or not isinstance(reference, pd.DataFrame)
+            or len(candidate) <= len(reference) or "date" not in candidate.columns
+            or "date" not in reference.columns):
+        return False
+    candidate_date = pd.to_datetime(candidate["date"].iloc[-1], errors="coerce")
+    reference_date = pd.to_datetime(reference["date"].iloc[-1], errors="coerce")
+    if pd.isna(candidate_date) or pd.isna(reference_date) or candidate_date != reference_date:
+        return False
+    candidate_attrs = getattr(candidate, "attrs", {}) or {}
+    reference_attrs = getattr(reference, "attrs", {}) or {}
+    for key in ("data_source", "price_basis", "volume_basis"):
+        candidate_value = candidate_attrs.get(key)
+        reference_value = reference_attrs.get(key)
+        if not candidate_value or candidate_value != reference_value:
+            return False
+    return True
