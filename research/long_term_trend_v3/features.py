@@ -108,8 +108,9 @@ def pullback_quality(weekly: pd.DataFrame, periods: int = 26, atr_periods: int =
         elapsed = None
         recovery = None
     else:
-        peak_pos = int(valid_highs[np.argmax(highs[valid_highs])])
-        peak = float(highs[peak_pos])
+        peak = float(np.max(highs[valid_highs]))
+        # If the trailing high is retested, age it from the most recent touch.
+        peak_pos = int(np.flatnonzero(valid_ohlc & (highs == peak))[-1])
         close = float(close_values[-1])
         lows_after_peak = low_values[peak_pos:]
         valid_lows = lows_after_peak[valid_ohlc[peak_pos:]]
