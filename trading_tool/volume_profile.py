@@ -60,7 +60,7 @@ def _value_area(hist: np.ndarray, edges: np.ndarray, poc_idx: int, coverage: flo
 
 def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
     """Estimate volume by price using uniform allocation across each daily bar range."""
-    required = ("high", "low", "close", "volume")
+    required = ("open", "high", "low", "close", "volume")
     if df is None or not isinstance(df, pd.DataFrame) or len(df) < 20:
         return _empty("至少需要20根日线")
     if any(col not in df.columns for col in required):
@@ -74,10 +74,11 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
     if not np.isfinite(values).all():
         return _empty("OHLCV存在缺失或非有限值")
 
-    high = values[:, 0]
-    low = values[:, 1]
-    close = values[:, 2]
-    volume = values[:, 3]
+    open_price = values[:, 0]
+    high = values[:, 1]
+    low = values[:, 2]
+    close = values[:, 3]
+    volume = values[:, 4]
     if (
         np.any(low <= 0)
         or np.any(high < low)
@@ -113,8 +114,7 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
                 overlaps.append((idx, overlap))
         overlap_total = sum(width for _, width in overlaps)
         if overlap_total <= 0:
-            idx = max(0, min(count - 1, int(np.searchsorted(edges, float(close[len([])]), side="right") - 1))) if False else first
-            hist[idx] += float(bar_volume)
+            hist[first] += float(bar_volume)
         else:
             for idx, width in overlaps:
                 hist[idx] += float(bar_volume) * width / overlap_total
