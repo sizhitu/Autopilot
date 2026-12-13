@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from research.long_term_trend_v3.features import episode_forward_outcomes
@@ -130,6 +131,59 @@ def matched_snapshot_comparison(
     result["mean_return_delta_pp"] = (
         result["v3_episode_mean_return"] - result["v2_snapshot_mean_return"]
     ) * 100.0
+
+    # Paired symbol-cluster bootstrap: resample symbols, not correlated weekly
+    # rows, and compare each symbol's episode-weighted result with its own
+    # snapshot-weighted result.
+    snapshot_by_symbol = matched_snapshots.groupby(keys + ["symbol"], dropna=False).agg(
+        _snapshot_positive=("net_forward_return", lambda x: (
+            pd.to_numeric(x, errors="coerce").dropna() > 0
+        ).mean()),
+        _snapshot_mean=("net_forward_return", "mean"),
+    ).reset_index()
+    episode_by_symbol = event.groupby(keys + ["symbol"], dropna=False).agg(
+        _episode_positive=("net_forward_return", lambda x: (
+            pd.to_numeric(x, errors="coerce").dropna() > 0
+        ).mean()),
+        _episode_mean=("net_forward_return", "mean"),
+    ).reset_index()
+    paired = snapshot_by_symbol.merge(
+        episode_by_symbol, on=keys + ["symbol"], how="inner", validate="one_to_one"
+    )
+    ci_rows = []
+    rng = np.random.default_rng(20261213)
+    for key, group in paired.groupby(keys, dropna=False):
+        if not isinstance(key, tuple):
+            key = (key,)
+        positive_delta = (
+            group["_episode_positive"] - group["_snapshot_positive"]
+        ).dropna().to_numpy(dtype=float)
+        mean_delta = (
+            group["_episode_mean"] - group["_snapshot_mean"]
+        ).dropna().to_numpy(dtype=float)
+        row = dict(zip(keys, key))
+        if len(positive_delta) >= 2:
+            draws = rng.choice(
+                positive_delta, size=(2000, len(positive_delta)), replace=True
+            ).mean(axis=1)
+            row["positive_rate_delta_ci_low_pp"] = float(np.quantile(draws, 0.025) * 100)
+            row["positive_rate_delta_ci_high_pp"] = float(np.quantile(draws, 0.975) * 100)
+        else:
+            row["positive_rate_delta_ci_low_pp"] = None
+            row["positive_rate_delta_ci_high_pp"] = None
+        if len(mean_delta) >= 2:
+            draws = rng.choice(
+                mean_delta, size=(2000, len(mean_delta)), replace=True
+            ).mean(axis=1)
+            row["mean_return_delta_ci_low_pp"] = float(np.quantile(draws, 0.025) * 100)
+            row["mean_return_delta_ci_high_pp"] = float(np.quantile(draws, 0.975) * 100)
+        else:
+            row["mean_return_delta_ci_low_pp"] = None
+            row["mean_return_delta_ci_high_pp"] = None
+        row["paired_symbols"] = int(len(group))
+        ci_rows.append(row)
+    if ci_rows:
+        result = result.merge(pd.DataFrame(ci_rows), on=keys, how="left", validate="one_to_one")
     return result.sort_values(keys).reset_index(drop=True)
 
 
