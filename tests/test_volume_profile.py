@@ -97,3 +97,31 @@ def test_profile_does_not_mutate_input_dataframe_or_its_metadata():
     compute_volume_profile(df)
     pd.testing.assert_frame_equal(df, before)
     assert df.attrs == before_attrs
+
+
+def test_profile_history_extension_requires_same_latest_bar_and_data_basis():
+    from trading_tool.volume_profile import is_compatible_profile_history
+
+    reference = _bars(300)
+    candidate = _bars(500)
+    candidate.loc[candidate.index[-1], "date"] = reference["date"].iloc[-1]
+    basis = {
+        "data_source": "yahoo_chart",
+        "price_basis": "adjusted",
+        "volume_basis": "provider_reported_raw_shares",
+    }
+    reference.attrs.update(basis)
+    candidate.attrs.update(basis)
+    assert is_compatible_profile_history(candidate, reference)
+
+    different_source = candidate.copy()
+    different_source.attrs["data_source"] = "stooq"
+    assert not is_compatible_profile_history(different_source, reference)
+
+    different_basis = candidate.copy()
+    different_basis.attrs["volume_basis"] = "unknown"
+    assert not is_compatible_profile_history(different_basis, reference)
+
+    different_date = candidate.copy()
+    different_date.loc[different_date.index[-1], "date"] += pd.Timedelta(days=1)
+    assert not is_compatible_profile_history(different_date, reference)
