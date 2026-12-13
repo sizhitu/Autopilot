@@ -482,3 +482,15 @@ def test_true_range_ignores_invalid_previous_close_and_non_finite_ohlc():
     invalid = pullback_quality(infinite, periods=5, atr_periods=5)
     assert invalid["drawdown_from_trailing_high"] is None
     assert invalid["range_to_median_range"] is None
+
+
+def test_invalid_market_dates_are_rejected_for_columns_and_datetimeindex():
+    frame = bars([10, 11, 12, 13])
+    frame.loc[2, "date"] = pd.NaT
+    with pytest.raises(ValueError, match="invalid dates"):
+        trend_persistence(frame, periods=2)
+
+    indexed = bars([10, 11, 12, 13]).set_index("date")
+    indexed.index = pd.DatetimeIndex([indexed.index[0], indexed.index[1], pd.NaT, indexed.index[3]])
+    with pytest.raises(ValueError, match="invalid dates"):
+        pullback_quality(indexed, periods=2, atr_periods=2)
