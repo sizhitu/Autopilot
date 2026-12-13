@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import numbers
 from pathlib import Path
 
 import pandas as pd
@@ -22,6 +24,21 @@ PARTITIONS = {
     "holdout": ("2022-01-01", "2025-12-31"),
 }
 COSTS_BPS = (20.0, 50.0, 100.0)
+
+
+def _json_safe(value):
+    """Convert non-finite numeric values to JSON null without hiding valid zeros."""
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    if value is pd.NA:
+        return None
+    if isinstance(value, numbers.Real):
+        if not math.isfinite(float(value)):
+            return None
+        return value.item() if hasattr(value, "item") else value
+    return value
 
 
 def _build_state_cache(states: pd.DataFrame) -> dict[str, dict]:
@@ -288,7 +305,7 @@ def main() -> None:
             "Holdout is chronological but not untouched if researchers inspect it and subsequently alter rules; freeze code and protocol before interpreting it.",
         ],
     }
-    (out / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
+    (out / "report.json").write_text(json.dumps(_json_safe(report), indent=2, allow_nan=False), encoding="utf-8")
     print(json.dumps({
         "symbols_evaluated": report["symbols_evaluated"],
         "rows_by_partition": report["rows_by_partition"],
