@@ -223,3 +223,32 @@ def test_empty_episode_inputs_are_safe_and_return_empty_result():
     empty = pd.DataFrame(columns=["symbol", "signal_date", "confirmed_phase", "horizon_weeks"])
     result = episode_forward_outcomes(empty)
     assert result.empty
+
+
+
+def test_holiday_week_does_not_break_a_contiguous_trend_episode():
+    states = pd.DataFrame({
+        "symbol": ["AAA", "AAA"],
+        "as_of": pd.to_datetime(["2022-01-07", "2022-01-13"]),
+        "confirmed_phase": ["CONTINUING", "CONTINUING"],
+    })
+    result = trend_episodes(states)
+    assert len(result) == 1
+    assert result.iloc[0]["signal_count"] == 2
+
+
+def test_missing_week_is_not_silently_bridged_as_a_normal_episode():
+    states = pd.DataFrame({
+        "symbol": ["AAA", "AAA"],
+        "as_of": pd.to_datetime(["2022-01-07", "2022-01-21"]),
+        "confirmed_phase": ["CONTINUING", "CONTINUING"],
+    })
+    result = trend_episodes(states, reentry_gap_weeks=1)
+    assert len(result) == 2
+
+
+def test_invalid_ohlc_bar_does_not_produce_partial_true_range():
+    frame = bars([10, 11, 12, 13, 14, 15])
+    frame.loc[5, "high"] = np.nan
+    result = pullback_quality(frame, periods=5, atr_periods=5)
+    assert result["range_to_median_range"] is None
