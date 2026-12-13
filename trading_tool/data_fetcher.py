@@ -1283,7 +1283,11 @@ class DataFetcher:
                 for year in range(int(first_date.year), int(last_date.year) + 1):
                     cached = _CN_FUND_SPLIT_CACHE.get(year)
                     now = time.time()
-                    if cached and now - cached[0] < _CN_FUND_SPLIT_CACHE_TTL:
+                    cached_ttl = (
+                        _CN_SHARE_ACTION_NEGATIVE_TTL
+                        if cached and cached[1] is None else _CN_FUND_SPLIT_CACHE_TTL
+                    )
+                    if cached and now - cached[0] < cached_ttl:
                         year_rows = cached[1]
                     else:
                         try:
@@ -1315,10 +1319,6 @@ class DataFetcher:
                             return None
                     if year_rows is None:
                         return None
-                    events.extend(_parse_cn_fund_split_events(
-                        "[[" + "],[".join(",".join(json.dumps(v, ensure_ascii=False) for v in row) for row in []) + "]]",
-                        code,
-                    ) if False else [])
                     for row in year_rows:
                         if not isinstance(row, (list, tuple)) or len(row) < 5:
                             continue
@@ -1347,6 +1347,8 @@ class DataFetcher:
             if cached:
                 ttl = _CN_SHARE_ACTION_CACHE_TTL if cached[1] is not None else _CN_SHARE_ACTION_NEGATIVE_TTL
                 if now - cached[0] < ttl:
+                    if cached[1] is None:
+                        return None
                     all_events = cached[1]
                 else:
                     all_events = None
