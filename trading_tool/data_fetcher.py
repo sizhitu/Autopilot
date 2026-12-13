@@ -1313,7 +1313,7 @@ class DataFetcher:
                         continue
             elif data_source == "eastmoney":
                 prefix, code = provider_symbol[:2], provider_symbol[2:]
-                market_id = "1" if prefix == "sh" else ("2" if prefix == "bj" else "0")
+                market_id = "1" if prefix == "sh" else "0"
                 response = self.session.get(
                     "https://push2his.eastmoney.com/api/qt/stock/kline/get",
                     params={
