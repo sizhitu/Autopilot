@@ -47,7 +47,7 @@ jobs:
       - name: Validate V2 quality diagnostics across the same frozen 113-symbol dataset
         env:
           PYTHONPATH: .
-        run: python research/long_term_trend_v3/validate_quality_universe.py --min-symbols 30 --checkpoints 8
+        run: python research/long_term_trend_v3/validate_quality_universe.py --min-symbols 30 --step-weeks 13
       - name: Generate frozen V2 snapshot comparator
         env:
           PYTHONPATH: .
