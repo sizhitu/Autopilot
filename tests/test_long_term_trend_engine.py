@@ -21,19 +21,21 @@ def make_bars(n, freq, trend=0.8):
 
 def test_pivot_is_not_confirmed_until_right_bars_exist():
     values = pd.Series([1, 2, 5, 3, 2, 4, 1], dtype=float)
+    not_yet_confirmed = _confirmed_pivots(values.iloc[:4], left=2, right=2, kind="high")
+    assert not_yet_confirmed == []
     pivots = _confirmed_pivots(values, left=2, right=2, kind="high")
     assert pivots[0] == (2, 5.0, 4)
 
 
 def test_insufficient_data_never_emits_candidate():
-    result = analyze(make_bars(18, "ME"), make_bars(40, "W-FRI"))
+    result = analyze(make_bars(18, "M"), make_bars(40, "W-FRI"))
     assert result.direction == "INSUFFICIENT_DATA"
     assert result.tier == "NONE"
     assert result.score is None
 
 
 def test_daily_input_cannot_change_trend_decision():
-    monthly = make_bars(48, "ME")
+    monthly = make_bars(48, "M")
     weekly = make_bars(180, "W-FRI")
     daily = make_bars(500, "B")
     baseline = analyze(monthly, weekly)
@@ -42,7 +44,7 @@ def test_daily_input_cannot_change_trend_decision():
 
 
 def test_walk_forward_rows_are_asof_weekly_and_never_future_dated():
-    monthly = make_bars(60, "ME")
+    monthly = make_bars(60, "M")
     weekly = make_bars(240, "W-FRI")
     result = walk_forward(monthly, weekly, start_after=100)
     assert not result.empty
@@ -51,7 +53,7 @@ def test_walk_forward_rows_are_asof_weekly_and_never_future_dated():
 
 
 def test_future_append_does_not_change_past_snapshot():
-    monthly = make_bars(48, "ME")
+    monthly = make_bars(48, "M")
     weekly = make_bars(180, "W-FRI")
     snapshot = analyze(monthly.iloc[:36], weekly.iloc[:130]).to_dict()
     extended = analyze(monthly, weekly).to_dict()
@@ -65,7 +67,7 @@ def test_bad_ohlcv_is_rejected():
     weekly = make_bars(100, "W-FRI")
     weekly.loc[3, "high"] = weekly.loc[3, "low"] - 1
     try:
-        analyze(make_bars(30, "ME"), weekly)
+        analyze(make_bars(30, "M"), weekly)
     except ValueError as exc:
         assert "invalid high" in str(exc)
     else:
