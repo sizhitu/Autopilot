@@ -1,0 +1,114 @@
+symbol,sector,group
+GOOGL,Communication Services,Internet Platforms
+META,Communication Services,Internet Platforms
+NFLX,Communication Services,Media
+DIS,Communication Services,Media
+TMUS,Communication Services,Telecom
+VZ,Communication Services,Telecom
+T,Communication Services,Telecom
+TTD,Communication Services,Advertising
+CHTR,Communication Services,Cable
+ASTS,Communication Services,Satellite Communications
+AMZN,Consumer Discretionary,E-commerce
+TSLA,Consumer Discretionary,Autos
+HD,Consumer Discretionary,Retail
+MCD,Consumer Discretionary,Restaurants
+NKE,Consumer Discretionary,Apparel
+BKNG,Consumer Discretionary,Travel
+TJX,Consumer Discretionary,Off-price Retail
+LOW,Consumer Discretionary,Home Improvement
+GM,Consumer Discretionary,Autos
+ORLY,Consumer Discretionary,Auto Parts Retail
+WMT,Consumer Staples,Retail
+COST,Consumer Staples,Retail
+PG,Consumer Staples,Household Products
+KO,Consumer Staples,Beverages
+PEP,Consumer Staples,Beverages
+CL,Consumer Staples,Household Products
+MDLZ,Consumer Staples,Food
+KHC,Consumer Staples,Food
+KR,Consumer Staples,Grocery
+EL,Consumer Staples,Personal Care
+XOM,Energy,Integrated Oil
+CVX,Energy,Integrated Oil
+COP,Energy,Exploration Production
+EOG,Energy,Exploration Production
+SLB,Energy,Oilfield Services
+OXY,Energy,Exploration Production
+PSX,Energy,Refining
+MPC,Energy,Refining
+FANG,Energy,Exploration Production
+VLO,Energy,Refining
+JPM,Financials,Banks
+BAC,Financials,Banks
+WFC,Financials,Banks
+GS,Financials,Investment Banks
+MS,Financials,Investment Banks
+BLK,Financials,Asset Management
+SCHW,Financials,Brokerage
+ICE,Financials,Exchanges
+CME,Financials,Exchanges
+CBOE,Financials,Exchanges
+LLY,Health Care,Pharmaceuticals
+JNJ,Health Care,Diversified Healthcare
+ABBV,Health Care,Biopharma
+MRK,Health Care,Pharmaceuticals
+PFE,Health Care,Pharmaceuticals
+UNH,Health Care,Managed Care
+ISRG,Health Care,Medical Devices
+ABT,Health Care,Medical Devices
+TMO,Health Care,Life Science Tools
+DHR,Health Care,Life Science Tools
+CAT,Industrials,Machinery
+ETN,Industrials,Electrical Equipment
+HON,Industrials,Diversified Industrials
+GE,Industrials,Aerospace and Industrials
+RTX,Industrials,Aerospace and Defense
+LMT,Industrials,Defense
+DE,Industrials,Machinery
+UPS,Industrials,Logistics
+FDX,Industrials,Logistics
+WM,Industrials,Environmental Services
+MSFT,Information Technology,Software
+AAPL,Information Technology,Devices
+NVDA,Information Technology,Semiconductors
+AVGO,Information Technology,Semiconductors
+ORCL,Information Technology,Software
+CRM,Information Technology,Software
+IBM,Information Technology,IT Services
+AMD,Information Technology,Semiconductors
+QCOM,Information Technology,Semiconductors
+AMAT,Information Technology,Semiconductor Equipment
+LIN,Materials,Industrial Gases
+APD,Materials,Industrial Gases
+ECL,Materials,Specialty Chemicals
+SHW,Materials,Coatings
+NUE,Materials,Steel
+FCX,Materials,Copper
+NEM,Materials,Gold Mining
+CTVA,Materials,Agricultural Chemicals
+DOW,Materials,Chemicals
+VMC,Materials,Construction Materials
+PLD,Real Estate,Industrial REITs
+AMT,Real Estate,Towers
+EQIX,Real Estate,Data Center REITs
+O,Real Estate,Retail REITs
+WELL,Real Estate,Healthcare REITs
+SPG,Real Estate,Retail REITs
+PSA,Real Estate,Self Storage REITs
+CCI,Real Estate,Towers
+AVB,Real Estate,Residential REITs
+DLR,Real Estate,Data Center REITs
+NEE,Utilities,Electric Utilities
+DUK,Utilities,Electric Utilities
+SO,Utilities,Electric Utilities
+CEG,Utilities,Power Generation
+XEL,Utilities,Electric Utilities
+AEP,Utilities,Electric Utilities
+EXC,Utilities,Electric Utilities
+VST,Utilities,Power Generation
+SRE,Utilities,Multi-Utilities
+D,Utilities,Electric Utilities
+OUST,Industrials,LiDAR and Sensors
+SPY,Market Benchmark,Large Cap Benchmark
+QQQ,Market Benchmark,Nasdaq Benchmark
