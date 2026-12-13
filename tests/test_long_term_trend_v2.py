@@ -1,0 +1,80 @@
+import numpy as np
+import pandas as pd
+
+from trading_tool.long_term_trend.engine import TrendConfig
+from trading_tool.long_term_trend.engine_v2 import (
+    analyze_v2, directional_efficiency_ratio, forward_outcomes,
+    summarize_forward_outcomes, walk_forward_states,
+)
+
+
+def make_bars(n, freq, trend=0.8, phase=0.75):
+    idx = pd.date_range("2000-01-01", periods=n, freq=pd.offsets.MonthEnd() if freq == "M" else freq)
+    t = np.arange(n, dtype=float)
+    close = 30 + trend * t + 1.4 * np.sin(t * phase)
+    open_ = close - 0.25 * np.cos(t)
+    high = np.maximum(open_, close) + 0.8
+    low = np.minimum(open_, close) - 0.8
+    volume = 1_000_000 + np.where(close >= open_, 250_000, 0) + (t % 7) * 1000
+    return pd.DataFrame({"date": idx, "open": open_, "high": high, "low": low, "close": close, "volume": volume})
+
+
+def test_directional_efficiency_preserves_sign():
+    up = pd.Series(np.arange(30, dtype=float))
+    down = pd.Series(np.arange(30, dtype=float)[::-1])
+    assert directional_efficiency_ratio(up, 13) > 0
+    assert directional_efficiency_ratio(down, 13) < 0
+
+
+def test_v2_uses_only_completed_monthly_and_weekly_bars():
+    monthly = make_bars(60, "M")
+    weekly = make_bars(260, "W-FRI")
+    cutoff = weekly.iloc[:180]
+    asof_monthly = monthly.loc[monthly["date"] <= cutoff["date"].max()]
+    a = analyze_v2(monthly, cutoff)
+    b = analyze_v2(asof_monthly, cutoff)
+    assert a == b
+    assert a["as_of"] == str(pd.Timestamp(cutoff["date"].max()).date())
+
+
+def test_v2_phase_is_from_declared_state_set():
+    result = analyze_v2(make_bars(60, "M"), make_bars(260, "W-FRI"))
+    assert result["phase"] in {"FORMING", "CONTINUING", "ACCELERATING", "DECELERATING", "RANGE", "BROKEN"}
+
+
+def test_walk_forward_state_confirmation_and_chronology():
+    monthly = make_bars(60, "M")
+    weekly = make_bars(260, "W-FRI")
+    states = walk_forward_states(monthly, weekly, confirm_weeks=2)
+    assert not states.empty
+    assert states["as_of"].is_monotonic_increasing
+    assert (pd.to_datetime(states["as_of"]) <= weekly["date"].max()).all()
+    assert set(states["confirmed_phase"]).issubset({"FORMING", "CONTINUING", "ACCELERATING", "DECELERATING", "RANGE", "BROKEN", "UNCONFIRMED"})
+
+
+def test_forward_outcomes_start_after_signal_and_include_costs():
+    monthly = make_bars(72, "M")
+    weekly = make_bars(300, "W-FRI")
+    cfg = TrendConfig(min_monthly_bars=24, min_weekly_bars=52)
+    result = forward_outcomes(monthly, weekly, horizons=(13, 26), cost_bps_round_trip=50, config=cfg)
+    assert not result.empty
+    assert (pd.to_datetime(result["entry_date"]) > pd.to_datetime(result["signal_date"])).all()
+    assert np.allclose(result["net_forward_return"], result["gross_forward_return"] - 0.005)
+    assert set(result["horizon_weeks"]) == {13, 26}
+
+
+def test_forward_summary_reports_distribution_not_probability_calibration():
+    outcomes = pd.DataFrame({
+        "phase": ["CONTINUING", "CONTINUING", "RANGE"],
+        "horizon_weeks": [13, 13, 13],
+        "net_forward_return": [0.10, -0.05, 0.01],
+        "max_adverse_excursion": [-0.08, -0.12, -0.04],
+        "max_favorable_excursion": [0.14, 0.06, 0.05],
+        "symbol": ["AAA", "BBB", "CCC"],
+    })
+    summary = summarize_forward_outcomes(outcomes)
+    assert set(summary["phase"]) == {"CONTINUING", "RANGE"}
+    cont = summary.loc[summary["phase"] == "CONTINUING"].iloc[0]
+    assert cont["events"] == 2
+    assert cont["symbols"] == 2
+    assert cont["positive_net_rate"] == 0.5
