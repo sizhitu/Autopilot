@@ -46,6 +46,20 @@ def _partition(frame: pd.DataFrame) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True) if parts else frame.iloc[0:0].assign(partition=pd.Series(dtype="object"))
 
 
+def _symbol_cluster_interval(values, n_boot: int = 2000, seed: int = 20261213):
+    """Bootstrap equal-weight symbol means, not overlapping event rows."""
+    import numpy as np
+
+    values = np.asarray(values, dtype=float)
+    values = values[np.isfinite(values)]
+    if len(values) < 2:
+        return None, None
+    rng = np.random.default_rng(seed)
+    draws = rng.choice(values, size=(n_boot, len(values)), replace=True).mean(axis=1)
+    low, high = np.quantile(draws, [0.025, 0.975])
+    return float(low), float(high)
+
+
 def _summary(frame: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
     if frame.empty:
         return pd.DataFrame()
@@ -55,9 +69,16 @@ def _summary(frame: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
             key = (key,)
         net = pd.to_numeric(group["net_forward_return"], errors="coerce").dropna()
         row = dict(zip(keys, key))
+        symbol_means = group.assign(
+            _net=pd.to_numeric(group["net_forward_return"], errors="coerce")
+        ).groupby("symbol")["_net"].mean().dropna()
+        ci_low, ci_high = _symbol_cluster_interval(symbol_means.to_numpy())
         row.update({
             "events": int(len(net)),
             "symbols": int(group["symbol"].nunique()),
+            "equal_weight_symbol_mean_net_return": float(symbol_means.mean()) if len(symbol_means) else None,
+            "symbol_cluster_bootstrap_95_ci_low": ci_low,
+            "symbol_cluster_bootstrap_95_ci_high": ci_high,
             "positive_net_rate": float((net > 0).mean()) if len(net) else None,
             "mean_net_return": float(net.mean()) if len(net) else None,
             "median_net_return": float(net.median()) if len(net) else None,
@@ -210,7 +231,7 @@ def main() -> None:
         "limitations": [
             "Current-listed curated sample has survivorship and selection bias; no delisted securities or point-in-time membership.",
             "Overlapping forward horizons are dependent; event rows are not independent observations.",
-            "No symbol/market-episode clustered confidence intervals are calculated in this exploratory report.",
+            "Symbol-cluster bootstrap intervals resample symbol-level mean returns; common market-episode dependence remains and these are not fully dependence-robust confidence intervals.",
             "Costs are fixed round-trip bps scenarios, not a full spread, impact, borrow, tax or gap execution model.",
             "Forward outcome labels are not a position-sizing or portfolio backtest and do not imply calibrated probabilities.",
             "Buy-and-hold benchmark is a per-symbol full-partition price-path comparison, not a matched-risk portfolio simulation.",
