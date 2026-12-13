@@ -107,3 +107,16 @@ def test_comparison_modes_share_same_weekly_entry_and_exit_framework():
         if not trials.empty:
             assert set(trials["signal_mode"]) == {mode}
             assert (pd.to_datetime(trials["entry_date"]) > pd.to_datetime(trials["signal_date"])).all()
+
+
+def test_trial_summary_reports_r_multiple_expectancy_without_claiming_costs():
+    trials = pd.DataFrame({
+        "status": ["SUCCESS", "FAILED", "OPEN"],
+        "entry_price": [100.0, 100.0, 100.0],
+        "exit_price": [120.0, 90.0, np.nan],
+        "risk_per_share": [10.0, 10.0, 10.0],
+        "bars_held": [5, 3, 2],
+    })
+    summary = summarize_trials(trials)
+    assert summary["gross_mean_R"] == 0.5
+    assert summary["gross_total_R"] == 1.0
