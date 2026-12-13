@@ -343,8 +343,7 @@ def result_to_dict(result) -> dict:
     return d
 
 
-CHART_BARS = 300  # 全站分析/行情图固定展示根数
-VOLUME_PROFILE_BARS = 500  # 长期筹码峰独立历史窗口，不改变主策略数据窗口
+CHART_BARS = 300  # 全站分析、行情图和筹码峰统一使用的日线窗口
 
 
 _TRIM_STARTED = False
@@ -436,6 +435,11 @@ def _quote_payload_has_current_volume_convergence(payload: dict) -> bool:
             return False
         if profile.get("algorithm_version") != "2.3.0":
             return False
+        # Reject cached payloads whose profile was built from the retired 500-bar
+        # extension; profile and chart must describe the same recent-bar window.
+        candle_count = len(chart.get("candles") or [])
+        if candle_count and int(profile.get("window") or 0) > candle_count:
+            return False
         if not isinstance(vc, dict):
             return False
         required = (
@@ -525,11 +529,11 @@ def _clamp_quote_chart(payload: dict) -> dict:
     return out
 
 
-def df_to_chart_json(df: pd.DataFrame, result, show_last=None, volume_profile_df=None) -> dict:
-    """提取K线+均线数据；主图固定300根，长期筹码峰可使用独立历史窗口。"""
+def df_to_chart_json(df: pd.DataFrame, result, show_last=None) -> dict:
+    """提取K线+均线数据；主图和筹码峰统一使用最近300根日线。"""
     show_last = CHART_BARS
     recent = df.tail(min(show_last, len(df))).copy().reset_index(drop=True)
-    profile_frame = volume_profile_df if isinstance(volume_profile_df, pd.DataFrame) else recent
+    profile_frame = recent
 
     candles = []
     for _, row in recent.iterrows():
@@ -1718,23 +1722,8 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
         except Exception:
             pass
 
-    # 长期筹码峰独立取数：最多500根日线；失败时退回当前行情窗口。
-    # 这段额外历史不进入主策略、均线、斐波那契或其他指标。
+    # 筹码峰直接复用主行情 DataFrame，不再单独请求500日历史。
     profile_df = df
-    if source == "live" and not stale:
-        profile_fetch_started = time.perf_counter()
-        try:
-            profile_candidate = await asyncio.to_thread(fetcher.fetch, req.symbol, VOLUME_PROFILE_BARS)
-            if volume_profile.is_compatible_profile_history(profile_candidate, df):
-                profile_df = profile_candidate
-                _log_api_stage("quote", "volume_profile_history_fetch", profile_fetch_started,
-                               outcome="ok", rows=len(profile_candidate))
-            else:
-                _log_api_stage("quote", "volume_profile_history_fetch", profile_fetch_started,
-                               outcome="incompatible_or_not_longer")
-        except Exception:
-            _log_api_stage("quote", "volume_profile_history_fetch", profile_fetch_started,
-                           outcome="fallback_to_chart_window")
     # 实时成功时，把每日 K 线写入缓存层（供回测 / 指标分析 / 容错）
     if source == "live" and not stale and df is not None and (len(df) >= 180 or _quote_df_has_complete_ipo_history(df, req.symbol)):
         try:
@@ -1795,7 +1784,7 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
 
     _chart_started = time.perf_counter()
     chart_payload = df_to_chart_json(
-        df, result, show_last=CHART_BARS, volume_profile_df=profile_df
+        df, result, show_last=CHART_BARS
     )
     _log_api_stage("quote", "chart_serialization", _chart_started, rows=len(df))
     _volume_started = time.perf_counter()
