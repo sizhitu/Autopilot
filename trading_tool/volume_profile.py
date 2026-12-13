@@ -197,9 +197,13 @@ def is_compatible_profile_history(candidate: pd.DataFrame, reference: pd.DataFra
             or len(candidate) <= len(reference) or "date" not in candidate.columns
             or "date" not in reference.columns):
         return False
-    candidate_date = pd.to_datetime(candidate["date"].iloc[-1], errors="coerce")
-    reference_date = pd.to_datetime(reference["date"].iloc[-1], errors="coerce")
-    if pd.isna(candidate_date) or pd.isna(reference_date) or candidate_date != reference_date:
+    candidate_dates = pd.to_datetime(candidate["date"], errors="coerce")
+    reference_dates = pd.to_datetime(reference["date"], errors="coerce")
+    if (candidate_dates.isna().any() or reference_dates.isna().any()
+            or not candidate_dates.is_monotonic_increasing
+            or not reference_dates.is_monotonic_increasing
+            or candidate_dates.duplicated().any() or reference_dates.duplicated().any()
+            or candidate_dates.iloc[-1] != reference_dates.iloc[-1]):
         return False
     candidate_attrs = getattr(candidate, "attrs", {}) or {}
     reference_attrs = getattr(reference, "attrs", {}) or {}
@@ -208,4 +212,16 @@ def is_compatible_profile_history(candidate: pd.DataFrame, reference: pd.DataFra
         reference_value = reference_attrs.get(key)
         if not candidate_value or candidate_value != reference_value:
             return False
+    overlap = min(20, len(reference))
+    columns = ("open", "high", "low", "close", "volume")
+    if any(column not in candidate.columns or column not in reference.columns for column in columns):
+        return False
+    candidate_tail = candidate.tail(overlap).reset_index(drop=True)
+    reference_tail = reference.tail(overlap).reset_index(drop=True)
+    if not np.allclose(
+        candidate_tail.loc[:, list(columns)].to_numpy(dtype=float),
+        reference_tail.loc[:, list(columns)].to_numpy(dtype=float),
+        rtol=1e-6, atol=1e-8, equal_nan=False,
+    ):
+        return False
     return True
