@@ -10,10 +10,14 @@ def _ordered_bars(weekly: pd.DataFrame) -> pd.DataFrame:
     if "date" in frame.columns:
         frame["date"] = pd.to_datetime(frame["date"])
         frame = frame.sort_values("date")
+        if frame["date"].duplicated().any():
+            raise ValueError("weekly bars contain duplicate dates")
     elif not isinstance(frame.index, pd.DatetimeIndex):
         raise ValueError("weekly bars require a date column or DatetimeIndex")
     else:
         frame = frame.sort_index()
+        if frame.index.has_duplicates:
+            raise ValueError("weekly bars contain duplicate dates")
     required = {"high", "low", "close"}
     missing = required.difference(frame.columns)
     if missing:
@@ -26,9 +30,10 @@ def trend_persistence(weekly: pd.DataFrame, periods: int = 26) -> dict:
     if periods < 2:
         raise ValueError("periods must be >= 2")
     bars = _ordered_bars(weekly)
+    close = pd.to_numeric(bars["close"], errors="coerce")
+    close = close.where(close > 0)
     returns = (
-        pd.to_numeric(bars["close"], errors="coerce")
-        .pct_change()
+        close.pct_change()
         .tail(periods)
         .replace([np.inf, -np.inf], np.nan)
         .dropna()
@@ -76,6 +81,7 @@ def pullback_quality(weekly: pd.DataFrame, periods: int = 26, atr_periods: int =
     highs = pd.to_numeric(window["high"], errors="coerce").to_numpy(dtype=float)
     valid_highs = np.flatnonzero(np.isfinite(highs))
     close_values = pd.to_numeric(window["close"], errors="coerce").to_numpy(dtype=float)
+    close_values[close_values <= 0] = np.nan
     low_values = pd.to_numeric(window["low"], errors="coerce").to_numpy(dtype=float)
     if not len(valid_highs) or not np.isfinite(close_values[-1]):
         peak_pos = None
@@ -128,6 +134,7 @@ def close_to_close_volume_participation(weekly: pd.DataFrame, periods: int = 26)
         return {"up_down_volume_ratio": None, "volume_observations": 0}
     close = pd.to_numeric(bars["close"], errors="coerce")
     volume = pd.to_numeric(bars["volume"], errors="coerce")
+    close = close.where(close > 0)
     change = close.pct_change()
     frame = pd.DataFrame({"change": change, "volume": volume}).tail(periods)
     frame = frame.replace([np.inf, -np.inf], np.nan).dropna()
@@ -155,7 +162,11 @@ def trend_episodes(
     frame = states.copy()
     if "symbol" not in frame:
         frame["symbol"] = "UNKNOWN"
-    frame["as_of"] = pd.to_datetime(frame["as_of"])
+    frame["as_of"] = pd.to_datetime(frame["as_of"], errors="coerce")
+    if frame["as_of"].isna().any():
+        raise ValueError("states contain invalid as_of dates")
+    if frame.duplicated(["symbol", "as_of"]).any():
+        raise ValueError("states contain duplicate symbol/as_of observations")
     frame = frame.sort_values(["symbol", "as_of"])
     rows = []
     max_elapsed_weeks = 1 + reentry_gap_weeks
@@ -266,7 +277,10 @@ def relative_strength(
     }).sort_values("date")
     aligned = pd.merge_asof(left, right, on="date", direction="backward", tolerance=pd.Timedelta(days=10))
     aligned = aligned.replace([np.inf, -np.inf], np.nan)
-    result = {"benchmark_coverage": float(aligned["benchmark_close"].notna().mean())}
+    aligned.loc[aligned["stock_close"] <= 0, "stock_close"] = np.nan
+    aligned.loc[aligned["benchmark_close"] <= 0, "benchmark_close"] = np.nan
+    valid_pairs = aligned["stock_close"].notna() & aligned["benchmark_close"].notna()
+    result = {"benchmark_coverage": float(valid_pairs.mean())}
     for period in periods:
         p = int(period)
         if len(aligned) <= p:
@@ -277,7 +291,8 @@ def relative_strength(
         bench_now, bench_then = aligned["benchmark_close"].iloc[-1], aligned["benchmark_close"].iloc[-p - 1]
         if (
             pd.isna(stock_now) or pd.isna(stock_then) or pd.isna(bench_now)
-            or pd.isna(bench_then) or stock_then <= 0 or bench_then <= 0
+            or pd.isna(bench_then) or stock_now <= 0 or stock_then <= 0
+            or bench_now <= 0 or bench_then <= 0
         ):
             excess = relative = None
         else:
