@@ -114,6 +114,8 @@ The current curated universe remains survivorship/selection biased. Until delist
 ## V3 implementation status — 2026-12-13
 
 - Implemented feature calculations: weekly trend persistence, pullback quality/range expansion, close-to-close volume participation, and SPY-relative 13/26/52-week returns.
-- Implemented descriptive feature analysis: training-only quantile cut points, frozen application to validation/holdout, per-bin outcome summaries, and paired Q5-versus-Q1 symbol-cluster comparisons.
-- This is a univariate descriptive association study, not yet a fitted predictive model, grouped multifeature ablation, calibrated probability model, or executable strategy simulation. No feature-level predictive lift has yet been established.
+- Implemented descriptive feature analysis: training-only quantile cut points, frozen application to validation/holdout, per-bin outcome summaries, and paired Q1-versus-highest-defined-bin symbol-cluster comparisons. Discrete features may have fewer than five bins; multiple comparisons remain exploratory and are not adjusted.
+- Implemented a train-only additive L2-logistic grouped ablation: V2 price-only baseline versus added persistence, pullback, corrected volume, and combined quality groups. It evaluates 13/26/52-week outcomes at 50 bps on validation and holdout, with symbol-cluster bootstrap intervals for paired Brier-score improvement. This is a predictive diagnostic, not a calibrated probability model; nonlinear interactions are not modeled.
+- Implemented explicit 0/4/8-week re-entry-gap sensitivity. This changes episode sampling only; it is not a trading cooldown or position re-entry policy.
+- The executable next-week-open entry/exit portfolio simulation, matched MA/buy-and-hold portfolio comparison, market/sector regime stratification, point-in-time delisted universe, and prospective shadow test remain outstanding. No production upgrade is authorized.
 - Weekly cadence and OHLC integrity checks are fail-closed. Missing weekly bars do not count as ordinary one-week returns; malformed OHLC bars do not produce valid pullback or true-range values.
