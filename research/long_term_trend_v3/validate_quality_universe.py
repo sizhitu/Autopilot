@@ -16,7 +16,7 @@ import pandas as pd
 from trading_tool.long_term_trend.quality import analyze_trend_quality
 
 
-def validate_symbol(path: Path, checkpoints: int = 8) -> tuple[list[dict], dict]:
+def validate_symbol(path: Path, step_weeks: int = 13) -> tuple[list[dict], dict]:
     weekly = pd.read_csv(path)
     if "date" not in weekly:
         raise ValueError("missing date column")
@@ -28,9 +28,8 @@ def validate_symbol(path: Path, checkpoints: int = 8) -> tuple[list[dict], dict]
         minimum = period + 1
         if len(weekly) < minimum:
             continue
-        # Sample multiple chronological as-of dates, including the latest.
-        start = max(minimum, len(weekly) - checkpoints * 13)
-        indices = list(range(start, len(weekly) + 1, 13))
+        # Cover the full available history, not only the most recent window.
+        indices = list(range(minimum, len(weekly) + 1, step_weeks))
         if not indices or indices[-1] != len(weekly):
             indices.append(len(weekly))
         for end in sorted(set(indices)):
@@ -89,11 +88,18 @@ def main() -> None:
     parser.add_argument("--data", default="research_data/long_term_trend_case_study")
     parser.add_argument("--out", default="research_results/v2_trend_quality_universe")
     parser.add_argument("--min-symbols", type=int, default=30)
-    parser.add_argument("--checkpoints", type=int, default=8)
+    parser.add_argument("--step-weeks", type=int, default=13)
     args = parser.parse_args()
+    if args.step_weeks < 1:
+        raise SystemExit("--step-weeks must be >= 1")
     data_dir, out_dir = Path(args.data), Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     files = sorted(data_dir.glob("*_weekly.csv"))
+    collection_manifest_path = data_dir / "manifest.json"
+    collection_manifest = (
+        json.loads(collection_manifest_path.read_text(encoding="utf-8"))
+        if collection_manifest_path.exists() else {}
+    )
     if not files:
         raise SystemExit(f"No weekly symbol files found in {data_dir}")
 
@@ -103,7 +109,7 @@ def main() -> None:
     for path in files:
         symbol = path.stem.replace("_weekly", "")
         try:
-            rows, metadata = validate_symbol(path, checkpoints=args.checkpoints)
+            rows, metadata = validate_symbol(path, step_weeks=args.step_weeks)
             results.extend(rows)
             manifest[symbol] = {"status": "OK", **metadata}
         except Exception as exc:
@@ -113,14 +119,35 @@ def main() -> None:
     frame = pd.DataFrame(results)
     frame.to_csv(out_dir / "symbol_asof_diagnostics.csv", index=False)
     ok_symbols = [symbol for symbol, value in manifest.items() if value["status"] == "OK"]
+    collection_symbols = collection_manifest.get("symbols", {})
+    collection_status_counts = {}
+    sector_coverage = {}
+    for symbol, item in collection_symbols.items():
+        status = item.get("status", "UNKNOWN")
+        collection_status_counts[status] = collection_status_counts.get(status, 0) + 1
+        sector = item.get("sector", "Unknown")
+        bucket = sector_coverage.setdefault(
+            sector, {"requested": 0, "weekly_files": 0, "validated": 0, "not_validated": 0}
+        )
+        bucket["requested"] += 1
+        if status == "OK":
+            bucket["weekly_files"] += 1
+            if symbol in ok_symbols:
+                bucket["validated"] += 1
+        if symbol not in ok_symbols:
+            bucket["not_validated"] += 1
+
     summary = {
-        "requested_symbols": len(files),
+        "universe_symbols_requested": collection_manifest.get("symbols_requested", len(collection_symbols) or len(files)),
+        "symbols_with_weekly_files": len(files),
         "validated_symbols": len(ok_symbols),
         "failed_symbols": len(failures),
+        "collection_status_counts": collection_status_counts,
+        "sector_coverage": sector_coverage,
         "diagnostic_rows": int(len(frame)),
         "asof_checks": int(manifest and sum(v.get("checks", 0) for v in manifest.values())),
         "periods_weeks": [26, 52],
-        "checkpoint_spacing_weeks": 13,
+        "checkpoint_spacing_weeks": args.step_weeks,
         "min_required_symbols": args.min_symbols,
         "symbols": manifest,
         "failures": failures,
@@ -128,19 +155,22 @@ def main() -> None:
             "Current-listed curated universe; survivorship and selection bias remain.",
             "This validates calculation behavior and data coverage, not forward-return predictiveness.",
             "Yahoo adjusted OHLCV availability and history length vary by symbol.",
-            "Historical checkpoints are sampled every 13 weeks; not every possible as-of date.",
+            "Historical checkpoints span the full available history at the configured spacing; not every possible as-of date.",
         ],
     }
     (out_dir / "validation_report.json").write_text(
         json.dumps(summary, indent=2), encoding="utf-8"
     )
     print(json.dumps({
-        "requested_symbols": summary["requested_symbols"],
+        "universe_symbols_requested": summary["universe_symbols_requested"],
+        "symbols_with_weekly_files": summary["symbols_with_weekly_files"],
         "validated_symbols": summary["validated_symbols"],
+        "collection_status_counts": summary["collection_status_counts"],
         "failed_symbols": summary["failed_symbols"],
         "diagnostic_rows": summary["diagnostic_rows"],
         "asof_checks": summary["asof_checks"],
         "periods_weeks": summary["periods_weeks"],
+        "checkpoint_spacing_weeks": summary["checkpoint_spacing_weeks"],
         "failure_symbols": list(failures),
     }, indent=2))
     if len(ok_symbols) < args.min_symbols:
