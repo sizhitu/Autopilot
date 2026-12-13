@@ -217,11 +217,6 @@ def is_compatible_profile_history(candidate: pd.DataFrame, reference: pd.DataFra
         return False
     candidate_attrs = getattr(candidate, "attrs", {}) or {}
     reference_attrs = getattr(reference, "attrs", {}) or {}
-    for key in ("data_source", "price_basis", "profile_price_basis", "volume_basis"):
-        candidate_value = candidate_attrs.get(key)
-        reference_value = reference_attrs.get(key)
-        if not candidate_value or candidate_value != reference_value:
-            return False
     overlap = min(20, len(reference))
     columns = ["open", "high", "low", "close", "volume"]
     profile_columns = ("profile_open", "profile_high", "profile_low", "profile_close")
@@ -229,8 +224,15 @@ def is_compatible_profile_history(candidate: pd.DataFrame, reference: pd.DataFra
     reference_has_profile = all(column in reference.columns for column in profile_columns)
     if candidate_has_profile != reference_has_profile:
         return False
+    basis_keys = ["data_source", "price_basis", "volume_basis"]
     if candidate_has_profile:
+        basis_keys.append("profile_price_basis")
         columns.extend(profile_columns)
+    for key in basis_keys:
+        candidate_value = candidate_attrs.get(key)
+        reference_value = reference_attrs.get(key)
+        if not candidate_value or candidate_value != reference_value:
+            return False
     if any(column not in candidate.columns or column not in reference.columns for column in columns):
         return False
     candidate_date_tail = candidate_dates.tail(overlap).reset_index(drop=True)
