@@ -498,9 +498,9 @@ def test_invalid_market_dates_are_rejected_for_columns_and_datetimeindex():
 
 def test_pullback_age_uses_most_recent_retest_of_trailing_high():
     frame = bars(
-        [10, 11, 12, 12, 12],
-        high=[11, 12, 13, 13, 13],
-        low=[9, 10, 11, 11, 11],
+        [9, 10, 11, 12, 12, 12],
+        high=[10, 11, 12, 13, 13, 13],
+        low=[8, 9, 10, 11, 11, 11],
     )
     result = pullback_quality(frame, periods=5, atr_periods=5)
     assert result["weeks_since_trailing_high"] == 0
