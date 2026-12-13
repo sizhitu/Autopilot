@@ -82,6 +82,8 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
     if (
         np.any(low <= 0)
         or np.any(high < low)
+        or np.any(open_price < low)
+        or np.any(open_price > high)
         or np.any(close < low)
         or np.any(close > high)
         or np.any(volume < 0)
