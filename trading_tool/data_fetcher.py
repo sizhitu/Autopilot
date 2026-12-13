@@ -349,6 +349,24 @@ def _parse_yahoo_chart_frame(data):
     raw_close = aligned(quote.get("close"))
     close_values = aligned(adj_values) if has_adjusted_close else raw_close
     dates = [_yahoo_exchange_date(ts, exchange_tz) for ts in timestamps]
+    volume_values = aligned(quote.get("volume"))
+    split_events = (data.get("events") or {}).get("splits") or {}
+    split_adjustments_applied = 0
+    for event in split_events.values():
+        try:
+            numerator = float(event.get("numerator"))
+            denominator = float(event.get("denominator"))
+            split_timestamp = event.get("date")
+            if numerator <= 0 or denominator <= 0 or not split_timestamp:
+                continue
+            split_date = _yahoo_exchange_date(split_timestamp, exchange_tz)
+            share_factor = numerator / denominator
+            for i, bar_date in enumerate(dates):
+                if bar_date < split_date and not _is_missing_num(volume_values[i]):
+                    volume_values[i] = float(volume_values[i]) * share_factor
+            split_adjustments_applied += 1
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            continue
     # Downstream quote serialization and strategy code expect pandas timestamps,
     # not ISO strings. Keep the exchange-local calendar date while restoring the
     # established datetime64[ns] DataFrame contract.
@@ -359,7 +377,7 @@ def _parse_yahoo_chart_frame(data):
         "high": aligned(quote.get("high")),
         "low": aligned(quote.get("low")),
         "close": close_values,
-        "volume": aligned(quote.get("volume")),
+        "volume": volume_values,
     })
 
     # 仅在原始（未复权）日线中，且 regularMarketTime 与最后一根日线属于
@@ -406,7 +424,11 @@ def _parse_yahoo_chart_frame(data):
         except (TypeError, ValueError, OverflowError):
             pass
     df.attrs["price_basis"] = "adjusted" if has_adjusted_close else "raw"
-    df.attrs["volume_basis"] = "provider_reported_raw_shares"
+    df.attrs["volume_basis"] = (
+        "split_adjusted_to_latest_shares" if split_adjustments_applied
+        else "provider_reported_raw_shares"
+    )
+    df.attrs["split_adjustments_applied"] = split_adjustments_applied
     df.attrs["data_source"] = "yahoo_chart"
     return df
 
@@ -1120,6 +1142,7 @@ class DataFetcher:
         opens = out["open"].astype(float).values.copy()
         highs = out["high"].astype(float).values.copy()
         lows = out["low"].astype(float).values.copy()
+        volumes = out["volume"].astype(float).values.copy() if "volume" in out.columns else None
         factors = [0.5, 1.0 / 3.0, 0.25, 2.0, 3.0, 4.0]
         for i in range(len(closes) - 1, 0, -1):
             prev, cur = float(closes[i - 1]), float(closes[i])
@@ -1137,13 +1160,20 @@ class DataFetcher:
             opens[:i] *= hit
             highs[:i] *= hit
             lows[:i] *= hit
+            if volumes is not None:
+                volumes[:i] /= hit
         out["close"] = closes
         out["open"] = opens
         out["high"] = highs
         out["low"] = lows
+        if volumes is not None:
+            out["volume"] = volumes
         out.attrs.update({
             "price_basis": "split_adjusted_estimate",
-            "volume_basis": "raw_shares_unadjusted",
+            "volume_basis": (
+                "split_adjusted_estimate" if volumes is not None
+                else "volume_unavailable"
+            ),
             "data_source": "sina_split_heuristic",
         })
         return out
