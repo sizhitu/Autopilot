@@ -338,5 +338,7 @@ def test_matched_comparison_reports_symbol_cluster_uncertainty():
     })
     result = matched_snapshot_comparison(snapshots, episodes)
     assert result.iloc[0]["paired_symbols"] == 2
-    assert np.isfinite(result.iloc[0]["positive_rate_delta_ci_low_pp"])
-    assert np.isfinite(result.iloc[0]["positive_rate_delta_ci_high_pp"])
+    assert np.isfinite(result.iloc[0]["symbol_balanced_positive_rate_delta_ci_low_pp"])
+    assert np.isfinite(result.iloc[0]["symbol_balanced_positive_rate_delta_ci_high_pp"])
+    assert result.iloc[0]["symbol_balanced_positive_rate_delta_ci_low_pp"] <= result.iloc[0]["symbol_balanced_positive_rate_delta_pp"]
+    assert result.iloc[0]["symbol_balanced_positive_rate_delta_pp"] <= result.iloc[0]["symbol_balanced_positive_rate_delta_ci_high_pp"]
