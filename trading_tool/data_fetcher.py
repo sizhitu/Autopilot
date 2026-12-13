@@ -406,6 +406,8 @@ def _parse_yahoo_chart_frame(data):
         except (TypeError, ValueError, OverflowError):
             pass
     df.attrs["price_basis"] = "adjusted" if has_adjusted_close else "raw"
+    df.attrs["volume_basis"] = "provider_reported_raw_shares"
+    df.attrs["data_source"] = "yahoo_chart"
     return df
 
 
@@ -994,6 +996,11 @@ class DataFetcher:
         if not recs:
             raise ValueError("东财K线解析为空")
         df = pd.DataFrame(recs)
+        df.attrs.update({
+            "price_basis": "qfq_vendor",
+            "volume_basis": "provider_reported_volume_basis_unverified",
+            "data_source": "eastmoney",
+        })
         if len(df) > days:
             df = df.tail(days).reset_index(drop=True)
         return df
@@ -1083,6 +1090,11 @@ class DataFetcher:
         if not recs:
             raise ValueError("腾讯K线解析为空")
         out = pd.DataFrame(recs).sort_values("date").reset_index(drop=True)
+        out.attrs.update({
+            "price_basis": "qfq_vendor",
+            "volume_basis": "provider_reported_volume_basis_unverified",
+            "data_source": "tencent",
+        })
         if len(out) > days:
             out = out.tail(days).reset_index(drop=True)
         return out
@@ -1124,6 +1136,11 @@ class DataFetcher:
         out["open"] = opens
         out["high"] = highs
         out["low"] = lows
+        out.attrs.update({
+            "price_basis": "split_adjusted_estimate",
+            "volume_basis": "raw_shares_unadjusted",
+            "data_source": "sina_split_heuristic",
+        })
         return out
 
 
@@ -1208,6 +1225,7 @@ class DataFetcher:
         # 上市日期是独立的辅助元数据；获取失败不影响正常K线返回。
         listing_date = self._fetch_em_listing_date(symbol)
         result = out.tail(days).reset_index(drop=True)
+        result.attrs.update(getattr(out, "attrs", {}) or {})
         if listing_date:
             result.attrs["listing_date"] = listing_date
         return result
