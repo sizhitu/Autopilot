@@ -1193,6 +1193,9 @@ class DataFetcher:
         applied = 0
         for action in actions or []:
             try:
+                progress = str(action.get("ASSIGN_PROGRESS") or "")
+                if progress and "实施" not in progress:
+                    continue
                 ex_date = pd.to_datetime(action.get("EX_DIVIDEND_DATE"), errors="coerce")
                 if pd.isna(ex_date) or ex_date > dates.iloc[-1]:
                     continue
