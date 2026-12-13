@@ -302,14 +302,14 @@ body {
 .card-title { font-size:12px; font-weight:600; color:var(--text-dim); margin-bottom:8px; text-transform:uppercase; letter-spacing:0.5px; }
 
 /* 筹码峰专属控件：沿用系统暗色底、金色选中态 */
-.vp-coverage-btn {
+.vp-coverage-btn, .action-log-range button {
   min-width:42px; padding:4px 10px; border-radius:5px;
   border:1px solid var(--border); background:rgba(255,255,255,.025);
   color:var(--text-dim); font-size:11px; line-height:1.2;
   cursor:pointer; transition:background .16s,border-color .16s,color .16s;
 }
-.vp-coverage-btn:hover { border-color:rgba(241,196,15,.55); color:var(--text); }
-.vp-coverage-btn.on {
+.vp-coverage-btn:hover, .action-log-range button:hover { border-color:rgba(241,196,15,.55); color:var(--text); }
+.vp-coverage-btn.on, .action-log-range button.on {
   color:var(--gold); border-color:rgba(241,196,15,.62);
   background:rgba(241,196,15,.12); font-weight:600;
 }
@@ -777,8 +777,6 @@ body.help-open { overflow: hidden; touch-action: none; }
 .action-log-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
 .action-log-title { color: var(--gold); font-size: 12px; font-weight: 700; }
 .action-log-range { display:flex; gap:4px; }
-.action-log-range button { font-size:11px; padding:2px 8px; border-radius:10px; border:1px solid var(--border); background:transparent; color:var(--text-dim); cursor:pointer; }
-.action-log-range button.on { color:var(--gold); border-color:var(--gold); }
 .action-log-strip { display:flex; gap:1px; height:14px; margin:0 0 8px; width:100%; }
 .action-log-strip i { flex:1; min-width:1px; border-radius:1px; opacity:.9; }
 .action-log-list { max-height:176px; overflow-y:auto; -webkit-overflow-scrolling:touch; }
