@@ -71,7 +71,7 @@ def completed_period_bars(daily: pd.DataFrame, rule) -> pd.DataFrame:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", default="research_data/long_term_trend_case_study")
-    parser.add_argument("--days", type=int, default=3500)
+    parser.add_argument("--days", type=int, default=2500)
     args = parser.parse_args()
     if args.days < 1200:
         raise SystemExit("--days must be >= 1200 to cover long-term monthly/weekly history")
