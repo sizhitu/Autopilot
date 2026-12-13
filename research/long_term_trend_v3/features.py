@@ -25,19 +25,29 @@ def _ordered_bars(weekly: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
+def _weekly_close_returns(bars: pd.DataFrame) -> pd.Series:
+    """Close-to-close returns only across normal weekly bar spacing.
+
+    A missing weekly bar must not be interpreted as one unusually large
+    weekly move. Holiday weeks of 5–9 calendar days remain valid.
+    """
+    close = pd.to_numeric(bars["close"], errors="coerce")
+    close = close.where(close > 0)
+    changes = close.pct_change(fill_method=None)
+    dates = (
+        pd.to_datetime(bars["date"])
+        if "date" in bars.columns else pd.Series(pd.to_datetime(bars.index), index=bars.index)
+    )
+    gaps = dates.diff().dt.days
+    return changes.where(gaps.between(5, 9)).replace([np.inf, -np.inf], np.nan)
+
+
 def trend_persistence(weekly: pd.DataFrame, periods: int = 26) -> dict:
     """As-of persistence from close-to-close weekly returns; no future bars."""
     if periods < 2:
         raise ValueError("periods must be >= 2")
     bars = _ordered_bars(weekly)
-    close = pd.to_numeric(bars["close"], errors="coerce")
-    close = close.where(close > 0)
-    returns = (
-        close.pct_change(fill_method=None)
-        .tail(periods)
-        .replace([np.inf, -np.inf], np.nan)
-        .dropna()
-    )
+    returns = _weekly_close_returns(bars).tail(periods).dropna()
     if len(returns) < periods:
         return {
             "positive_week_share": None,
@@ -79,11 +89,16 @@ def pullback_quality(weekly: pd.DataFrame, periods: int = 26, atr_periods: int =
         }
     window = bars.tail(periods)
     highs = pd.to_numeric(window["high"], errors="coerce").to_numpy(dtype=float)
-    valid_highs = np.flatnonzero(np.isfinite(highs))
     close_values = pd.to_numeric(window["close"], errors="coerce").to_numpy(dtype=float, copy=True)
-    close_values[close_values <= 0] = np.nan
     low_values = pd.to_numeric(window["low"], errors="coerce").to_numpy(dtype=float)
-    if not len(valid_highs) or not np.isfinite(close_values[-1]):
+    valid_ohlc = (
+        np.isfinite(highs) & np.isfinite(low_values) & np.isfinite(close_values)
+        & (highs > 0) & (low_values > 0) & (close_values > 0)
+        & (highs >= low_values) & (close_values >= low_values)
+        & (close_values <= highs)
+    )
+    valid_highs = np.flatnonzero(valid_ohlc)
+    if not len(valid_highs) or not valid_ohlc[-1]:
         peak_pos = None
         peak = close = low_since_peak = None
         elapsed = None
@@ -93,7 +108,7 @@ def pullback_quality(weekly: pd.DataFrame, periods: int = 26, atr_periods: int =
         peak = float(highs[peak_pos])
         close = float(close_values[-1])
         lows_after_peak = low_values[peak_pos:]
-        valid_lows = lows_after_peak[np.isfinite(lows_after_peak)]
+        valid_lows = lows_after_peak[valid_ohlc[peak_pos:]]
         low_since_peak = float(valid_lows.min()) if len(valid_lows) else None
         if "date" in window.columns:
             observation_dates = pd.to_datetime(window["date"]).reset_index(drop=True)
@@ -146,10 +161,8 @@ def close_to_close_volume_participation(weekly: pd.DataFrame, periods: int = 26)
     bars = _ordered_bars(weekly)
     if "volume" not in bars.columns:
         return {"up_down_volume_ratio": None, "volume_observations": 0}
-    close = pd.to_numeric(bars["close"], errors="coerce")
+    change = _weekly_close_returns(bars)
     volume = pd.to_numeric(bars["volume"], errors="coerce")
-    close = close.where(close > 0)
-    change = close.pct_change(fill_method=None)
     frame = pd.DataFrame({"change": change, "volume": volume}).tail(periods)
     frame = frame.replace([np.inf, -np.inf], np.nan).dropna()
     frame = frame.loc[frame["volume"] > 0]
@@ -314,9 +327,10 @@ def relative_strength(
     aligned.loc[aligned["benchmark_close"] <= 0, "benchmark_close"] = np.nan
     valid_pairs = aligned["stock_close"].notna() & aligned["benchmark_close"].notna()
     result = {"benchmark_coverage": float(valid_pairs.mean())}
+    stock_gap_days = stock_dates.diff().dt.days
     for period in periods:
         p = int(period)
-        if len(aligned) <= p:
+        if len(aligned) <= p or not stock_gap_days.iloc[-p:].between(5, 9).all():
             result[f"excess_return_{p}w"] = None
             result[f"relative_wealth_change_{p}w"] = None
             continue
