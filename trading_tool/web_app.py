@@ -430,7 +430,7 @@ def _quote_payload_has_current_volume_convergence(payload: dict) -> bool:
         profile_required = {
             "status", "bins", "value_areas", "current_price",
             "algorithm_version", "window", "data_start_date", "data_end_date",
-            "price_basis", "profile_price_basis", "volume_basis", "data_quality",
+            "price_basis", "profile_price_basis", "volume_basis", "data_source", "data_quality",
         }
         if not isinstance(profile, dict) or not profile_required.issubset(profile):
             return False
