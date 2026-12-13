@@ -61,6 +61,5 @@ def test_zero_range_and_zero_volume_rows_are_handled_without_losing_volume():
 def test_short_history_and_invalid_price_range_return_empty_schema():
     assert compute_volume_profile(_bars(10))["status"] == "insufficient"
     df = _bars()
-    df["high"] = df["low"]
-    df["close"] = df["low"]
+    df[["open", "high", "low", "close"]] = 25.0
     assert compute_volume_profile(df)["status"] == "insufficient"
