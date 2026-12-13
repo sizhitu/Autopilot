@@ -80,8 +80,10 @@ def pullback_quality(weekly: pd.DataFrame, periods: int = 26, atr_periods: int =
         (pd.to_numeric(bars["high"], errors="coerce") - previous_close).abs(),
         (pd.to_numeric(bars["low"], errors="coerce") - previous_close).abs(),
     ], axis=1).max(axis=1)
-    recent_range = true_range.tail(atr_periods)
-    median_range = float(recent_range.median())
+    # Compare the latest completed bar with the preceding distribution; do not
+    # let the observation being tested inflate its own reference baseline.
+    prior_range = true_range.iloc[-(atr_periods + 1):-1]
+    median_range = float(prior_range.median())
     current_range = float(true_range.iloc[-1])
     range_ratio = current_range / median_range if median_range > 0 else None
     return {
@@ -160,3 +162,46 @@ def trend_episodes(
                 "last_phase": current[-1][phase_column],
             })
     return pd.DataFrame(rows, columns=columns)
+
+
+
+def episode_forward_outcomes(
+    outcomes: pd.DataFrame,
+    phase_column: str = "confirmed_phase",
+    eligible_phases: tuple[str, ...] = ("FORMING", "CONTINUING", "ACCELERATING"),
+    reentry_gap_weeks: int = 0,
+) -> pd.DataFrame:
+    """Keep one next-week-open outcome per distinct eligible trend episode.
+
+    The supplied outcomes must already be generated point-in-time, with a
+    separate row for each symbol, signal date, and forward horizon. This helper
+    does not recalculate labels; it removes repeated weekly snapshots by keeping
+    only the first eligible observation in each episode.
+    """
+    required = {"symbol", "signal_date", phase_column, "horizon_weeks"}
+    missing = required.difference(outcomes.columns)
+    if missing:
+        raise ValueError(f"outcomes missing columns: {sorted(missing)}")
+    if outcomes.empty:
+        return outcomes.copy()
+    states = outcomes[["symbol", "signal_date", phase_column]].drop_duplicates()
+    states = states.rename(columns={"signal_date": "as_of"})
+    episodes = trend_episodes(
+        states,
+        phase_column=phase_column,
+        eligible_phases=eligible_phases,
+        reentry_gap_weeks=reentry_gap_weeks,
+    )
+    if episodes.empty:
+        return outcomes.iloc[0:0].copy()
+    episodes = episodes.rename(columns={"episode_start": "signal_date"})
+    selected = outcomes.merge(
+        episodes,
+        on=["symbol", "signal_date"],
+        how="inner",
+        validate="many_to_one",
+    )
+    selected["episode_id"] = (
+        selected["symbol"].astype(str) + ":" + selected["signal_date"].astype(str)
+    )
+    return selected.sort_values(["symbol", "signal_date", "horizon_weeks"]).reset_index(drop=True)
