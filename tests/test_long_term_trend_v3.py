@@ -310,3 +310,33 @@ def test_matched_comparison_uses_same_episodes_and_episode_start_phase():
     assert row["v2_snapshot_positive_rate"] == pytest.approx(0.5)
     assert row["v3_episode_positive_rate"] == pytest.approx(1.0)
     assert row["positive_rate_delta_pp"] == pytest.approx(50.0)
+
+
+
+def test_matched_comparison_reports_symbol_cluster_uncertainty():
+    from research.long_term_trend_v3.evaluate_v3 import matched_snapshot_comparison
+
+    snapshots = pd.DataFrame({
+        "partition": ["holdout"] * 4,
+        "cost_bps_round_trip": [50.0] * 4,
+        "horizon_weeks": [13] * 4,
+        "symbol": ["AAA", "AAA", "BBB", "BBB"],
+        "signal_date": ["2022-01-07", "2022-01-14", "2022-01-07", "2022-01-14"],
+        "confirmed_phase": ["CONTINUING"] * 4,
+        "net_forward_return": [0.10, -0.05, 0.02, 0.01],
+    })
+    episodes = pd.DataFrame({
+        "partition": ["holdout", "holdout"],
+        "cost_bps_round_trip": [50.0, 50.0],
+        "horizon_weeks": [13, 13],
+        "symbol": ["AAA", "BBB"],
+        "signal_date": ["2022-01-07", "2022-01-07"],
+        "episode_end": ["2022-01-14", "2022-01-14"],
+        "first_phase": ["CONTINUING", "CONTINUING"],
+        "episode_id": ["AAA:2022-01-07", "BBB:2022-01-07"],
+        "net_forward_return": [0.10, 0.02],
+    })
+    result = matched_snapshot_comparison(snapshots, episodes)
+    assert result.iloc[0]["paired_symbols"] == 2
+    assert np.isfinite(result.iloc[0]["positive_rate_delta_ci_low_pp"])
+    assert np.isfinite(result.iloc[0]["positive_rate_delta_ci_high_pp"])
