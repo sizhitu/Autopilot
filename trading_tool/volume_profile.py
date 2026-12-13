@@ -232,6 +232,10 @@ def is_compatible_profile_history(candidate: pd.DataFrame, reference: pd.DataFra
         columns.extend(profile_columns)
     if any(column not in candidate.columns or column not in reference.columns for column in columns):
         return False
+    candidate_date_tail = candidate_dates.tail(overlap).reset_index(drop=True)
+    reference_date_tail = reference_dates.tail(overlap).reset_index(drop=True)
+    if not candidate_date_tail.equals(reference_date_tail):
+        return False
     candidate_tail = candidate.tail(overlap).reset_index(drop=True)
     reference_tail = reference.tail(overlap).reset_index(drop=True)
     if not np.allclose(
