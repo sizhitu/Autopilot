@@ -162,24 +162,30 @@ def matched_snapshot_comparison(
             group["_episode_mean"] - group["_snapshot_mean"]
         ).dropna().to_numpy(dtype=float)
         row = dict(zip(keys, key))
+        row["symbol_balanced_positive_rate_delta_pp"] = (
+            float(positive_delta.mean() * 100) if len(positive_delta) else None
+        )
+        row["symbol_balanced_mean_return_delta_pp"] = (
+            float(mean_delta.mean() * 100) if len(mean_delta) else None
+        )
         if len(positive_delta) >= 2:
             draws = rng.choice(
                 positive_delta, size=(2000, len(positive_delta)), replace=True
             ).mean(axis=1)
-            row["positive_rate_delta_ci_low_pp"] = float(np.quantile(draws, 0.025) * 100)
-            row["positive_rate_delta_ci_high_pp"] = float(np.quantile(draws, 0.975) * 100)
+            row["symbol_balanced_positive_rate_delta_ci_low_pp"] = float(np.quantile(draws, 0.025) * 100)
+            row["symbol_balanced_positive_rate_delta_ci_high_pp"] = float(np.quantile(draws, 0.975) * 100)
         else:
-            row["positive_rate_delta_ci_low_pp"] = None
-            row["positive_rate_delta_ci_high_pp"] = None
+            row["symbol_balanced_positive_rate_delta_ci_low_pp"] = None
+            row["symbol_balanced_positive_rate_delta_ci_high_pp"] = None
         if len(mean_delta) >= 2:
             draws = rng.choice(
                 mean_delta, size=(2000, len(mean_delta)), replace=True
             ).mean(axis=1)
-            row["mean_return_delta_ci_low_pp"] = float(np.quantile(draws, 0.025) * 100)
-            row["mean_return_delta_ci_high_pp"] = float(np.quantile(draws, 0.975) * 100)
+            row["symbol_balanced_mean_return_delta_ci_low_pp"] = float(np.quantile(draws, 0.025) * 100)
+            row["symbol_balanced_mean_return_delta_ci_high_pp"] = float(np.quantile(draws, 0.975) * 100)
         else:
-            row["mean_return_delta_ci_low_pp"] = None
-            row["mean_return_delta_ci_high_pp"] = None
+            row["symbol_balanced_mean_return_delta_ci_low_pp"] = None
+            row["symbol_balanced_mean_return_delta_ci_high_pp"] = None
         row["paired_symbols"] = int(len(group))
         ci_rows.append(row)
     if ci_rows:
