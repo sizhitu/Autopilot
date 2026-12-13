@@ -344,7 +344,9 @@ def test_volume_profile_legend_explains_all_visual_encodings():
     assert ">低密度</span>" in source
     assert ">高密度</span>" in source
     assert ">POC 核心</span>" in source
-    assert ">价值区间</span>" in source
+    assert ">90%扩展区</span>" in source
+    assert ">70%核心区</span>" in source
+    assert ">POC</span>" in source
     assert ">现价</span>" in source
 
 
@@ -352,7 +354,12 @@ def test_volume_profile_poc_and_price_levels_have_distinct_visual_hierarchy():
     source = (Path(__file__).resolve().parents[1] / "frontend" / "index.html").read_text(encoding="utf-8")
     assert "const opacity = isPoc ? 1 : 0.48 + ratio * 0.44;" in source
     assert 'stroke="#fff0a6" stroke-width="1" stroke-opacity=".95"' in source
-    assert 'stroke="#38bdf8" stroke-width="2" stroke-dasharray="6 3"' in source
-    assert 'stroke="var(--text)" stroke-width="1.4"' in source
-    assert "color:#d4af37;" in source
-    assert "color:#38bdf8;" in source
+    assert ".vp-area-90.is-active" in source
+    assert ".vp-area-70.is-active" in source
+    assert "@media (prefers-reduced-motion: reduce)" in source
+    assert 'stroke="#f1c40f" stroke-width="1.5"' in source
+    assert 'stroke="#35c995" stroke-width="1.8"' in source
+    assert "POC ' + poc.toFixed(2)" in source
+    assert "VAH ' + vah.toFixed(2)" in source
+    assert "VAL ' + val.toFixed(2)" in source
+    assert "现价 ' + current.toFixed(2)" in source
