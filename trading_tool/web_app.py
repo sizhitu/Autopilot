@@ -1724,8 +1724,11 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
     if source == "live" and not stale:
         try:
             profile_candidate = await asyncio.to_thread(fetcher.fetch, req.symbol, VOLUME_PROFILE_BARS)
-            if profile_candidate is not None and len(profile_candidate) > len(profile_df):
+            if volume_profile.is_compatible_profile_history(profile_candidate, df):
                 profile_df = profile_candidate
+            else:
+                _log_api_stage("quote", "volume_profile_history_fetch", time.perf_counter(),
+                               outcome="incompatible_or_not_longer")
         except Exception:
             _log_api_stage("quote", "volume_profile_history_fetch", time.perf_counter(),
                            outcome="fallback_to_chart_window")
