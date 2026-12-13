@@ -3337,7 +3337,10 @@ function renderVolumeProfile(profile) {
     + '<span>VAL <b style="color:#38bdf8;">' + val.toFixed(2) + '</b></span>'
     + '<span>现价 <b style="color:var(--text);">' + current.toFixed(2) + '</b> · ' + position + '</span>'
     + '</div><div style="font-size:10px;color:var(--text-dim);margin-top:5px;">覆盖约 ' + _volumeProfileCoverage + '% 样本成交量 · ' + Number(profile.lookback || bins.length) + ' 根日线估算</div>'
-    + '<div class="vp-summary"><b>结构观察：</b>' + summary + '</div>';
+    + '<div class="vp-summary"><b>结构观察：</b>' + summary + '</div>'
+    + (profile.data_quality === 'not_independently_verified'
+      ? '<div style="font-size:10px;line-height:1.5;color:var(--text-dim);margin-top:5px;">数据说明：历史成交量的拆股、送转股份单位尚未完成跨数据源核验，当前分布仅作长期结构观察，不宜视为精确持仓成本。</div>'
+      : '');
 }
 function updateVolumeConvergence(vc) {
   const overall = document.getElementById('volConvOverall');

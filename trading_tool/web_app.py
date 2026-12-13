@@ -344,6 +344,7 @@ def result_to_dict(result) -> dict:
 
 
 CHART_BARS = 300  # 全站分析/行情图固定展示根数
+VOLUME_PROFILE_BARS = 500  # 长期筹码峰独立历史窗口，不改变主策略数据窗口
 
 
 _TRIM_STARTED = False
@@ -426,7 +427,14 @@ def _quote_payload_has_current_volume_convergence(payload: dict) -> bool:
         vc = payload.get("volume_convergence")
         chart = payload.get("chart") or {}
         profile = chart.get("volume_profile") if isinstance(chart, dict) else None
-        if not isinstance(profile, dict) or not {"status", "bins", "value_areas", "current_price"}.issubset(profile):
+        profile_required = {
+            "status", "bins", "value_areas", "current_price",
+            "algorithm_version", "window", "data_start_date", "data_end_date",
+            "price_basis", "profile_price_basis", "volume_basis", "data_source", "data_quality",
+        }
+        if not isinstance(profile, dict) or not profile_required.issubset(profile):
+            return False
+        if profile.get("algorithm_version") != "2.3.0":
             return False
         if not isinstance(vc, dict):
             return False
@@ -517,10 +525,11 @@ def _clamp_quote_chart(payload: dict) -> dict:
     return out
 
 
-def df_to_chart_json(df: pd.DataFrame, result, show_last=None) -> dict:
-    """提取K线+均线数据供前端绘图。全库统一固定 300 根。"""
+def df_to_chart_json(df: pd.DataFrame, result, show_last=None, volume_profile_df=None) -> dict:
+    """提取K线+均线数据；主图固定300根，长期筹码峰可使用独立历史窗口。"""
     show_last = CHART_BARS
     recent = df.tail(min(show_last, len(df))).copy().reset_index(drop=True)
+    profile_frame = volume_profile_df if isinstance(volume_profile_df, pd.DataFrame) else recent
 
     candles = []
     for _, row in recent.iterrows():
@@ -585,7 +594,7 @@ def df_to_chart_json(df: pd.DataFrame, result, show_last=None) -> dict:
         "stop_loss": round(float(result.stop_loss), 2) if result and result.stop_loss else None,
         "swing_high": round(float(result.chart_data.get("swing_high", 0)), 2) if result else None,
         "swing_low": round(float(result.chart_data.get("swing_low", 0)), 2) if result else None,
-        "volume_profile": volume_profile.compute_volume_profile(recent),
+        "volume_profile": volume_profile.compute_volume_profile(profile_frame),
     }
 
 
@@ -1709,6 +1718,23 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
         except Exception:
             pass
 
+    # 长期筹码峰独立取数：最多500根日线；失败时退回当前行情窗口。
+    # 这段额外历史不进入主策略、均线、斐波那契或其他指标。
+    profile_df = df
+    if source == "live" and not stale:
+        profile_fetch_started = time.perf_counter()
+        try:
+            profile_candidate = await asyncio.to_thread(fetcher.fetch, req.symbol, VOLUME_PROFILE_BARS)
+            if volume_profile.is_compatible_profile_history(profile_candidate, df):
+                profile_df = profile_candidate
+                _log_api_stage("quote", "volume_profile_history_fetch", profile_fetch_started,
+                               outcome="ok", rows=len(profile_candidate))
+            else:
+                _log_api_stage("quote", "volume_profile_history_fetch", profile_fetch_started,
+                               outcome="incompatible_or_not_longer")
+        except Exception:
+            _log_api_stage("quote", "volume_profile_history_fetch", profile_fetch_started,
+                           outcome="fallback_to_chart_window")
     # 实时成功时，把每日 K 线写入缓存层（供回测 / 指标分析 / 容错）
     if source == "live" and not stale and df is not None and (len(df) >= 180 or _quote_df_has_complete_ipo_history(df, req.symbol)):
         try:
@@ -1768,7 +1794,9 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
                    outcome="ok" if _ind or _biz else "fallback_or_empty")
 
     _chart_started = time.perf_counter()
-    chart_payload = df_to_chart_json(df, result, show_last=CHART_BARS)
+    chart_payload = df_to_chart_json(
+        df, result, show_last=CHART_BARS, volume_profile_df=profile_df
+    )
     _log_api_stage("quote", "chart_serialization", _chart_started, rows=len(df))
     _volume_started = time.perf_counter()
     volume_payload = _safe_volume_convergence(df)

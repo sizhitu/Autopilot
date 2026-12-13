@@ -346,9 +346,22 @@ def _parse_yahoo_chart_frame(data):
         values = values or []
         return list(values[:len(timestamps)]) + [None] * max(0, len(timestamps) - len(values))
 
+    raw_open = aligned(quote.get("open"))
+    raw_high = aligned(quote.get("high"))
+    raw_low = aligned(quote.get("low"))
     raw_close = aligned(quote.get("close"))
     close_values = aligned(adj_values) if has_adjusted_close else raw_close
     dates = [_yahoo_exchange_date(ts, exchange_tz) for ts in timestamps]
+    # Yahoo chart OHLC and volume are already retroactively split-adjusted.
+    # Do not apply split-event factors again: that would double-adjust both sides.
+    # adjclose differs by the cash-dividend component, so profile prices use quote OHLC.
+    volume_values = aligned(quote.get("volume"))
+    split_events = (data.get("events") or {}).get("splits") or {}
+    split_events_observed = len(split_events)
+    profile_open = raw_open
+    profile_high = raw_high
+    profile_low = raw_low
+    profile_close = raw_close
     # Downstream quote serialization and strategy code expect pandas timestamps,
     # not ISO strings. Keep the exchange-local calendar date while restoring the
     # established datetime64[ns] DataFrame contract.
@@ -359,7 +372,11 @@ def _parse_yahoo_chart_frame(data):
         "high": aligned(quote.get("high")),
         "low": aligned(quote.get("low")),
         "close": close_values,
-        "volume": aligned(quote.get("volume")),
+        "volume": volume_values,
+        "profile_open": profile_open,
+        "profile_high": profile_high,
+        "profile_low": profile_low,
+        "profile_close": profile_close,
     })
 
     # 仅在原始（未复权）日线中，且 regularMarketTime 与最后一根日线属于
@@ -406,6 +423,10 @@ def _parse_yahoo_chart_frame(data):
         except (TypeError, ValueError, OverflowError):
             pass
     df.attrs["price_basis"] = "adjusted" if has_adjusted_close else "raw"
+    df.attrs["profile_price_basis"] = "yahoo_split_adjusted_ohlc"
+    df.attrs["volume_basis"] = "yahoo_split_adjusted_shares"
+    df.attrs["split_events_observed"] = split_events_observed
+    df.attrs["data_source"] = "yahoo_chart"
     return df
 
 
@@ -953,6 +974,11 @@ class DataFetcher:
         if not recs:
             raise ValueError("Stooq 无有效数据行")
         df = pd.DataFrame(recs).sort_values('date').reset_index(drop=True)
+        df.attrs.update({
+            "price_basis": "raw",
+            "volume_basis": "provider_reported_raw_shares",
+            "data_source": "stooq",
+        })
         if len(df) > days:
             df = df.tail(days).reset_index(drop=True)
         return df
@@ -994,6 +1020,11 @@ class DataFetcher:
         if not recs:
             raise ValueError("东财K线解析为空")
         df = pd.DataFrame(recs)
+        df.attrs.update({
+            "price_basis": "qfq_vendor",
+            "volume_basis": "provider_reported_volume_basis_unverified",
+            "data_source": "eastmoney",
+        })
         if len(df) > days:
             df = df.tail(days).reset_index(drop=True)
         return df
@@ -1083,6 +1114,11 @@ class DataFetcher:
         if not recs:
             raise ValueError("腾讯K线解析为空")
         out = pd.DataFrame(recs).sort_values("date").reset_index(drop=True)
+        out.attrs.update({
+            "price_basis": "qfq_vendor",
+            "volume_basis": "provider_reported_volume_basis_unverified",
+            "data_source": "tencent",
+        })
         if len(out) > days:
             out = out.tail(days).reset_index(drop=True)
         return out
@@ -1103,6 +1139,7 @@ class DataFetcher:
         opens = out["open"].astype(float).values.copy()
         highs = out["high"].astype(float).values.copy()
         lows = out["low"].astype(float).values.copy()
+        volumes = out["volume"].astype(float).values.copy() if "volume" in out.columns else None
         factors = [0.5, 1.0 / 3.0, 0.25, 2.0, 3.0, 4.0]
         for i in range(len(closes) - 1, 0, -1):
             prev, cur = float(closes[i - 1]), float(closes[i])
@@ -1120,11 +1157,25 @@ class DataFetcher:
             opens[:i] *= hit
             highs[:i] *= hit
             lows[:i] *= hit
+            if volumes is not None:
+                volumes[:i] /= hit
         out["close"] = closes
         out["open"] = opens
         out["high"] = highs
         out["low"] = lows
+        if volumes is not None:
+            # Keep original volume untouched for strategy logic; normalize only for profile.
+            out["profile_volume"] = volumes
+        out.attrs.update({
+            "price_basis": "split_adjusted_estimate",
+            "volume_basis": (
+                "split_adjusted_estimate" if volumes is not None
+                else "volume_unavailable"
+            ),
+            "data_source": "sina_split_heuristic",
+        })
         return out
+
 
 
     def _fetch_em_listing_date(self, symbol: str):
@@ -1208,6 +1259,7 @@ class DataFetcher:
         # 上市日期是独立的辅助元数据；获取失败不影响正常K线返回。
         listing_date = self._fetch_em_listing_date(symbol)
         result = out.tail(days).reset_index(drop=True)
+        result.attrs.update(getattr(out, "attrs", {}) or {})
         if listing_date:
             result.attrs["listing_date"] = listing_date
         return result

@@ -17,7 +17,16 @@ def _empty(reason: str = "数据不足") -> dict[str, Any]:
         "status": "insufficient",
         "reason": reason,
         "method": "daily_ohlcv_uniform_range_estimate",
+        "algorithm_version": "2.3.0",
+        "window": 0,
         "lookback": 0,
+        "data_start_date": None,
+        "data_end_date": None,
+        "price_basis": "unknown",
+        "profile_price_basis": "unknown",
+        "volume_basis": "unknown",
+        "data_source": "unknown",
+        "data_quality": "not_independently_verified",
         "price_low": None,
         "price_high": None,
         "current_price": None,
@@ -66,8 +75,18 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
     if any(col not in df.columns for col in required):
         return _empty("缺少OHLCV字段")
 
+    profile_columns = ("profile_open", "profile_high", "profile_low", "profile_close")
+    use_profile_prices = all(col in df.columns for col in profile_columns)
+    profile_volume_column = "profile_volume" if "profile_volume" in df.columns else "volume"
     try:
-        data = df.loc[:, list(required)].apply(pd.to_numeric, errors="coerce")
+        source_columns = (
+            list(profile_columns) + [profile_volume_column]
+            if use_profile_prices
+            else ["open", "high", "low", "close", profile_volume_column]
+        )
+        data = df.loc[:, source_columns].copy()
+        data.columns = list(required)
+        data = data.apply(pd.to_numeric, errors="coerce")
         values = data.to_numpy(dtype=float)
     except (TypeError, ValueError):
         return _empty("OHLCV数据无效")
@@ -129,6 +148,18 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
         "70": _value_area(hist, edges, poc_idx, 0.70),
         "90": _value_area(hist, edges, poc_idx, 0.90),
     }
+    attrs = getattr(df, "attrs", {}) or {}
+    selected_price_basis = attrs.get("profile_price_basis") if use_profile_prices else attrs.get("price_basis")
+    price_basis = str(selected_price_basis or "unknown")
+    volume_basis = str(attrs.get("volume_basis") or "unknown")
+    data_source = str(attrs.get("data_source") or "unknown")
+    data_start_date = data_end_date = None
+    if "date" in df.columns:
+        dates = pd.to_datetime(df["date"], errors="coerce").dropna()
+        if not dates.empty:
+            data_start_date = dates.iloc[0].strftime("%Y-%m-%d")
+            data_end_date = dates.iloc[-1].strftime("%Y-%m-%d")
+
     current = float(close[-1])
     area70 = areas["70"]
     if current > area70["vah"]:
@@ -151,7 +182,16 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
         "status": "ok",
         "reason": "",
         "method": "daily_ohlcv_uniform_range_estimate",
+        "algorithm_version": "2.3.0",
+        "window": int(len(data)),
         "lookback": int(len(data)),
+        "data_start_date": data_start_date,
+        "data_end_date": data_end_date,
+        "price_basis": price_basis,
+        "profile_price_basis": price_basis,
+        "volume_basis": volume_basis,
+        "data_source": data_source,
+        "data_quality": "not_independently_verified",
         "price_low": price_low,
         "price_high": price_high,
         "current_price": current,
@@ -161,5 +201,59 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
         "poc": areas["70"]["poc"],
         "value_areas": areas,
         "bins": distribution,
-        "source_note": "日线OHLCV区间均匀分配估算；非逐笔成交分布，不代表真实持仓成本。",
+        "source_note": "日线OHLCV区间均匀分配估算；非逐笔成交分布，不代表真实持仓成本。Yahoo已使用拆股调整后的价格和成交量；A股供应商送转股份口径仍待独立核验。",
     }
+
+
+def is_compatible_profile_history(candidate: pd.DataFrame, reference: pd.DataFrame) -> bool:
+    """Only extend the profile window when the final bar and all data bases match."""
+    if (not isinstance(candidate, pd.DataFrame) or not isinstance(reference, pd.DataFrame)
+            or len(candidate) <= len(reference) or "date" not in candidate.columns
+            or "date" not in reference.columns):
+        return False
+    candidate_dates = pd.to_datetime(candidate["date"], errors="coerce")
+    reference_dates = pd.to_datetime(reference["date"], errors="coerce")
+    if (candidate_dates.isna().any() or reference_dates.isna().any()
+            or not candidate_dates.is_monotonic_increasing
+            or not reference_dates.is_monotonic_increasing
+            or candidate_dates.duplicated().any() or reference_dates.duplicated().any()
+            or candidate_dates.iloc[-1] != reference_dates.iloc[-1]):
+        return False
+    candidate_attrs = getattr(candidate, "attrs", {}) or {}
+    reference_attrs = getattr(reference, "attrs", {}) or {}
+    overlap = len(reference)
+    columns = ["open", "high", "low", "close", "volume"]
+    profile_columns = ("profile_open", "profile_high", "profile_low", "profile_close")
+    candidate_has_profile = all(column in candidate.columns for column in profile_columns)
+    reference_has_profile = all(column in reference.columns for column in profile_columns)
+    candidate_has_profile_volume = "profile_volume" in candidate.columns
+    reference_has_profile_volume = "profile_volume" in reference.columns
+    if (candidate_has_profile != reference_has_profile
+            or candidate_has_profile_volume != reference_has_profile_volume):
+        return False
+    basis_keys = ["data_source", "price_basis", "volume_basis"]
+    if candidate_has_profile:
+        basis_keys.append("profile_price_basis")
+        columns.extend(profile_columns)
+    if candidate_has_profile_volume:
+        columns.append("profile_volume")
+    for key in basis_keys:
+        candidate_value = candidate_attrs.get(key)
+        reference_value = reference_attrs.get(key)
+        if not candidate_value or candidate_value != reference_value:
+            return False
+    if any(column not in candidate.columns or column not in reference.columns for column in columns):
+        return False
+    candidate_date_tail = candidate_dates.tail(overlap).reset_index(drop=True)
+    reference_date_tail = reference_dates.tail(overlap).reset_index(drop=True)
+    if not candidate_date_tail.equals(reference_date_tail):
+        return False
+    candidate_tail = candidate.tail(overlap).reset_index(drop=True)
+    reference_tail = reference.tail(overlap).reset_index(drop=True)
+    if not np.allclose(
+        candidate_tail.loc[:, list(columns)].to_numpy(dtype=float),
+        reference_tail.loc[:, list(columns)].to_numpy(dtype=float),
+        rtol=1e-6, atol=1e-8, equal_nan=False,
+    ):
+        return False
+    return True
