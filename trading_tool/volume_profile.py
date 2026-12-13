@@ -17,7 +17,7 @@ def _empty(reason: str = "数据不足") -> dict[str, Any]:
         "status": "insufficient",
         "reason": reason,
         "method": "daily_ohlcv_uniform_range_estimate",
-        "algorithm_version": "2.0.0",
+        "algorithm_version": "2.1.0",
         "window": 0,
         "lookback": 0,
         "data_start_date": None,
@@ -73,8 +73,14 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
     if any(col not in df.columns for col in required):
         return _empty("缺少OHLCV字段")
 
+    profile_columns = ("profile_open", "profile_high", "profile_low", "profile_close")
+    use_profile_prices = all(col in df.columns for col in profile_columns)
     try:
-        data = df.loc[:, list(required)].apply(pd.to_numeric, errors="coerce")
+        source_columns = list(profile_columns) + ["volume"] if use_profile_prices else list(required)
+        data = df.loc[:, source_columns].copy()
+        if use_profile_prices:
+            data.columns = list(required)
+        data = data.apply(pd.to_numeric, errors="coerce")
         values = data.to_numpy(dtype=float)
     except (TypeError, ValueError):
         return _empty("OHLCV数据无效")
@@ -137,7 +143,7 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
         "90": _value_area(hist, edges, poc_idx, 0.90),
     }
     attrs = getattr(df, "attrs", {}) or {}
-    price_basis = str(attrs.get("price_basis") or "unknown")
+    price_basis = str(attrs.get("profile_price_basis") if use_profile_prices else attrs.get("price_basis") or "unknown")
     volume_basis = str(attrs.get("volume_basis") or "unknown")
     data_source = str(attrs.get("data_source") or "unknown")
     data_start_date = data_end_date = None
@@ -169,7 +175,7 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
         "status": "ok",
         "reason": "",
         "method": "daily_ohlcv_uniform_range_estimate",
-        "algorithm_version": "2.0.0",
+        "algorithm_version": "2.1.0",
         "window": int(len(data)),
         "lookback": int(len(data)),
         "data_start_date": data_start_date,
@@ -207,13 +213,20 @@ def is_compatible_profile_history(candidate: pd.DataFrame, reference: pd.DataFra
         return False
     candidate_attrs = getattr(candidate, "attrs", {}) or {}
     reference_attrs = getattr(reference, "attrs", {}) or {}
-    for key in ("data_source", "price_basis", "volume_basis"):
+    for key in ("data_source", "price_basis", "profile_price_basis", "volume_basis"):
         candidate_value = candidate_attrs.get(key)
         reference_value = reference_attrs.get(key)
         if not candidate_value or candidate_value != reference_value:
             return False
     overlap = min(20, len(reference))
-    columns = ("open", "high", "low", "close", "volume")
+    columns = ["open", "high", "low", "close", "volume"]
+    profile_columns = ("profile_open", "profile_high", "profile_low", "profile_close")
+    candidate_has_profile = all(column in candidate.columns for column in profile_columns)
+    reference_has_profile = all(column in reference.columns for column in profile_columns)
+    if candidate_has_profile != reference_has_profile:
+        return False
+    if candidate_has_profile:
+        columns.extend(profile_columns)
     if any(column not in candidate.columns or column not in reference.columns for column in columns):
         return False
     candidate_tail = candidate.tail(overlap).reset_index(drop=True)
