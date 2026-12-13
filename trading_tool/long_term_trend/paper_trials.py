@@ -87,3 +87,29 @@ def simulate_paper_trials(monthly: pd.DataFrame, weekly: pd.DataFrame,
         active["status"] = "OPEN"
         trials.append(active)
     return pd.DataFrame(trials)
+
+
+
+def summarize_trials(trials: pd.DataFrame) -> dict:
+    """Summarize resolved 2R-vs-structure outcomes with a Wilson 95% interval."""
+    if trials is None or trials.empty or "status" not in trials.columns:
+        return {"resolved": 0, "success": 0, "failed": 0, "open": 0,
+                "success_rate": None, "wilson_95_low": None, "wilson_95_high": None}
+    success = int((trials["status"] == "SUCCESS").sum())
+    failed = int((trials["status"] == "FAILED").sum())
+    opened = int((trials["status"] == "OPEN").sum())
+    n = success + failed
+    if n == 0:
+        low = high = rate = None
+    else:
+        rate = success / n
+        z = 1.959963984540054
+        denom = 1 + z*z/n
+        center = (rate + z*z/(2*n)) / denom
+        margin = z * ((rate*(1-rate)/n + z*z/(4*n*n)) ** 0.5) / denom
+        low, high = max(0.0, center-margin), min(1.0, center+margin)
+    return {
+        "resolved": n, "success": success, "failed": failed, "open": opened,
+        "success_rate": rate, "wilson_95_low": low, "wilson_95_high": high,
+        "median_bars_held": float(trials.loc[trials["status"] != "OPEN", "bars_held"].median()) if n else None,
+    }
