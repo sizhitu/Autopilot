@@ -24,7 +24,8 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install --upgrade pip
       - run: python -m pip install "numpy>=1.26" "pandas>=2.1" "pytest>=7"
-      - run: python -m pytest -q tests/test_long_term_trend_v3.py
+      - name: Run V1, V2, and V3 trend regression suite
+        run: python -m pytest -q tests/test_long_term_trend_engine.py tests/test_long_term_trend_v2.py tests/test_long_term_trend_v3.py
 
   frozen-universe-episode-evaluation:
     needs: v3-feature-tests
