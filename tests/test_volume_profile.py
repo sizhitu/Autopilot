@@ -104,7 +104,12 @@ def test_profile_history_extension_requires_same_latest_bar_and_data_basis():
 
     reference = _bars(300)
     candidate = _bars(500)
-    candidate.loc[candidate.index[-1], "date"] = reference["date"].iloc[-1]
+    candidate["date"] = pd.bdate_range(
+        end=reference["date"].iloc[-1], periods=len(candidate)
+    )
+    candidate.loc[candidate.index[-20:], ["open", "high", "low", "close", "volume"]] = (
+        reference.loc[reference.index[-20:], ["open", "high", "low", "close", "volume"]].to_numpy()
+    )
     basis = {
         "data_source": "yahoo_chart",
         "price_basis": "adjusted",
@@ -125,6 +130,10 @@ def test_profile_history_extension_requires_same_latest_bar_and_data_basis():
     different_date = candidate.copy()
     different_date.loc[different_date.index[-1], "date"] += pd.Timedelta(days=1)
     assert not is_compatible_profile_history(different_date, reference)
+
+    different_overlap = candidate.copy()
+    different_overlap.loc[different_overlap.index[-1], "close"] += 0.5
+    assert not is_compatible_profile_history(different_overlap, reference)
 
 
 def test_sina_split_heuristic_adjusts_historical_volume_to_current_share_units():
