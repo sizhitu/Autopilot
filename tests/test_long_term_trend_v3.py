@@ -252,3 +252,26 @@ def test_invalid_ohlc_bar_does_not_produce_partial_true_range():
     frame.loc[5, "high"] = np.nan
     result = pullback_quality(frame, periods=5, atr_periods=5)
     assert result["range_to_median_range"] is None
+
+
+
+def test_pullback_age_uses_calendar_weeks_not_only_observed_rows():
+    frame = bars(
+        [10, 11, 12, 11, 10, 10.5],
+        high=[11, 12, 13, 12, 11, 11],
+    )
+    frame.loc[3:, "date"] = pd.to_datetime([
+        "2020-02-07", "2020-02-14", "2020-02-21"
+    ])
+    result = pullback_quality(frame, periods=5, atr_periods=5)
+    assert result["weeks_since_trailing_high"] == 5
+
+
+def test_missing_symbol_is_rejected_in_episode_input():
+    states = pd.DataFrame({
+        "symbol": ["AAA", None],
+        "as_of": pd.to_datetime(["2022-01-07", "2022-01-14"]),
+        "confirmed_phase": ["CONTINUING", "CONTINUING"],
+    })
+    with pytest.raises(ValueError, match="missing symbols"):
+        trend_episodes(states)
