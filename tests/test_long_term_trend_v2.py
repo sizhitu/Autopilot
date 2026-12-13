@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 
 from trading_tool.long_term_trend.engine import TrendConfig
-from research.long_term_trend_v2.evaluate_v2 import _build_state_cache, _symbol_cluster_interval
+from research.long_term_trend_v2.evaluate_v2 import _build_state_cache, _json_safe, _symbol_cluster_interval
 from trading_tool.long_term_trend.engine_v2 import (
     analyze_v2, directional_efficiency_ratio, forward_outcomes,
     summarize_forward_outcomes, walk_forward_states,
@@ -180,3 +180,13 @@ def test_confirmation_transition_diagnostics_measure_lag_and_immediate_break():
     assert continuing["confirmation_lag_weeks"] == 1.0
     assert bool(broken["immediate_break"])
     assert broken["confirmation_lag_weeks"] == 0.0
+
+
+
+def test_json_safe_converts_non_finite_values_to_null_recursively():
+    import json
+
+    payload = {"finite": 0.0, "nan": float("nan"), "nested": [float("inf"), -float("inf"), 2.5]}
+    safe = _json_safe(payload)
+    assert safe == {"finite": 0.0, "nan": None, "nested": [None, None, 2.5]}
+    assert json.loads(json.dumps(safe, allow_nan=False)) == safe
