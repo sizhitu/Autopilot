@@ -48,6 +48,10 @@ jobs:
         env:
           PYTHONPATH: .
         run: python research/long_term_trend_v3/evaluate_v3.py
+      - name: Run 0/4/8-week episode re-entry sensitivity
+        env:
+          PYTHONPATH: .
+        run: python research/long_term_trend_v3/reentry_sensitivity.py
       - name: Run point-in-time V3 feature ablation
         env:
           PYTHONPATH: .
