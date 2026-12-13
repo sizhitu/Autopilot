@@ -12,8 +12,10 @@ features are used.
 ## Core hypothesis
 
 A robust long-term uptrend requires alignment of:
-1. Monthly market structure: two latest confirmed swing highs and lows both rise.
-2. Weekly market structure: two latest confirmed swing highs and lows both rise.
+1. Monthly market structure: two latest confirmed swing highs and lows both rise;
+   a completed monthly close below the latest confirmed higher-low (or above
+   the latest confirmed lower-high in a bearish structure) invalidates that state.
+2. Weekly market structure: the same rule applied to completed weekly bars.
 3. Weekly path efficiency: net displacement divided by absolute close-to-close path.
 4. Volume quality: average volume on up weeks relative to down weeks.
 5. Risk location: distance from the latest confirmed weekly swing-low support in ATR units.
