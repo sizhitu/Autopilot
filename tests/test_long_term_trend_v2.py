@@ -94,3 +94,17 @@ def test_weekly_structure_damage_does_not_override_intact_monthly_trend(monkeypa
     result = engine_v2.analyze_v2(monthly, weekly)
     assert result["phase"] == "DECELERATING"
     assert "月线未确认破坏" in " ".join(result["evidence"])
+
+
+
+def test_cached_walk_forward_states_preserve_forward_outcomes():
+    monthly = make_bars(72, "M")
+    weekly = make_bars(300, "W-FRI")
+    states = walk_forward_states(monthly, weekly, confirm_weeks=2)
+    cache = {row["as_of"]: row for row in states.to_dict(orient="records")}
+    baseline = forward_outcomes(monthly, weekly, horizons=(13, 26), cost_bps_round_trip=0)
+    cached = forward_outcomes(
+        monthly, weekly, horizons=(13, 26), cost_bps_round_trip=0,
+        state_cache=cache,
+    )
+    pd.testing.assert_frame_equal(cached, baseline)
