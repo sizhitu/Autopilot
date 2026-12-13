@@ -83,6 +83,7 @@ def test_profile_reports_vendor_adjustment_provenance_without_claiming_verified_
     result = compute_volume_profile(df)
     assert result["status"] == "ok"
     assert result["price_basis"] == "qfq_vendor"
+    assert result["profile_price_basis"] == "qfq_vendor"
     assert result["volume_basis"] == "provider_reported_volume_basis_unverified"
     assert result["data_source"] == "tencent"
     assert result["data_quality"] == "not_independently_verified"
@@ -263,6 +264,7 @@ def test_volume_profile_prefers_split_only_prices_when_available():
     result = compute_volume_profile(df)
     assert result["status"] == "ok"
     assert result["price_basis"] == "split_adjusted_raw_ohlc"
+    assert result["profile_price_basis"] == "split_adjusted_raw_ohlc"
     assert np.isclose(result["current_price"], df["profile_close"].iloc[-1])
     assert np.isclose(result["price_low"], df["profile_low"].min())
 
@@ -292,3 +294,11 @@ def test_profile_history_requires_matching_split_only_price_series():
     date_mismatch = candidate.copy()
     date_mismatch.loc[date_mismatch.index[-5], "date"] += pd.Timedelta(days=1)
     assert not is_compatible_profile_history(date_mismatch, reference)
+
+
+
+def test_empty_profile_keeps_versioned_cache_metadata_schema():
+    result = compute_volume_profile(_bars(10))
+    assert result["status"] == "insufficient"
+    assert result["algorithm_version"] == "2.1.0"
+    assert result["profile_price_basis"] == "unknown"
