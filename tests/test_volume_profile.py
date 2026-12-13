@@ -413,3 +413,71 @@ def test_cn_fund_split_parser_supports_forward_and_reverse_share_conversions():
     reverse_payload = 'var jjcf = [["159880","有色ETF","2025-04-03","份额折算","0.01",""]];var jjcf_jjgs = 1;'
     reverse = _parse_cn_fund_split_events(reverse_payload, "159880")
     assert np.isclose(reverse[0]["share_factor"], 0.01)
+
+
+def test_cn_stock_share_action_lookup_uses_eastmoney_implemented_event_records_and_cache():
+    import trading_tool.data_fetcher as data_module
+    from trading_tool.data_fetcher import DataFetcher
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "result": {
+                    "data": [{
+                        "EX_DIVIDEND_DATE": "2025-01-03",
+                        "BONUS_RATIO": 3,
+                        "IT_RATIO": 2,
+                        "ASSIGN_PROGRESS": "实施",
+                    }]
+                }
+            }
+
+    class FakeSession:
+        def __init__(self):
+            self.calls = 0
+
+        def get(self, *args, **kwargs):
+            self.calls += 1
+            return FakeResponse()
+
+    data_module._CN_SHARE_ACTION_CACHE.pop("600519", None)
+    fetcher = DataFetcher()
+    fetcher.session = FakeSession()
+    frame = _bars(5)
+    events = fetcher._fetch_cn_share_actions("600519", frame)
+    assert len(events) == 1
+    assert np.isclose(events[0]["share_factor"], 1.5)
+    assert fetcher.session.calls == 1
+    assert fetcher._fetch_cn_share_actions("600519", frame) == events
+    assert fetcher.session.calls == 1
+
+
+def test_cn_fund_share_action_lookup_uses_complete_yearly_split_list():
+    import trading_tool.data_fetcher as data_module
+    from trading_tool.data_fetcher import DataFetcher
+
+    class FakeResponse:
+        status_code = 200
+        text = 'var jjcf = [["159880","有色ETF","2025-03-03","份额分拆","2.0",""]];var jjcf_jjgs = 1;'
+
+    class FakeSession:
+        def __init__(self):
+            self.calls = []
+
+        def get(self, *args, **kwargs):
+            self.calls.append((args, kwargs))
+            return FakeResponse()
+
+    data_module._CN_FUND_SPLIT_CACHE.pop(2025, None)
+    fetcher = DataFetcher()
+    fetcher.session = FakeSession()
+    frame = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-02", "2025-03-04"]),
+        "volume": [100.0, 200.0],
+    })
+    events = fetcher._fetch_cn_share_actions("159880", frame)
+    assert len(events) == 1
+    assert np.isclose(events[0]["share_factor"], 2.0)
+    assert fetcher.session.calls[0][1]["params"]["page"] == "-1"
