@@ -3290,8 +3290,9 @@ function renderVolumeProfile(profile) {
     const green = [52, 183, 121], orange = [230, 142, 53];
     const rgb = green.map((c, k) => Math.round(c + (orange[k] - c) * t));
     const fill = isPoc ? '#d4af37' : 'rgb(' + rgb.join(',') + ')';
-    const opacity = 0.48 + ratio * 0.44;
-    return '<rect x="' + x0 + '" y="' + y.toFixed(2) + '" width="' + width.toFixed(2) + '" height="' + h.toFixed(2) + '" rx="1" fill="' + fill + '" opacity="' + opacity.toFixed(2) + '"/>';
+    const opacity = isPoc ? 1 : 0.48 + ratio * 0.44;
+    const outline = isPoc ? ' stroke="#fff0a6" stroke-width="1" stroke-opacity=".95"' : '';
+    return '<rect x="' + x0 + '" y="' + y.toFixed(2) + '" width="' + width.toFixed(2) + '" height="' + h.toFixed(2) + '" rx="1" fill="' + fill + '" opacity="' + opacity.toFixed(2) + '"' + outline + '/>';
   }).join('');
   const yVah = yAt(vah), yVal = yAt(val), yCurrent = yAt(current);
   const svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="筹码峰估算成交量分布图" style="width:100%;height:auto;display:block;">'
@@ -3299,38 +3300,42 @@ function renderVolumeProfile(profile) {
     + '<text x="3" y="' + (top + plotH + 3) + '" fill="var(--text-dim)" font-size="10">' + minP.toFixed(2) + '</text>'
     + '<line x1="' + (x0 - 5) + '" y1="' + top + '" x2="' + (x0 - 5) + '" y2="' + (top + plotH) + '" stroke="var(--border)" stroke-width="1"/>'
     + bars
-    + '<line x1="' + (x0 - 4) + '" y1="' + yVah.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVah.toFixed(2) + '" stroke="#d99a52" stroke-width="1" stroke-dasharray="3 2" opacity=".85"/>'
-    + '<line x1="' + (x0 - 4) + '" y1="' + yVal.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVal.toFixed(2) + '" stroke="#d99a52" stroke-width="1" stroke-dasharray="3 2" opacity=".85"/>'
+    + '<line x1="' + (x0 - 4) + '" y1="' + yVah.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVah.toFixed(2) + '" stroke="#101820" stroke-width="4" opacity=".9"/>'
+    + '<line x1="' + (x0 - 4) + '" y1="' + yVah.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVah.toFixed(2) + '" stroke="#38bdf8" stroke-width="2" stroke-dasharray="6 3"/>'
+    + '<line x1="' + (x0 - 4) + '" y1="' + yVal.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVal.toFixed(2) + '" stroke="#101820" stroke-width="4" opacity=".9"/>'
+    + '<line x1="' + (x0 - 4) + '" y1="' + yVal.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVal.toFixed(2) + '" stroke="#38bdf8" stroke-width="2" stroke-dasharray="6 3"/>'
     + '<line x1="' + (x0 - 4) + '" y1="' + yCurrent.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yCurrent.toFixed(2) + '" stroke="var(--text)" stroke-width="1.4"/>'
-    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.max(10, yVah - 2).toFixed(2) + '" fill="#d99a52" font-size="9">VAH</text>'
-    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.min(H - 2, yVal + 9).toFixed(2) + '" fill="#d99a52" font-size="9">VAL</text>'
+    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.max(10, yVah - 2).toFixed(2) + '" fill="#38bdf8" font-size="9" font-weight="700" stroke="#101820" stroke-width="2.5" paint-order="stroke">VAH</text>'
+    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.min(H - 2, yVal + 9).toFixed(2) + '" fill="#38bdf8" font-size="9" font-weight="700" stroke="#101820" stroke-width="2.5" paint-order="stroke">VAL</text>'
     + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.max(10, Math.min(H - 2, yCurrent - 2)).toFixed(2) + '" fill="var(--text)" font-size="9">现价</text>'
     + '</svg>';
   const position = profile.current_position_label || '位置未知';
   const binWidth = (maxP - minP) / bins.length;
   let summary = '';
   if (current > vah) {
-    summary = '现价高于价值区上沿，处于相对低密度区；关注回踩 VAH 后能否获得承接，避免仅凭脱离密集区追价。';
+    summary = '现价已高于主要成交密集区，处于相对低密度位置。可留意价格回落至密集区上沿时是否获得支撑；不要仅因价格走高就急于追入。';
   } else if (current < val) {
-    summary = '现价低于价值区下沿，处于相对低密度区；观察能否重新站回 VAL，未收复前不宜仅凭低位判断企稳。';
+    summary = '现价低于主要成交密集区，处于相对低密度位置。可观察价格能否重新回到密集区下沿上方；未能收复前，不宜仅因价格较低就判断已经企稳。';
   } else if (Math.abs(current - poc) <= binWidth * 1.5) {
-    summary = '现价靠近 POC，处于成交量最密集区域，价格可能反复；等待有效离开密集区并确认方向。';
+    summary = '现价靠近历史成交最集中的价位，买卖双方可能反复博弈。建议等待价格明确离开这一区域，再观察方向是否得到确认。';
   } else if (current > poc) {
-    summary = '现价位于价值区内、POC 上方，成交重心在下方；关注回踩 POC 的承接及 VAH 突破确认。';
+    summary = '现价处于主要成交密集区内，且高于成交最集中的价位。可关注回落至成交重心附近时是否有支撑，以及向上突破密集区上沿后能否站稳。';
   } else {
-    summary = '现价位于价值区内、POC 下方，成交重心在上方；关注能否收复 POC，避免把密集成交区误判为支撑。';
+    summary = '现价处于主要成交密集区内，但低于成交最集中的价位。可关注价格能否重新站上成交重心；成交密集不等于一定有支撑。';
   }
   body.innerHTML = svg
     + '<div class="vp-legend">'
-    + '<span><i style="background:#35b779;"></i>低密度区</span>'
-    + '<span><i style="background:#e68e35;"></i>高密度区</span>'
-    + '<span><i style="background:#d4af37;"></i>POC 核心</span>'
+    + '<span><i style="background:#35b779;"></i>低密度</span>'
+    + '<span><i style="background:#e68e35;"></i>高密度</span>'
+    + '<span><i style="background:#d4af37;border:1px solid #fff0a6;"></i>POC 核心</span>'
+    + '<span><i style="width:14px;height:0;border-top:2px dashed #38bdf8;background:transparent;border-radius:0;"></i>价值区间</span>'
+    + '<span><i style="width:14px;height:0;border-top:2px solid var(--text);background:transparent;border-radius:0;"></i>现价</span>'
     + '</div>'
     + '<div style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:5px;">'
-    + '<span>POC <b style="color:var(--gold);">' + poc.toFixed(2) + '</b></span>'
-    + '<span>VAH <b>' + vah.toFixed(2) + '</b></span>'
-    + '<span>VAL <b>' + val.toFixed(2) + '</b></span>'
-    + '<span>现价 <b>' + current.toFixed(2) + '</b> · ' + position + '</span>'
+    + '<span>POC <b style="color:#d4af37;">' + poc.toFixed(2) + '</b></span>'
+    + '<span>VAH <b style="color:#38bdf8;">' + vah.toFixed(2) + '</b></span>'
+    + '<span>VAL <b style="color:#38bdf8;">' + val.toFixed(2) + '</b></span>'
+    + '<span>现价 <b style="color:var(--text);">' + current.toFixed(2) + '</b> · ' + position + '</span>'
     + '</div><div style="font-size:10px;color:var(--text-dim);margin-top:5px;">覆盖约 ' + _volumeProfileCoverage + '% 样本成交量 · ' + Number(profile.lookback || bins.length) + ' 根日线估算</div>'
     + '<div class="vp-summary"><b>结构观察：</b>' + summary + '</div>';
 }
