@@ -77,11 +77,15 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
 
     profile_columns = ("profile_open", "profile_high", "profile_low", "profile_close")
     use_profile_prices = all(col in df.columns for col in profile_columns)
+    profile_volume_column = "profile_volume" if "profile_volume" in df.columns else "volume"
     try:
-        source_columns = list(profile_columns) + ["volume"] if use_profile_prices else list(required)
+        source_columns = (
+            list(profile_columns) + [profile_volume_column]
+            if use_profile_prices
+            else ["open", "high", "low", "close", profile_volume_column]
+        )
         data = df.loc[:, source_columns].copy()
-        if use_profile_prices:
-            data.columns = list(required)
+        data.columns = list(required)
         data = data.apply(pd.to_numeric, errors="coerce")
         values = data.to_numpy(dtype=float)
     except (TypeError, ValueError):
@@ -222,12 +226,17 @@ def is_compatible_profile_history(candidate: pd.DataFrame, reference: pd.DataFra
     profile_columns = ("profile_open", "profile_high", "profile_low", "profile_close")
     candidate_has_profile = all(column in candidate.columns for column in profile_columns)
     reference_has_profile = all(column in reference.columns for column in profile_columns)
-    if candidate_has_profile != reference_has_profile:
+    candidate_has_profile_volume = "profile_volume" in candidate.columns
+    reference_has_profile_volume = "profile_volume" in reference.columns
+    if (candidate_has_profile != reference_has_profile
+            or candidate_has_profile_volume != reference_has_profile_volume):
         return False
     basis_keys = ["data_source", "price_basis", "volume_basis"]
     if candidate_has_profile:
         basis_keys.append("profile_price_basis")
         columns.extend(profile_columns)
+    if candidate_has_profile_volume:
+        columns.append("profile_volume")
     for key in basis_keys:
         candidate_value = candidate_attrs.get(key)
         reference_value = reference_attrs.get(key)
