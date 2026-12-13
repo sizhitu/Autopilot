@@ -352,36 +352,16 @@ def _parse_yahoo_chart_frame(data):
     raw_close = aligned(quote.get("close"))
     close_values = aligned(adj_values) if has_adjusted_close else raw_close
     dates = [_yahoo_exchange_date(ts, exchange_tz) for ts in timestamps]
+    # Yahoo chart OHLC and volume are already retroactively split-adjusted.
+    # Do not apply split-event factors again: that would double-adjust both sides.
+    # adjclose differs by the cash-dividend component, so profile prices use quote OHLC.
     volume_values = aligned(quote.get("volume"))
-    profile_price_factors = [1.0] * len(timestamps)
     split_events = (data.get("events") or {}).get("splits") or {}
-    split_adjustments_applied = 0
-    for event in split_events.values():
-        try:
-            numerator = float(event.get("numerator"))
-            denominator = float(event.get("denominator"))
-            split_timestamp = event.get("date")
-            if (not np.isfinite(numerator) or not np.isfinite(denominator)
-                    or numerator <= 0 or denominator <= 0 or not split_timestamp):
-                continue
-            split_date = _yahoo_exchange_date(split_timestamp, exchange_tz)
-            share_factor = numerator / denominator
-            if not np.isfinite(share_factor) or share_factor <= 0:
-                continue
-            for i, bar_date in enumerate(dates):
-                if bar_date < split_date:
-                    if not _is_missing_num(volume_values[i]):
-                        volume_values[i] = float(volume_values[i]) * share_factor
-                    profile_price_factors[i] /= share_factor
-            split_adjustments_applied += 1
-        except (AttributeError, TypeError, ValueError, OverflowError):
-            continue
-    # Profile OHLC uses raw prices adjusted only for share-count changes.
-    # Yahoo adjclose embeds cash dividends; dividends do not change share count.
-    profile_open = [float(x) * f if not _is_missing_num(x) else None for x, f in zip(raw_open, profile_price_factors)]
-    profile_high = [float(x) * f if not _is_missing_num(x) else None for x, f in zip(raw_high, profile_price_factors)]
-    profile_low = [float(x) * f if not _is_missing_num(x) else None for x, f in zip(raw_low, profile_price_factors)]
-    profile_close = [float(x) * f if not _is_missing_num(x) else None for x, f in zip(raw_close, profile_price_factors)]
+    split_events_observed = len(split_events)
+    profile_open = raw_open
+    profile_high = raw_high
+    profile_low = raw_low
+    profile_close = raw_close
     # Downstream quote serialization and strategy code expect pandas timestamps,
     # not ISO strings. Keep the exchange-local calendar date while restoring the
     # established datetime64[ns] DataFrame contract.
@@ -443,12 +423,9 @@ def _parse_yahoo_chart_frame(data):
         except (TypeError, ValueError, OverflowError):
             pass
     df.attrs["price_basis"] = "adjusted" if has_adjusted_close else "raw"
-    df.attrs["profile_price_basis"] = "split_adjusted_raw_ohlc"
-    df.attrs["volume_basis"] = (
-        "split_adjusted_to_latest_shares" if split_adjustments_applied
-        else "provider_reported_raw_shares"
-    )
-    df.attrs["split_adjustments_applied"] = split_adjustments_applied
+    df.attrs["profile_price_basis"] = "yahoo_split_adjusted_ohlc"
+    df.attrs["volume_basis"] = "yahoo_split_adjusted_shares"
+    df.attrs["split_events_observed"] = split_events_observed
     df.attrs["data_source"] = "yahoo_chart"
     return df
 
