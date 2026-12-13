@@ -515,9 +515,9 @@ def test_discrete_feature_compares_highest_available_training_quantile_bin():
     )
 
     # Integer run lengths have ties and only three unique interior cut points.
-    train = pd.Series([1, 1, 2, 2, 3, 3, 4, 4, 5, 5])
+    train = pd.Series([1, 1, 1, 2, 2, 2, 2, 3, 3, 3])
     edges = fit_train_quantile_edges(train, bins=5)
-    bins = apply_quantile_bins(pd.Series([1, 5]), edges)
+    bins = apply_quantile_bins(pd.Series([0, 4]), edges)
     assert len(edges) == 3
     assert bins.tolist() == ["Q1", "Q4"]
 
