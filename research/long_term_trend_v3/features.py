@@ -33,7 +33,7 @@ def trend_persistence(weekly: pd.DataFrame, periods: int = 26) -> dict:
     close = pd.to_numeric(bars["close"], errors="coerce")
     close = close.where(close > 0)
     returns = (
-        close.pct_change()
+        close.pct_change(fill_method=None)
         .tail(periods)
         .replace([np.inf, -np.inf], np.nan)
         .dropna()
@@ -101,12 +101,21 @@ def pullback_quality(weekly: pd.DataFrame, periods: int = 26, atr_periods: int =
             if low_since_peak is not None and low_since_peak > 0 else None
         )
 
+    high_series = pd.to_numeric(bars["high"], errors="coerce")
+    low_series = pd.to_numeric(bars["low"], errors="coerce")
     previous_close = pd.to_numeric(bars["close"], errors="coerce").shift(1)
     true_range = pd.concat([
-        pd.to_numeric(bars["high"], errors="coerce") - pd.to_numeric(bars["low"], errors="coerce"),
-        (pd.to_numeric(bars["high"], errors="coerce") - previous_close).abs(),
-        (pd.to_numeric(bars["low"], errors="coerce") - previous_close).abs(),
+        high_series - low_series,
+        (high_series - previous_close).abs(),
+        (low_series - previous_close).abs(),
     ], axis=1).max(axis=1)
+    # Never calculate a partial true range from a malformed OHLC bar.
+    valid_ohl = (
+        high_series.notna() & low_series.notna()
+        & high_series.gt(0) & low_series.gt(0)
+        & high_series.ge(low_series)
+    )
+    true_range = true_range.where(valid_ohl)
     # Compare the latest completed bar with the preceding distribution; do not
     # let the observation being tested inflate its own reference baseline.
     prior_range = true_range.iloc[-(atr_periods + 1):-1]
@@ -135,7 +144,7 @@ def close_to_close_volume_participation(weekly: pd.DataFrame, periods: int = 26)
     close = pd.to_numeric(bars["close"], errors="coerce")
     volume = pd.to_numeric(bars["volume"], errors="coerce")
     close = close.where(close > 0)
-    change = close.pct_change()
+    change = close.pct_change(fill_method=None)
     frame = pd.DataFrame({"change": change, "volume": volume}).tail(periods)
     frame = frame.replace([np.inf, -np.inf], np.nan).dropna()
     frame = frame.loc[frame["volume"] > 0]
@@ -169,15 +178,31 @@ def trend_episodes(
         raise ValueError("states contain duplicate symbol/as_of observations")
     frame = frame.sort_values(["symbol", "as_of"])
     rows = []
-    max_elapsed_weeks = 1 + reentry_gap_weeks
     for symbol, group in frame.groupby("symbol", sort=False):
+        records = group.to_dict("records")
         current = []
-        for row in group.to_dict("records"):
+        last_eligible_position = None
+        for position, row in enumerate(records):
             if row[phase_column] not in eligible_phases:
                 continue
-            date = row["as_of"]
-            gap = ((date - current[-1]["as_of"]).days / 7.0) if current else None
-            if current and gap > max_elapsed_weeks + 0.01:
+            should_split = False
+            if current:
+                intervening = position - last_eligible_position - 1
+                elapsed_days = (row["as_of"] - current[-1]["as_of"]).days
+                # Adjacent weekly observations can span 5–9 calendar days
+                # because of holidays. A missing bar must not be mistaken for
+                # an explicitly observed non-eligible week.
+                allowed_intervening = intervening <= reentry_gap_weeks
+                expected_max_days = 9 + 7 * max(intervening, 0)
+                cadence_ok = 5 <= elapsed_days <= expected_max_days
+                intervening_rows_ok = all(
+                    records[k][phase_column] not in eligible_phases
+                    for k in range(last_eligible_position + 1, position)
+                )
+                should_split = not (
+                    allowed_intervening and cadence_ok and intervening_rows_ok
+                )
+            if should_split:
                 rows.append({
                     "symbol": symbol,
                     "episode_start": current[0]["as_of"].date().isoformat(),
@@ -188,6 +213,7 @@ def trend_episodes(
                 })
                 current = []
             current.append(row)
+            last_eligible_position = position
         if current:
             rows.append({
                 "symbol": symbol,
