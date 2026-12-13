@@ -316,6 +316,8 @@ def _parse_cn_fund_split_events(response_text, fund_code):
     text = str(response_text or "")
     start = text.find("[[")
     if start < 0:
+        if "var jjcf" in text and "[]" in text:
+            return []
         raise ValueError("基金拆分接口未返回可识别的数据")
     end = text.find(";var jjcf_jjgs", start)
     if end < 0:
@@ -385,8 +387,13 @@ def _apply_cn_share_action_adjustments(frame, events, adjust_prices=False):
     )
     attrs["share_action_count"] = int(applied)
     if adjust_prices:
-        attrs["price_basis"] = "corporate_action_adjusted_share_units"
-        attrs["data_source"] = attrs.get("data_source") or "sina_corporate_action_adjusted"
+        attrs["price_basis"] = (
+            "corporate_action_adjusted_share_units"
+            if applied else "raw_no_share_action_in_window"
+        )
+        attrs["data_source"] = attrs.get("data_source") or (
+            "sina_corporate_action_adjusted" if applied else "sina_raw_no_action_in_window"
+        )
     out.attrs.update(attrs)
     return out
 
@@ -1305,6 +1312,10 @@ class DataFetcher:
                             body = response.text or ""
                             start = body.find("[[")
                             if start < 0:
+                                if "var jjcf" in body and "[]" in body:
+                                    year_rows = []
+                                    _CN_FUND_SPLIT_CACHE[year] = (now, year_rows)
+                                    continue
                                 raise ValueError("基金拆分接口响应格式异常")
                             end = body.find(";var jjcf_jjgs", start)
                             if end < 0:
