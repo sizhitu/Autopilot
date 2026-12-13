@@ -21,7 +21,7 @@ def test_profile_conserves_total_volume_and_returns_70_90_value_areas():
     df = _bars()
     result = compute_volume_profile(df)
     assert result["status"] == "ok"
-    assert result["algorithm_version"] == "2.3.0"
+    assert result["algorithm_version"] == "2.4.0"
     assert result["window"] == len(df)
     assert result["data_quality"] == "not_independently_verified"
     assert result["price_basis"] == "unknown"
@@ -87,7 +87,7 @@ def test_profile_reports_vendor_adjustment_provenance_without_claiming_verified_
     assert result["volume_basis"] == "provider_reported_volume_basis_unverified"
     assert result["data_source"] == "tencent"
     assert result["data_quality"] == "not_independently_verified"
-    assert "A股供应商送转股份口径仍待独立核验" in result["source_note"]
+    assert "按实施日期统一历史成交量单位" in result["source_note"]
 
 
 def test_profile_uses_profile_volume_without_mutating_strategy_volume():
@@ -316,5 +316,100 @@ def test_profile_history_requires_matching_split_only_price_series():
 def test_empty_profile_keeps_versioned_cache_metadata_schema():
     result = compute_volume_profile(_bars(10))
     assert result["status"] == "insufficient"
-    assert result["algorithm_version"] == "2.3.0"
+    assert result["algorithm_version"] == "2.4.0"
     assert result["profile_price_basis"] == "unknown"
+
+
+def test_cn_share_action_parser_uses_only_implemented_bonus_and_transfer_ratios():
+    from trading_tool.data_fetcher import _parse_cn_share_action_events
+
+    events = _parse_cn_share_action_events([
+        {
+            "EX_DIVIDEND_DATE": "2025-01-03",
+            "BONUS_RATIO": 3,
+            "IT_RATIO": 2,
+            "BONUS_IT_RATIO": 5,
+            "ASSIGN_PROGRESS": "实施",
+            "NOTICE_DATE": "2025-01-01",
+        },
+        {
+            "EX_DIVIDEND_DATE": "2025-02-03",
+            "BONUS_RATIO": 0,
+            "IT_RATIO": 0,
+            "PRETAX_BONUS_RMB": 1.5,
+            "ASSIGN_PROGRESS": "实施",
+        },
+        {
+            "EX_DIVIDEND_DATE": "2025-03-03",
+            "BONUS_RATIO": 5,
+            "IT_RATIO": 0,
+            "ASSIGN_PROGRESS": "预案",
+        },
+        {
+            "EX_DIVIDEND_DATE": "2025-04-03",
+            "BONUS_RATIO": 5,
+            "IT_RATIO": 0,
+            "ASSIGN_PROGRESS": "未实施",
+        },
+    ])
+    assert len(events) == 1
+    assert events[0]["ex_date"] == "2025-01-03"
+    assert np.isclose(events[0]["share_factor"], 1.5)
+
+
+def test_cn_share_actions_normalize_pre_event_volume_without_mutating_strategy_volume():
+    from trading_tool.data_fetcher import _apply_cn_share_action_adjustments
+
+    frame = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03", "2025-01-06"]),
+        "open": [100.0, 101.0, 67.0, 68.0],
+        "high": [102.0, 103.0, 69.0, 70.0],
+        "low": [99.0, 100.0, 66.0, 67.0],
+        "close": [101.0, 102.0, 68.0, 69.0],
+        "volume": [1000.0, 1200.0, 1300.0, 1400.0],
+    })
+    original_volume = frame["volume"].copy()
+    events = [{"ex_date": "2025-01-03", "share_factor": 1.5, "source": "fixture"}]
+
+    adjusted = _apply_cn_share_action_adjustments(frame, events, adjust_prices=False)
+    assert adjusted["profile_volume"].tolist() == [1500.0, 1800.0, 1300.0, 1400.0]
+    pd.testing.assert_series_equal(adjusted["volume"], original_volume)
+    pd.testing.assert_series_equal(frame["volume"], original_volume)
+    assert adjusted.attrs["share_action_count"] == 1
+    assert adjusted.attrs["volume_basis"] == "corporate_action_adjusted_to_current_share_units"
+
+
+def test_sina_prices_and_profile_volume_use_same_verified_share_action_factor():
+    from trading_tool.data_fetcher import DataFetcher
+
+    raw = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03"]),
+        "open": [100.0, 101.0, 68.0],
+        "high": [102.0, 103.0, 69.0],
+        "low": [99.0, 100.0, 67.0],
+        "close": [101.0, 102.0, 68.0],
+        "volume": [1000.0, 1200.0, 1300.0],
+    })
+    adjusted = DataFetcher._adjust_cn_splits(
+        raw,
+        share_actions=[{"ex_date": "2025-01-03", "share_factor": 1.5, "source": "fixture"}],
+    )
+    assert np.isclose(adjusted.loc[0, "close"], 101.0 / 1.5)
+    assert np.isclose(adjusted.loc[1, "close"], 102.0 / 1.5)
+    assert adjusted.loc[2, "close"] == 68.0
+    assert adjusted["profile_volume"].tolist() == [1500.0, 1800.0, 1300.0]
+    assert adjusted.attrs["price_basis"] == "corporate_action_adjusted_share_units"
+
+
+def test_cn_fund_split_parser_supports_forward_and_reverse_share_conversions():
+    from trading_tool.data_fetcher import _parse_cn_fund_split_events
+
+    payload = 'var jjcf = [["159880","有色ETF","2025-03-03","份额分拆","2.0",""]];var jjcf_jjgs = 1;'
+    events = _parse_cn_fund_split_events(payload, "159880")
+    assert len(events) == 1
+    assert events[0]["ex_date"] == "2025-03-03"
+    assert np.isclose(events[0]["share_factor"], 2.0)
+
+    reverse_payload = 'var jjcf = [["159880","有色ETF","2025-04-03","份额折算","0.01",""]];var jjcf_jjgs = 1;'
+    reverse = _parse_cn_fund_split_events(reverse_payload, "159880")
+    assert np.isclose(reverse[0]["share_factor"], 0.01)
