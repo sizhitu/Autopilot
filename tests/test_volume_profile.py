@@ -21,6 +21,13 @@ def test_profile_conserves_total_volume_and_returns_70_90_value_areas():
     df = _bars()
     result = compute_volume_profile(df)
     assert result["status"] == "ok"
+    assert result["algorithm_version"] == "2.0.0"
+    assert result["window"] == len(df)
+    assert result["data_quality"] == "not_independently_verified"
+    assert result["price_basis"] == "unknown"
+    assert result["volume_basis"] == "unknown"
+    assert result["data_start_date"] == "2025-01-01"
+    assert result["data_end_date"] == df["date"].iloc[-1].strftime("%Y-%m-%d")
     assert len(result["bins"]) == 48
     assert np.isclose(sum(x["volume"] for x in result["bins"]), df["volume"].sum())
     a70, a90 = result["value_areas"]["70"], result["value_areas"]["90"]
@@ -63,3 +70,30 @@ def test_short_history_and_invalid_price_range_return_empty_schema():
     df = _bars()
     df[["open", "high", "low", "close"]] = 25.0
     assert compute_volume_profile(df)["status"] == "insufficient"
+
+
+
+def test_profile_reports_vendor_adjustment_provenance_without_claiming_verified_basis():
+    df = _bars(80)
+    df.attrs.update({
+        "price_basis": "qfq_vendor",
+        "volume_basis": "provider_reported_volume_basis_unverified",
+        "data_source": "tencent",
+    })
+    result = compute_volume_profile(df)
+    assert result["status"] == "ok"
+    assert result["price_basis"] == "qfq_vendor"
+    assert result["volume_basis"] == "provider_reported_volume_basis_unverified"
+    assert result["data_source"] == "tencent"
+    assert result["data_quality"] == "not_independently_verified"
+    assert "拆股/送转" in result["source_note"]
+
+
+def test_profile_does_not_mutate_input_dataframe_or_its_metadata():
+    df = _bars(80)
+    df.attrs["price_basis"] = "raw"
+    before = df.copy(deep=True)
+    before_attrs = dict(df.attrs)
+    compute_volume_profile(df)
+    pd.testing.assert_frame_equal(df, before)
+    assert df.attrs == before_attrs
