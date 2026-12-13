@@ -108,8 +108,8 @@ def test_profile_history_extension_requires_same_latest_bar_and_data_basis():
     candidate["date"] = pd.bdate_range(
         end=reference["date"].iloc[-1], periods=len(candidate)
     )
-    candidate.loc[candidate.index[-20:], ["open", "high", "low", "close", "volume"]] = (
-        reference.loc[reference.index[-20:], ["open", "high", "low", "close", "volume"]].to_numpy()
+    candidate.loc[candidate.index[-len(reference):], ["open", "high", "low", "close", "volume"]] = (
+        reference.loc[:, ["open", "high", "low", "close", "volume"]].to_numpy()
     )
     basis = {
         "data_source": "yahoo_chart",
@@ -276,8 +276,8 @@ def test_profile_history_requires_matching_split_only_price_series():
     reference = _bars(300)
     candidate = _bars(500)
     candidate["date"] = pd.bdate_range(end=reference["date"].iloc[-1], periods=len(candidate))
-    candidate.loc[candidate.index[-20:], ["open", "high", "low", "close", "volume"]] = (
-        reference.loc[reference.index[-20:], ["open", "high", "low", "close", "volume"]].to_numpy()
+    candidate.loc[candidate.index[-len(reference):], ["open", "high", "low", "close", "volume"]] = (
+        reference.loc[:, ["open", "high", "low", "close", "volume"]].to_numpy()
     )
     for frame in (reference, candidate):
         for name in ("open", "high", "low", "close"):
