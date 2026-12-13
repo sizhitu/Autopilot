@@ -434,7 +434,7 @@ def _quote_payload_has_current_volume_convergence(payload: dict) -> bool:
         }
         if not isinstance(profile, dict) or not profile_required.issubset(profile):
             return False
-        if profile.get("algorithm_version") != "2.2.0":
+        if profile.get("algorithm_version") != "2.3.0":
             return False
         if not isinstance(vc, dict):
             return False
