@@ -21,7 +21,7 @@ def test_profile_conserves_total_volume_and_returns_70_90_value_areas():
     df = _bars()
     result = compute_volume_profile(df)
     assert result["status"] == "ok"
-    assert result["algorithm_version"] == "2.0.0"
+    assert result["algorithm_version"] == "2.2.0"
     assert result["window"] == len(df)
     assert result["data_quality"] == "not_independently_verified"
     assert result["price_basis"] == "unknown"
