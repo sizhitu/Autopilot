@@ -28,6 +28,13 @@ It is limited to current watchlist symbols and SPY/QQQ. This is a useful enginee
 smoke test, not a statistically valid broad-universe test: it has selection and
 survivorship bias, few independent market episodes, and no transaction costs.
 
+## Pilot result
+
+See [PILOT_FINDINGS.md](PILOT_FINDINGS.md) for the current exploratory comparison.
+The first deduplicated pilot did not pass the production gate: the full engine
+underperformed the MA baseline and had negative gross R expectancy. Do not merge
+or expose this research engine as a production decision signal.
+
 ## Before any production integration
 
 A separate survivorship-bias-aware point-in-time universe is required. Freeze
