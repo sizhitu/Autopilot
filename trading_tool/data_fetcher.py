@@ -360,7 +360,8 @@ def _apply_cn_share_action_adjustments(frame, events, adjust_prices=False):
         return frame
     out = frame.copy()
     dates = pd.to_datetime(out["date"], errors="coerce")
-    profile_volume = pd.to_numeric(out["volume"], errors="coerce").fillna(0.0).astype(float).copy()
+    volume_column = "profile_volume" if "profile_volume" in out.columns else "volume"
+    profile_volume = pd.to_numeric(out[volume_column], errors="coerce").fillna(0.0).astype(float).copy()
     applied = 0
     for event in events or []:
         event_date = pd.to_datetime(event.get("ex_date"), errors="coerce")
@@ -1177,6 +1178,7 @@ class DataFetcher:
             "price_basis": "qfq_vendor",
             "volume_basis": "provider_reported_volume_basis_unverified",
             "data_source": "eastmoney",
+            "provider_symbol": sina_symbol,
         })
         if len(df) > days:
             df = df.tail(days).reset_index(drop=True)
@@ -1271,10 +1273,82 @@ class DataFetcher:
             "price_basis": "qfq_vendor",
             "volume_basis": "provider_reported_volume_basis_unverified",
             "data_source": "tencent",
+            "provider_symbol": code,
         })
         if len(out) > days:
             out = out.tail(days).reset_index(drop=True)
         return out
+
+    def _fetch_cn_raw_volume(self, data_source: str, provider_symbol: str, days: int):
+        """Fetch unadjusted same-provider volume so share actions are never applied twice."""
+        try:
+            if not provider_symbol:
+                return None
+            need = min(max(int(days) + 40, 50), 800)
+            rows = []
+            if data_source == "tencent":
+                response = self.session.get(
+                    "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get",
+                    params={"param": f"{provider_symbol},day,,,{need},"},
+                    timeout=3,
+                    headers={"User-Agent": _rotate_ua(), "Referer": "https://finance.qq.com/"},
+                )
+                if response.status_code != 200:
+                    return None
+                body = response.text.strip()
+                if body and body[0] not in "{[" and "=" in body[:24]:
+                    body = body.split("=", 1)[1]
+                payload = json.loads(body)
+                node = ((payload.get("data") or {}).get(provider_symbol) or {})
+                raw_rows = node.get("day") or []
+                for row in raw_rows:
+                    if not row or len(row) < 6:
+                        continue
+                    try:
+                        rows.append({
+                            "date": pd.to_datetime(str(row[0])[:10]),
+                            "volume": float(row[5]),
+                        })
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+            elif data_source == "eastmoney":
+                prefix, code = provider_symbol[:2], provider_symbol[2:]
+                market_id = "1" if prefix == "sh" else ("2" if prefix == "bj" else "0")
+                response = self.session.get(
+                    "https://push2his.eastmoney.com/api/qt/stock/kline/get",
+                    params={
+                        "secid": f"{market_id}.{code}",
+                        "fields1": "f1,f2,f3,f4,f5,f6",
+                        "fields2": "f51,f52,f53,f54,f55,f56",
+                        "klt": "101",
+                        "fqt": "0",
+                        "end": "20500101",
+                        "lmt": str(need),
+                    },
+                    timeout=3,
+                    headers={"User-Agent": _rotate_ua(), "Referer": "https://quote.eastmoney.com/"},
+                )
+                if response.status_code != 200:
+                    return None
+                payload = response.json() or {}
+                raw_rows = ((payload.get("data") or {}).get("klines") or [])
+                for row in raw_rows:
+                    parts = row.split(",") if isinstance(row, str) else row
+                    if len(parts) < 6:
+                        continue
+                    try:
+                        rows.append({
+                            "date": pd.to_datetime(str(parts[0])[:10]),
+                            "volume": float(parts[5]),
+                        })
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+            if not rows:
+                return None
+            raw = pd.DataFrame(rows).drop_duplicates(subset=["date"], keep="last")
+            return raw.sort_values("date").reset_index(drop=True)
+        except Exception:
+            return None
 
     def _fetch_cn_share_actions(self, symbol: str, frame: pd.DataFrame):
         """Fetch implemented stock bonus/transfer or fund split events for the visible history."""
@@ -1556,8 +1630,8 @@ class DataFetcher:
                 if share_actions is not None else self._adjust_cn_splits(out)
             )
         elif share_actions is None:
-            # Do not infer share-count changes from qfq price factors: cash dividends
-            # also affect qfq prices. Keep provider volume and mark action data unavailable.
+            # Without an event record, do not infer share-count changes from qfq price factors:
+            # cash dividends also affect those prices.
             out = out.copy()
             out["profile_volume"] = pd.to_numeric(out["volume"], errors="coerce").fillna(0.0)
             attrs = dict(getattr(out, "attrs", {}) or {})
@@ -1565,10 +1639,45 @@ class DataFetcher:
             attrs["share_action_source"] = "unavailable"
             attrs["share_action_count"] = 0
             out.attrs.update(attrs)
+        elif share_actions:
+            # qfq vendors may already normalize volume. Re-fetch unadjusted volume from
+            # the same provider, then apply only dated share-unit factors once.
+            raw_volume = self._fetch_cn_raw_volume(
+                out.attrs.get("data_source", ""),
+                out.attrs.get("provider_symbol", ""),
+                days,
+            )
+            if raw_volume is not None:
+                raw_map = dict(zip(
+                    pd.to_datetime(raw_volume["date"]).dt.strftime("%Y-%m-%d"),
+                    pd.to_numeric(raw_volume["volume"], errors="coerce"),
+                ))
+                date_keys = pd.to_datetime(out["date"], errors="coerce").dt.strftime("%Y-%m-%d")
+                aligned_volume = date_keys.map(raw_map)
+                if aligned_volume.notna().all():
+                    out = out.copy()
+                    out["profile_volume"] = aligned_volume.astype(float)
+                    out = _apply_cn_share_action_adjustments(out, share_actions, adjust_prices=False)
+                else:
+                    out = out.copy()
+                    out["profile_volume"] = pd.to_numeric(out["volume"], errors="coerce").fillna(0.0)
+                    attrs = dict(getattr(out, "attrs", {}) or {})
+                    attrs["volume_basis"] = "provider_volume_action_basis_unverified"
+                    attrs["share_action_source"] = "raw_volume_date_alignment_failed"
+                    attrs["share_action_count"] = 0
+                    out.attrs.update(attrs)
+            else:
+                out = out.copy()
+                out["profile_volume"] = pd.to_numeric(out["volume"], errors="coerce").fillna(0.0)
+                attrs = dict(getattr(out, "attrs", {}) or {})
+                attrs["volume_basis"] = "provider_volume_action_basis_unverified"
+                attrs["share_action_source"] = "raw_volume_fetch_unavailable"
+                attrs["share_action_count"] = 0
+                out.attrs.update(attrs)
         else:
-            # Tencent/Eastmoney qfq prices already include cash-dividend adjustments;
-            # adjust only historical share volume, never infer volume factors from qfq prices.
-            out = _apply_cn_share_action_adjustments(out, share_actions, adjust_prices=False)
+            # No split/bonus event inside the chart window: the vendor's volume is already
+            # expressed in the current share unit for every bar in this window.
+            out = _apply_cn_share_action_adjustments(out, [], adjust_prices=False)
 
         # 上市日期是独立的辅助元数据；获取失败不影响正常K线返回。
         listing_date = self._fetch_em_listing_date(symbol)
