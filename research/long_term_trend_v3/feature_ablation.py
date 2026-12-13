@@ -140,6 +140,88 @@ def summarize_ablation(frame: pd.DataFrame) -> pd.DataFrame:
     ])
 
 
+def compare_top_bottom(frame: pd.DataFrame) -> pd.DataFrame:
+    """Paired Q5-vs-Q1 feature comparison with symbol-cluster bootstrap."""
+    group_keys = [
+        "partition", "cost_bps_round_trip", "first_phase",
+        "horizon_weeks", "feature",
+    ]
+    columns = group_keys + [
+        "paired_symbols", "q1_positive_rate", "q5_positive_rate",
+        "symbol_balanced_positive_delta_pp",
+        "symbol_balanced_positive_delta_ci_low_pp",
+        "symbol_balanced_positive_delta_ci_high_pp",
+        "symbol_balanced_mean_return_delta_pp",
+        "symbol_balanced_mean_return_delta_ci_low_pp",
+        "symbol_balanced_mean_return_delta_ci_high_pp",
+    ]
+    if frame.empty:
+        return pd.DataFrame(columns=columns)
+
+    by_symbol = frame.groupby(
+        group_keys + ["symbol", "feature_bin"], dropna=False
+    ).agg(
+        _positive=("net_forward_return", lambda x: (
+            pd.to_numeric(x, errors="coerce").dropna() > 0
+        ).mean()),
+        _mean=("net_forward_return", "mean"),
+    ).reset_index()
+    q1 = by_symbol.loc[by_symbol["feature_bin"] == "Q1"].drop(
+        columns="feature_bin"
+    ).rename(columns={"_positive": "q1_positive", "_mean": "q1_mean"})
+    q5 = by_symbol.loc[by_symbol["feature_bin"] == "Q5"].drop(
+        columns="feature_bin"
+    ).rename(columns={"_positive": "q5_positive", "_mean": "q5_mean"})
+    paired = q1.merge(
+        q5, on=group_keys + ["symbol"], how="inner", validate="one_to_one"
+    )
+    rows = []
+    rng = np.random.default_rng(20261213)
+    for key, group in paired.groupby(group_keys, dropna=False):
+        if not isinstance(key, tuple):
+            key = (key,)
+        positive_delta = (
+            group["q5_positive"] - group["q1_positive"]
+        ).dropna().to_numpy(dtype=float)
+        mean_delta = (
+            group["q5_mean"] - group["q1_mean"]
+        ).dropna().to_numpy(dtype=float)
+        row = dict(zip(group_keys, key))
+        row["paired_symbols"] = int(len(group))
+        row["q1_positive_rate"] = float(group["q1_positive"].mean())
+        row["q5_positive_rate"] = float(group["q5_positive"].mean())
+        row["symbol_balanced_positive_delta_pp"] = float(positive_delta.mean() * 100)
+        row["symbol_balanced_mean_return_delta_pp"] = float(mean_delta.mean() * 100)
+        if len(positive_delta) >= 2:
+            draws = rng.choice(
+                positive_delta, size=(2000, len(positive_delta)), replace=True
+            ).mean(axis=1)
+            row["symbol_balanced_positive_delta_ci_low_pp"] = float(
+                np.quantile(draws, 0.025) * 100
+            )
+            row["symbol_balanced_positive_delta_ci_high_pp"] = float(
+                np.quantile(draws, 0.975) * 100
+            )
+        else:
+            row["symbol_balanced_positive_delta_ci_low_pp"] = None
+            row["symbol_balanced_positive_delta_ci_high_pp"] = None
+        if len(mean_delta) >= 2:
+            draws = rng.choice(
+                mean_delta, size=(2000, len(mean_delta)), replace=True
+            ).mean(axis=1)
+            row["symbol_balanced_mean_return_delta_ci_low_pp"] = float(
+                np.quantile(draws, 0.025) * 100
+            )
+            row["symbol_balanced_mean_return_delta_ci_high_pp"] = float(
+                np.quantile(draws, 0.975) * 100
+            )
+        else:
+            row["symbol_balanced_mean_return_delta_ci_low_pp"] = None
+            row["symbol_balanced_mean_return_delta_ci_high_pp"] = None
+        rows.append(row)
+    return pd.DataFrame(rows, columns=columns)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", default="research_data/long_term_trend_case_study")
@@ -227,6 +309,8 @@ def main() -> None:
     long_frame = pd.concat(long_parts, ignore_index=True)
     summary = summarize_ablation(long_frame)
     summary.to_csv(out_dir / "feature_ablation_summary.csv", index=False)
+    top_bottom = compare_top_bottom(long_frame)
+    top_bottom.to_csv(out_dir / "feature_top_bottom_comparison.csv", index=False)
 
     report = {
         "symbols": int(feature_frame["symbol"].nunique()),
@@ -236,6 +320,8 @@ def main() -> None:
         "train_only_quantile_edges": True,
         "as_of_rule": "Only weekly stock and SPY bars with date <= signal_date are used.",
         "validation_and_holdout_threshold_tuning": False,
+        "top_bottom_comparison": "Paired Q5 versus Q1 within the same symbols; 95% bootstrap intervals resample symbols.",
+        "top_bottom_comparison_rows": int(len(top_bottom)),
         "limitations": [
             "Current-listed curated universe; survivorship and selection bias remain.",
             "Quantile buckets are descriptive associations, not calibrated probabilities or causal effects.",
@@ -253,6 +339,7 @@ def main() -> None:
         "episodes": report["episodes"],
         "features": report["feature_count"],
         "summary_rows": len(summary),
+        "top_bottom_rows": len(top_bottom),
     }, indent=2))
 
 
