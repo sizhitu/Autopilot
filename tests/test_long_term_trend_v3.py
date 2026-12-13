@@ -275,3 +275,38 @@ def test_missing_symbol_is_rejected_in_episode_input():
     })
     with pytest.raises(ValueError, match="missing symbols"):
         trend_episodes(states)
+
+
+
+def test_matched_comparison_uses_same_episodes_and_episode_start_phase():
+    from research.long_term_trend_v3.evaluate_v3 import matched_snapshot_comparison
+
+    snapshots = pd.DataFrame({
+        "partition": ["holdout", "holdout", "holdout"],
+        "cost_bps_round_trip": [50.0, 50.0, 50.0],
+        "horizon_weeks": [13, 13, 13],
+        "symbol": ["AAA", "AAA", "AAA"],
+        "signal_date": ["2022-01-07", "2022-01-14", "2022-01-21"],
+        "confirmed_phase": ["CONTINUING", "ACCELERATING", "DECELERATING"],
+        "net_forward_return": [0.10, -0.05, 0.20],
+    })
+    episodes = pd.DataFrame({
+        "partition": ["holdout"],
+        "cost_bps_round_trip": [50.0],
+        "horizon_weeks": [13],
+        "symbol": ["AAA"],
+        "signal_date": ["2022-01-07"],
+        "episode_end": ["2022-01-14"],
+        "first_phase": ["CONTINUING"],
+        "episode_id": ["AAA:2022-01-07"],
+        "net_forward_return": [0.10],
+    })
+    result = matched_snapshot_comparison(snapshots, episodes)
+    assert len(result) == 1
+    row = result.iloc[0]
+    assert row["episodes"] == 1
+    assert row["snapshot_rows"] == 2
+    assert row["first_phase"] == "CONTINUING"
+    assert row["v2_snapshot_positive_rate"] == pytest.approx(0.5)
+    assert row["v3_episode_positive_rate"] == pytest.approx(1.0)
+    assert row["positive_rate_delta_pp"] == pytest.approx(50.0)
