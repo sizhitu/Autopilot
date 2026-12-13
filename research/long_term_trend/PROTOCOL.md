@@ -56,8 +56,10 @@ This is a validation convention, not a short-term stop or production order.
   adjustment policy, missing-data handling and data license.
 - Signals at completed weekly close; earliest fill is next weekly open. Include
   commissions, spread/slippage assumptions and gap handling in return analysis.
-- Compare buy-and-hold, a predeclared traditional trend baseline, structure-only,
-  and structure + quality + virtual-trial variants.
+- Compare buy-and-hold, a predeclared monthly-10/weekly-26 moving-average baseline,
+  price-structure-only, and the full structure + efficiency + volume + risk filter.
+  All three signal modes share the same next-week-open entry, structural invalidation,
+  2R event outcome and conservative weekly OHLC conflict convention.
 - Use chronological train/validation/test partitions and walk-forward evaluation.
   Freeze parameters before the holdout. No random row split and no tuning on test.
 - Report event count, unique symbols, coverage, precision, recall, false positives,
