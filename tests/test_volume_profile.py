@@ -183,6 +183,9 @@ def test_yahoo_split_events_adjust_only_pre_split_volume():
     }
     frame = _parse_yahoo_chart_frame(payload)
     assert frame["volume"].tolist() == [2000.0, 2000.0]
+    assert frame["profile_close"].tolist() == [50.0, 50.0]
+    assert frame["profile_open"].tolist() == [50.0, 50.0]
+    assert frame.attrs["profile_price_basis"] == "split_adjusted_raw_ohlc"
     assert frame.attrs["split_adjustments_applied"] == 1
     assert frame.attrs["volume_basis"] == "split_adjusted_to_latest_shares"
 
@@ -233,4 +236,56 @@ def test_yahoo_cash_dividend_event_does_not_change_historical_volume():
     }
     frame = _parse_yahoo_chart_frame(payload)
     assert frame["volume"].tolist() == [1000.0, 1200.0]
+    # Main strategy keeps dividend-adjusted closes; the profile uses raw prices
+    # because a cash dividend does not change the traded share count.
+    assert frame["close"].tolist() == [99.0, 99.0]
+    assert frame["profile_close"].tolist() == [100.0, 99.0]
+    assert frame.attrs["profile_price_basis"] == "split_adjusted_raw_ohlc"
     assert frame.attrs["split_adjustments_applied"] == 0
+
+
+
+def test_volume_profile_prefers_split_only_prices_when_available():
+    df = _bars(80)
+    df["profile_open"] = df["open"]
+    df["profile_high"] = df["high"]
+    df["profile_low"] = df["low"]
+    df["profile_close"] = df["close"]
+    # Simulate cash-dividend-adjusted main strategy prices.
+    for column in ("open", "high", "low", "close"):
+        df[column] = df[column] * 0.90
+    df.attrs.update({
+        "price_basis": "dividend_adjusted",
+        "profile_price_basis": "split_adjusted_raw_ohlc",
+        "volume_basis": "split_adjusted_to_latest_shares",
+        "data_source": "yahoo_chart",
+    })
+    result = compute_volume_profile(df)
+    assert result["status"] == "ok"
+    assert result["price_basis"] == "split_adjusted_raw_ohlc"
+    assert np.isclose(result["current_price"], df["profile_close"].iloc[-1])
+    assert np.isclose(result["price_low"], df["profile_low"].min())
+
+
+def test_profile_history_requires_matching_split_only_price_series():
+    from trading_tool.volume_profile import is_compatible_profile_history
+
+    reference = _bars(300)
+    candidate = _bars(500)
+    candidate["date"] = pd.bdate_range(end=reference["date"].iloc[-1], periods=len(candidate))
+    candidate.loc[candidate.index[-20:], ["open", "high", "low", "close", "volume"]] = (
+        reference.loc[reference.index[-20:], ["open", "high", "low", "close", "volume"]].to_numpy()
+    )
+    for frame in (reference, candidate):
+        for name in ("open", "high", "low", "close"):
+            frame[f"profile_{name}"] = frame[name]
+        frame.attrs.update({
+            "data_source": "yahoo_chart",
+            "price_basis": "adjusted",
+            "profile_price_basis": "split_adjusted_raw_ohlc",
+            "volume_basis": "split_adjusted_to_latest_shares",
+        })
+    assert is_compatible_profile_history(candidate, reference)
+    mismatch = candidate.copy()
+    mismatch.loc[mismatch.index[-1], "profile_close"] += 1
+    assert not is_compatible_profile_history(mismatch, reference)
