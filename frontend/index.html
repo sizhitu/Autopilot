@@ -322,12 +322,16 @@ body {
   font-size:11px; line-height:1.6;
 }
 .vp-summary b { color:var(--gold); font-weight:600; }
-.vp-area-90 { fill:rgba(214,168,75,.075); animation:vpAreaReveal .32s ease-out both; }
-.vp-area-70 { fill:rgba(214,168,75,.17); animation:vpCoreReveal .32s ease-out both; }
-.vp-area-edge { stroke:rgba(214,168,75,.62); stroke-width:1; stroke-dasharray:3 3; }
-.vp-area-label { fill:#e6c477; font-size:8px; font-weight:700; letter-spacing:.2px; }
-@keyframes vpAreaReveal { from { opacity:.015; } to { opacity:.11; } }
-@keyframes vpCoreReveal { from { opacity:.3; } to { opacity:.78; } }
+.vp-area-90 { fill:rgba(214,168,75,.075); }
+.vp-area-70 { fill:rgba(214,168,75,.17); }
+.vp-area-90.is-active { animation:vpOuterOn .32s ease-out both; }
+.vp-area-90.is-muted { animation:vpOuterOff .25s ease-out both; }
+.vp-area-70.is-active { animation:vpCoreOn .32s ease-out both; }
+.vp-area-70.is-muted { animation:vpCoreOff .25s ease-out both; }
+@keyframes vpOuterOn { from { opacity:.025; } to { opacity:.72; } }
+@keyframes vpOuterOff { from { opacity:.72; } to { opacity:.28; } }
+@keyframes vpCoreOn { from { opacity:.48; } to { opacity:.88; } }
+@keyframes vpCoreOff { from { opacity:.88; } to { opacity:.48; } }
 @media (prefers-reduced-motion: reduce) {
   .vp-area-90,.vp-area-70 { animation:none; }
 }
@@ -3308,7 +3312,8 @@ function renderVolumeProfile(profile) {
   const a90Top = yAt(Number(area90.vah)), a90Bottom = yAt(Number(area90.val));
   const regionRect = function (cls, y1, y2, opacity) {
     const yy = Math.min(y1, y2), hh = Math.max(0, Math.abs(y2 - y1));
-    return '<rect class="' + cls + '" x="' + (x0 - 5) + '" y="' + yy.toFixed(2) + '" width="' + (maxW + 7) + '" height="' + hh.toFixed(2) + '" rx="2" opacity="' + opacity + '"/>';
+    const stateClass = (cls === 'vp-area-90' ? (_volumeProfileCoverage === 90 ? ' is-active' : ' is-muted') : (_volumeProfileCoverage === 70 ? ' is-active' : ' is-muted'));
+    return '<rect class="' + cls + stateClass + '" x="' + (x0 - 5) + '" y="' + yy.toFixed(2) + '" width="' + (maxW + 7) + '" height="' + hh.toFixed(2) + '" rx="2" opacity="' + opacity + '"/>;
   };
   const svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="筹码峰估算成交量分布图，显示70%核心价值区和90%扩展价值区" style="width:100%;height:auto;display:block;">'
     + '<text x="3" y="14" fill="var(--text-dim)" font-size="10">' + maxP.toFixed(2) + '</text>'
