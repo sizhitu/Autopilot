@@ -307,9 +307,9 @@ def relative_strength(
         raise ValueError("periods must contain positive weekly lookbacks")
     stock = _ordered_bars(stock_weekly)
     benchmark = _ordered_bars(benchmark_weekly)
-    stock_dates = (
-        pd.to_datetime(stock["date"]) if "date" in stock.columns
-        else pd.to_datetime(stock.index)
+    stock_dates = pd.Series(
+        pd.to_datetime(stock["date"]).to_numpy() if "date" in stock.columns
+        else pd.to_datetime(stock.index).to_numpy()
     )
     benchmark_dates = (
         pd.to_datetime(benchmark["date"]) if "date" in benchmark.columns
