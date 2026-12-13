@@ -392,3 +392,26 @@ def test_asof_feature_ablation_rejects_missing_exact_stock_signal_bar():
     benchmark = bars(np.linspace(100, 130, 70))
     with pytest.raises(ValueError, match="exact signal_date"):
         compute_asof_features(stock, benchmark, "2022-12-30")
+
+
+
+def test_feature_top_bottom_comparison_uses_paired_symbols_and_cluster_bootstrap():
+    from research.long_term_trend_v3.feature_ablation import compare_top_bottom
+
+    frame = pd.DataFrame({
+        "partition": ["holdout"] * 4,
+        "cost_bps_round_trip": [50.0] * 4,
+        "first_phase": ["CONTINUING"] * 4,
+        "horizon_weeks": [13] * 4,
+        "feature": ["relative_strength"] * 4,
+        "feature_bin": ["Q1", "Q5", "Q1", "Q5"],
+        "symbol": ["AAA", "AAA", "BBB", "BBB"],
+        "net_forward_return": [-0.10, 0.10, -0.05, 0.05],
+    })
+    result = compare_top_bottom(frame)
+    assert len(result) == 1
+    row = result.iloc[0]
+    assert row["paired_symbols"] == 2
+    assert row["symbol_balanced_positive_delta_pp"] == pytest.approx(100.0)
+    assert row["symbol_balanced_positive_delta_ci_low_pp"] == pytest.approx(100.0)
+    assert row["symbol_balanced_positive_delta_ci_high_pp"] == pytest.approx(100.0)
