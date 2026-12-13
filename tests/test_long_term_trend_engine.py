@@ -6,7 +6,10 @@ from trading_tool.long_term_trend.engine import _confirmed_pivots
 
 
 def make_bars(n, freq, trend=0.8):
-    idx = pd.date_range("2000-01-01", periods=n, freq=freq)
+    if freq == "MONTH_END":
+        idx = pd.date_range("2000-01-01", periods=n, freq=pd.offsets.MonthEnd())
+    else:
+        idx = pd.date_range("2000-01-01", periods=n, freq=freq)
     t = np.arange(n, dtype=float)
     close = 30 + trend * t + 1.4 * np.sin(t * 0.75)
     open_ = close - 0.25 * np.cos(t)
@@ -28,14 +31,14 @@ def test_pivot_is_not_confirmed_until_right_bars_exist():
 
 
 def test_insufficient_data_never_emits_candidate():
-    result = analyze(make_bars(18, "M"), make_bars(40, "W-FRI"))
+    result = analyze(make_bars(18, "MONTH_END"), make_bars(40, "W-FRI"))
     assert result.direction == "INSUFFICIENT_DATA"
     assert result.tier == "NONE"
     assert result.score is None
 
 
 def test_daily_input_cannot_change_trend_decision():
-    monthly = make_bars(48, "M")
+    monthly = make_bars(48, "MONTH_END")
     weekly = make_bars(180, "W-FRI")
     daily = make_bars(500, "B")
     baseline = analyze(monthly, weekly)
@@ -44,7 +47,7 @@ def test_daily_input_cannot_change_trend_decision():
 
 
 def test_walk_forward_rows_are_asof_weekly_and_never_future_dated():
-    monthly = make_bars(60, "M")
+    monthly = make_bars(60, "MONTH_END")
     weekly = make_bars(240, "W-FRI")
     result = walk_forward(monthly, weekly, start_after=100)
     assert not result.empty
@@ -53,7 +56,7 @@ def test_walk_forward_rows_are_asof_weekly_and_never_future_dated():
 
 
 def test_future_append_does_not_change_past_snapshot():
-    monthly = make_bars(48, "M")
+    monthly = make_bars(48, "MONTH_END")
     weekly = make_bars(180, "W-FRI")
     cutoff = weekly.iloc[:130]
     asof_monthly = monthly.loc[monthly["date"] <= cutoff["date"].max()]
@@ -68,7 +71,7 @@ def test_bad_ohlcv_is_rejected():
     weekly = make_bars(100, "W-FRI")
     weekly.loc[3, "high"] = weekly.loc[3, "low"] - 1
     try:
-        analyze(make_bars(30, "M"), weekly)
+        analyze(make_bars(30, "MONTH_END"), weekly)
     except ValueError as exc:
         assert "invalid high" in str(exc)
     else:
