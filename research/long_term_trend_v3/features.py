@@ -26,7 +26,13 @@ def trend_persistence(weekly: pd.DataFrame, periods: int = 26) -> dict:
     if periods < 2:
         raise ValueError("periods must be >= 2")
     bars = _ordered_bars(weekly)
-    returns = pd.to_numeric(bars["close"], errors="coerce").pct_change().tail(periods).dropna()
+    returns = (
+        pd.to_numeric(bars["close"], errors="coerce")
+        .pct_change()
+        .tail(periods)
+        .replace([np.inf, -np.inf], np.nan)
+        .dropna()
+    )
     if len(returns) < periods:
         return {
             "positive_week_share": None,
@@ -67,12 +73,27 @@ def pullback_quality(weekly: pd.DataFrame, periods: int = 26, atr_periods: int =
             "range_to_median_range": None,
         }
     window = bars.tail(periods)
-    peak_pos = int(np.nanargmax(pd.to_numeric(window["high"], errors="coerce").to_numpy()))
-    peak = float(window["high"].iloc[peak_pos])
-    close = float(window["close"].iloc[-1])
-    low_since_peak = float(window["low"].iloc[peak_pos:].min())
-    elapsed = int(len(window) - 1 - peak_pos)
-    recovery = (close / low_since_peak - 1.0) if low_since_peak > 0 else None
+    highs = pd.to_numeric(window["high"], errors="coerce").to_numpy(dtype=float)
+    valid_highs = np.flatnonzero(np.isfinite(highs))
+    close_values = pd.to_numeric(window["close"], errors="coerce").to_numpy(dtype=float)
+    low_values = pd.to_numeric(window["low"], errors="coerce").to_numpy(dtype=float)
+    if not len(valid_highs) or not np.isfinite(close_values[-1]):
+        peak_pos = None
+        peak = close = low_since_peak = None
+        elapsed = None
+        recovery = None
+    else:
+        peak_pos = int(valid_highs[np.argmax(highs[valid_highs])])
+        peak = float(highs[peak_pos])
+        close = float(close_values[-1])
+        lows_after_peak = low_values[peak_pos:]
+        valid_lows = lows_after_peak[np.isfinite(lows_after_peak)]
+        low_since_peak = float(valid_lows.min()) if len(valid_lows) else None
+        elapsed = int(len(window) - 1 - peak_pos)
+        recovery = (
+            close / low_since_peak - 1.0
+            if low_since_peak is not None and low_since_peak > 0 else None
+        )
 
     previous_close = pd.to_numeric(bars["close"], errors="coerce").shift(1)
     true_range = pd.concat([
@@ -83,11 +104,15 @@ def pullback_quality(weekly: pd.DataFrame, periods: int = 26, atr_periods: int =
     # Compare the latest completed bar with the preceding distribution; do not
     # let the observation being tested inflate its own reference baseline.
     prior_range = true_range.iloc[-(atr_periods + 1):-1]
-    median_range = float(prior_range.median())
-    current_range = float(true_range.iloc[-1])
-    range_ratio = current_range / median_range if median_range > 0 else None
+    median_range = float(prior_range.median()) if prior_range.notna().any() else float("nan")
+    current_range = float(true_range.iloc[-1]) if pd.notna(true_range.iloc[-1]) else float("nan")
+    range_ratio = (
+        current_range / median_range
+        if np.isfinite(current_range) and np.isfinite(median_range) and median_range > 0
+        else None
+    )
     return {
-        "drawdown_from_trailing_high": close / peak - 1.0 if peak > 0 else None,
+        "drawdown_from_trailing_high": close / peak - 1.0 if peak is not None and peak > 0 and close is not None else None,
         "weeks_since_trailing_high": elapsed,
         "recovery_from_trailing_low": recovery,
         "range_to_median_range": range_ratio,
