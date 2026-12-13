@@ -230,3 +230,61 @@ def episode_forward_outcomes(
         selected["symbol"].astype(str) + ":" + selected["signal_date"].astype(str)
     )
     return selected.sort_values(["symbol", "signal_date", "horizon_weeks"]).reset_index(drop=True)
+
+
+
+def relative_strength(
+    stock_weekly: pd.DataFrame,
+    benchmark_weekly: pd.DataFrame,
+    periods: tuple[int, ...] = (13, 26, 52),
+) -> dict:
+    """As-of stock return outperformance versus a broad-market/sector benchmark.
+
+    Benchmark bars are backward-aligned to each stock bar; future benchmark
+    observations are never used. Returns are expressed as percentage-point
+    excess return, not as a predictive probability.
+    """
+    if not periods or any(int(p) < 1 for p in periods):
+        raise ValueError("periods must contain positive weekly lookbacks")
+    stock = _ordered_bars(stock_weekly)
+    benchmark = _ordered_bars(benchmark_weekly)
+    stock_dates = (
+        pd.to_datetime(stock["date"]) if "date" in stock.columns
+        else pd.to_datetime(stock.index)
+    )
+    benchmark_dates = (
+        pd.to_datetime(benchmark["date"]) if "date" in benchmark.columns
+        else pd.to_datetime(benchmark.index)
+    )
+    left = pd.DataFrame({
+        "date": stock_dates.to_numpy(),
+        "stock_close": pd.to_numeric(stock["close"], errors="coerce").to_numpy(),
+    }).sort_values("date")
+    right = pd.DataFrame({
+        "date": benchmark_dates.to_numpy(),
+        "benchmark_close": pd.to_numeric(benchmark["close"], errors="coerce").to_numpy(),
+    }).sort_values("date")
+    aligned = pd.merge_asof(left, right, on="date", direction="backward")
+    aligned = aligned.replace([np.inf, -np.inf], np.nan)
+    result = {"benchmark_coverage": float(aligned["benchmark_close"].notna().mean())}
+    for period in periods:
+        p = int(period)
+        if len(aligned) <= p:
+            result[f"excess_return_{p}w"] = None
+            result[f"relative_wealth_change_{p}w"] = None
+            continue
+        stock_now, stock_then = aligned["stock_close"].iloc[-1], aligned["stock_close"].iloc[-p - 1]
+        bench_now, bench_then = aligned["benchmark_close"].iloc[-1], aligned["benchmark_close"].iloc[-p - 1]
+        if (
+            pd.isna(stock_now) or pd.isna(stock_then) or pd.isna(bench_now)
+            or pd.isna(bench_then) or stock_then <= 0 or bench_then <= 0
+        ):
+            excess = relative = None
+        else:
+            stock_return = float(stock_now / stock_then - 1.0)
+            benchmark_return = float(bench_now / bench_then - 1.0)
+            excess = stock_return - benchmark_return
+            relative = (1.0 + stock_return) / (1.0 + benchmark_return) - 1.0 if benchmark_return > -1 else None
+        result[f"excess_return_{p}w"] = excess
+        result[f"relative_wealth_change_{p}w"] = relative
+    return result
