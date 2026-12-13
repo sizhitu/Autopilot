@@ -50,6 +50,89 @@ def summarize(frame: pd.DataFrame) -> pd.DataFrame:
     ])
 
 
+def matched_snapshot_comparison(
+    snapshots: pd.DataFrame, episodes: pd.DataFrame
+) -> pd.DataFrame:
+    """Compare weekly snapshots and episode starts on exactly matched episodes.
+
+    Both sides use the same partition/cost/horizon and the same set of episodes.
+    Snapshot rows are attributed to the phase at the episode's first eligible
+    observation, avoiding a phase-mix mismatch with the episode-start cohort.
+    """
+    keys = ["partition", "cost_bps_round_trip", "first_phase", "horizon_weeks"]
+    if snapshots.empty or episodes.empty:
+        return pd.DataFrame(columns=keys + [
+            "episodes", "snapshot_rows", "symbols",
+            "v2_snapshot_positive_rate", "v3_episode_positive_rate",
+            "positive_rate_delta_pp", "v2_snapshot_mean_return",
+            "v3_episode_mean_return", "mean_return_delta_pp",
+        ])
+
+    snap = snapshots.copy()
+    event = episodes.copy()
+    snap["_date"] = pd.to_datetime(snap["signal_date"], errors="coerce")
+    event["_start"] = pd.to_datetime(event["signal_date"], errors="coerce")
+    event["_end"] = pd.to_datetime(event["episode_end"], errors="coerce")
+    snap = snap.dropna(subset=["_date"])
+    event = event.dropna(subset=["_start", "_end"])
+
+    matched_parts = []
+    group_keys = ["partition", "cost_bps_round_trip", "horizon_weeks", "symbol"]
+    for key, snap_group in snap.groupby(group_keys, sort=False, dropna=False):
+        partition, cost, horizon, symbol = key
+        event_group = event.loc[
+            (event["partition"] == partition)
+            & (event["cost_bps_round_trip"] == cost)
+            & (event["horizon_weeks"] == horizon)
+            & (event["symbol"] == symbol)
+        ]
+        if event_group.empty:
+            continue
+        snap_group = snap_group.sort_values("_date")
+        for row in event_group.itertuples(index=False):
+            start = pd.Timestamp(row._start)
+            end = pd.Timestamp(row._end)
+            selected = snap_group.loc[
+                (snap_group["_date"] >= start)
+                & (snap_group["_date"] <= end)
+                & snap_group["confirmed_phase"].isin(ELIGIBLE)
+            ].copy()
+            if selected.empty:
+                continue
+            selected["first_phase"] = row.first_phase
+            selected["episode_id"] = row.episode_id
+            matched_parts.append(selected)
+
+    if not matched_parts:
+        return pd.DataFrame(columns=keys + [
+            "episodes", "snapshot_rows", "symbols",
+            "v2_snapshot_positive_rate", "v3_episode_positive_rate",
+            "positive_rate_delta_pp", "v2_snapshot_mean_return",
+            "v3_episode_mean_return", "mean_return_delta_pp",
+        ])
+
+    matched_snapshots = pd.concat(matched_parts, ignore_index=True)
+    snapshot_stats = matched_snapshots.groupby(keys, dropna=False).agg(
+        snapshot_rows=("net_forward_return", "count"),
+        symbols=("symbol", "nunique"),
+        v2_snapshot_positive_rate=("net_forward_return", lambda x: (pd.to_numeric(x, errors="coerce").dropna() > 0).mean()),
+        v2_snapshot_mean_return=("net_forward_return", "mean"),
+    ).reset_index()
+    episode_stats = event.groupby(keys, dropna=False).agg(
+        episodes=("episode_id", "nunique"),
+        v3_episode_positive_rate=("net_forward_return", lambda x: (pd.to_numeric(x, errors="coerce").dropna() > 0).mean()),
+        v3_episode_mean_return=("net_forward_return", "mean"),
+    ).reset_index()
+    result = episode_stats.merge(snapshot_stats, on=keys, how="inner", validate="one_to_one")
+    result["positive_rate_delta_pp"] = (
+        result["v3_episode_positive_rate"] - result["v2_snapshot_positive_rate"]
+    ) * 100.0
+    result["mean_return_delta_pp"] = (
+        result["v3_episode_mean_return"] - result["v2_snapshot_mean_return"]
+    ) * 100.0
+    return result.sort_values(keys).reset_index(drop=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -90,6 +173,9 @@ def main() -> None:
     snapshot_summary = summarize_snapshot(snapshots)
     snapshot_summary.to_csv(out / "snapshot_summary.csv", index=False)
 
+    matched = matched_snapshot_comparison(snapshots, episodes)
+    matched.to_csv(out / "matched_v2_snapshot_vs_v3_episode.csv", index=False)
+
     report = {
         "input": str(source),
         "symbols": int(episodes["symbol"].nunique()),
@@ -98,10 +184,14 @@ def main() -> None:
         "reentry_gap_weeks": args.reentry_gap_weeks,
         "eligible_phases": list(ELIGIBLE),
         "definition": (
-            "One observation per contiguous eligible confirmed-phase episode; "
-            "outcome begins at the next weekly open after the first eligible "
-            "as-of snapshot. Episodes are not a portfolio simulation."
+            "V3 in this report is episode de-duplication of V2 confirmed-phase "
+            "snapshots, not a new predictive model using V3 quality features. "
+            "One outcome is retained at the first eligible observation of each "
+            "contiguous episode. Matched comparison restricts both snapshot and "
+            "episode statistics to the same episode set, partition, cost and horizon."
         ),
+        "matched_comparison_rows": int(len(matched)),
+        "matched_comparison_file": "matched_v2_snapshot_vs_v3_episode.csv",
         "limitations": [
             "Underlying universe is curated and current-listed; survivorship and selection bias remain.",
             "Forward horizons overlap across distinct episodes and symbols.",
@@ -116,6 +206,7 @@ def main() -> None:
         "episodes": report["episode_count"],
         "episode_outcome_rows": report["episode_outcome_rows"],
         "summary_rows": len(episode_summary),
+        "matched_comparison_rows": len(matched),
     }, indent=2))
 
 
