@@ -467,3 +467,18 @@ def test_relative_strength_supports_datetimeindex_inputs():
     assert result["excess_return_13w"] is not None
     assert result["excess_return_26w"] is not None
     assert result["benchmark_coverage"] == 1.0
+
+
+def test_true_range_ignores_invalid_previous_close_and_non_finite_ohlc():
+    frame = bars([20, 21, 22, 23, 0, 25, 26], high=[21, 22, 23, 24, 1, 26, 27], low=[19, 20, 21, 22, -1, 24, 25])
+    frame.loc[4, "high"] = 1.0
+    frame.loc[4, "low"] = -1.0
+    frame.loc[4, "close"] = 0.0
+    result = pullback_quality(frame, periods=5, atr_periods=5)
+    assert result["range_to_median_range"] == pytest.approx(1.0)
+
+    infinite = bars(np.linspace(20, 30, 8))
+    infinite.loc[7, "high"] = np.inf
+    invalid = pullback_quality(infinite, periods=5, atr_periods=5)
+    assert invalid["drawdown_from_trailing_high"] is None
+    assert invalid["range_to_median_range"] is None
