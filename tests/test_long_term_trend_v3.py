@@ -166,3 +166,60 @@ def test_relative_strength_reports_missing_benchmark_coverage():
     result = relative_strength(stock, benchmark, periods=(5,))
     assert result["benchmark_coverage"] < 1.0
     assert result["excess_return_5w"] is None
+
+
+
+def test_duplicate_market_dates_are_rejected_not_double_counted():
+    frame = bars([10, 11, 12, 13])
+    frame.loc[3, "date"] = frame.loc[2, "date"]
+    with pytest.raises(ValueError, match="duplicate dates"):
+        trend_persistence(frame, periods=2)
+
+
+def test_duplicate_symbol_week_in_episode_input_is_rejected():
+    states = pd.DataFrame({
+        "symbol": ["AAA", "AAA"],
+        "as_of": pd.to_datetime(["2022-01-07", "2022-01-07"]),
+        "confirmed_phase": ["CONTINUING", "ACCELERATING"],
+    })
+    with pytest.raises(ValueError, match="duplicate symbol/as_of"):
+        trend_episodes(states)
+
+
+def test_non_positive_close_prices_do_not_create_valid_persistence():
+    frame = bars([10, 11, 0, 12, 13])
+    result = trend_persistence(frame, periods=3)
+    assert result["positive_week_share"] is None
+    assert result["observed_weeks"] < 3
+
+
+def test_missing_volume_and_no_down_volume_do_not_create_infinite_ratio():
+    frame = bars([10, 11, 12, 13], volume=[100, 200, 300, 400])
+    frame["volume"] = np.nan
+    missing = close_to_close_volume_participation(frame, periods=3)
+    assert missing["up_down_volume_ratio"] is None
+    assert missing["volume_observations"] == 0
+    only_up = close_to_close_volume_participation(
+        bars([10, 11, 12, 13], volume=[100, 200, 300, 400]), periods=3
+    )
+    assert only_up["up_down_volume_ratio"] is None
+
+
+def test_relative_strength_rejects_stale_benchmark_and_non_positive_prices():
+    stock = bars([10 + i for i in range(10)])
+    benchmark = bars([10, 11, 12])
+    # Last benchmark observation is intentionally too old for the stock tail.
+    result = relative_strength(stock, benchmark, periods=(5,))
+    assert result["benchmark_coverage"] < 1.0
+    assert result["excess_return_5w"] is None
+    invalid_stock = bars([10, 11, 12, 13, 14, 0])
+    aligned = bars([10, 11, 12, 13, 14, 15])
+    invalid = relative_strength(invalid_stock, aligned, periods=(3,))
+    assert invalid["benchmark_coverage"] < 1.0
+    assert invalid["excess_return_3w"] is None
+
+
+def test_empty_episode_inputs_are_safe_and_return_empty_result():
+    empty = pd.DataFrame(columns=["symbol", "signal_date", "confirmed_phase", "horizon_weeks"])
+    result = episode_forward_outcomes(empty)
+    assert result.empty
