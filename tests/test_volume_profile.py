@@ -351,10 +351,19 @@ def test_cn_share_action_parser_uses_only_implemented_bonus_and_transfer_ratios(
             "IT_RATIO": 0,
             "ASSIGN_PROGRESS": "未实施",
         },
+        {
+            "EX_DIVIDEND_DATE": "2025-05-03",
+            "BONUS_RATIO": 3,
+            "IT_RATIO": None,
+            "BONUS_IT_RATIO": 5,
+            "ASSIGN_PROGRESS": "实施",
+        },
     ])
-    assert len(events) == 1
+    assert len(events) == 2
     assert events[0]["ex_date"] == "2025-01-03"
     assert np.isclose(events[0]["share_factor"], 1.5)
+    assert events[1]["ex_date"] == "2025-05-03"
+    assert np.isclose(events[1]["share_factor"], 1.5)
 
 
 def test_cn_share_actions_normalize_pre_event_volume_without_mutating_strategy_volume():
