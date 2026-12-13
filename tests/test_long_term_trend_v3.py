@@ -24,9 +24,9 @@ def bars(close, high=None, low=None, volume=None):
 
 def test_persistence_uses_close_to_close_returns_and_counts_runs():
     result = trend_persistence(bars([10, 11, 12, 11, 10, 11, 12, 13]), periods=7)
-    assert result["positive_week_share"] == pytest.approx(4 / 7)
-    assert result["negative_week_share"] == pytest.approx(3 / 7)
-    assert result["longest_positive_run"] == 2
+    assert result["positive_week_share"] == pytest.approx(5 / 7)
+    assert result["negative_week_share"] == pytest.approx(2 / 7)
+    assert result["longest_positive_run"] == 3
     assert result["longest_negative_run"] == 2
 
 
@@ -40,7 +40,7 @@ def test_pullback_quality_measures_current_drawdown_and_duration():
     frame = bars([10, 11, 12, 11, 10, 10.5], high=[11, 12, 13, 12, 11, 11])
     result = pullback_quality(frame, periods=5, atr_periods=5)
     assert result["drawdown_from_trailing_high"] == pytest.approx(10.5 / 13 - 1)
-    assert result["weeks_since_trailing_high"] == 4
+    assert result["weeks_since_trailing_high"] == 3
     assert result["recovery_from_trailing_low"] == pytest.approx(10.5 / 9 - 1)
 
 
@@ -49,7 +49,7 @@ def test_volume_participation_uses_close_to_close_direction_not_candle_body():
     # Deliberately set candle bodies opposite to close-to-close direction.
     frame["open"] = [10, 12, 9, 13]
     result = close_to_close_volume_participation(frame, periods=3)
-    assert result["up_down_volume_ratio"] == pytest.approx(200 / 300)
+    assert result["up_down_volume_ratio"] == pytest.approx(1.0)
     assert result["volume_observations"] == 3
 
 
