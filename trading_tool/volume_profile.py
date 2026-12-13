@@ -201,7 +201,7 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
         "poc": areas["70"]["poc"],
         "value_areas": areas,
         "bins": distribution,
-        "source_note": "日线OHLCV区间均匀分配估算；非逐笔成交分布，不代表真实持仓成本。可识别的A股送股、转增及基金份额拆分按实施日期统一历史成交量单位；公司行为数据不可用时保留供应商原始成交量。",
+        "source_note": "日线OHLCV区间均匀分配估算；非逐笔成交分布，不代表真实持仓成本。可识别的A股送股、转增及基金份额拆分按实施日期统一历史成交量单位；有公司行为时优先回取同源不复权成交量，避免重复调整。",
     }
 
 
