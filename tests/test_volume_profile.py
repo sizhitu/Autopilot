@@ -613,3 +613,27 @@ def test_qfq_share_action_path_does_not_guess_when_raw_volume_cannot_be_fetched(
     result = fetcher.fetch_cn_stock("600519", days=3)
     assert result["profile_volume"].tolist() == [1000.0, 1000.0, 2000.0]
     assert result.attrs["volume_basis"] == "provider_volume_action_basis_unverified"
+
+
+def test_eastmoney_raw_volume_fetch_uses_unadjusted_kline_endpoint():
+    from trading_tool.data_fetcher import DataFetcher
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"data": {"klines": ["2025-01-02,10,10.5,11,9.8,12345,67890"]}}
+
+    class FakeSession:
+        def __init__(self):
+            self.kwargs = None
+
+        def get(self, *args, **kwargs):
+            self.kwargs = kwargs
+            return FakeResponse()
+
+    fetcher = DataFetcher()
+    fetcher.session = FakeSession()
+    raw = fetcher._fetch_cn_raw_volume("eastmoney", "sh600519", 1)
+    assert raw["volume"].tolist() == [12345.0]
+    assert fetcher.session.kwargs["params"]["fqt"] == "0"
