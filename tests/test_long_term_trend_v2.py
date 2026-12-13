@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 
 from trading_tool.long_term_trend.engine import TrendConfig
-from research.long_term_trend_v2.evaluate_v2 import _build_state_cache
+from research.long_term_trend_v2.evaluate_v2 import _build_state_cache, _symbol_cluster_interval
 from trading_tool.long_term_trend.engine_v2 import (
     analyze_v2, directional_efficiency_ratio, forward_outcomes,
     summarize_forward_outcomes, walk_forward_states,
@@ -129,3 +129,13 @@ def test_evaluator_cache_keeps_all_forward_feature_fields():
         state_cache=cache,
     )
     assert not outcomes.empty
+
+
+
+def test_symbol_cluster_bootstrap_is_deterministic_and_uses_symbol_means():
+    low1, high1 = _symbol_cluster_interval([0.10, 0.20, -0.05], n_boot=500, seed=7)
+    low2, high2 = _symbol_cluster_interval([0.10, 0.20, -0.05], n_boot=500, seed=7)
+    assert low1 == low2
+    assert high1 == high2
+    assert low1 <= np.mean([0.10, 0.20, -0.05]) <= high1
+    assert _symbol_cluster_interval([0.1], n_boot=500, seed=7) == (None, None)
