@@ -17,7 +17,7 @@ def _empty(reason: str = "数据不足") -> dict[str, Any]:
         "status": "insufficient",
         "reason": reason,
         "method": "daily_ohlcv_uniform_range_estimate",
-        "algorithm_version": "2.1.0",
+        "algorithm_version": "2.2.0",
         "window": 0,
         "lookback": 0,
         "data_start_date": None,
@@ -178,7 +178,7 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
         "status": "ok",
         "reason": "",
         "method": "daily_ohlcv_uniform_range_estimate",
-        "algorithm_version": "2.1.0",
+        "algorithm_version": "2.2.0",
         "window": int(len(data)),
         "lookback": int(len(data)),
         "data_start_date": data_start_date,
@@ -197,7 +197,7 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 48) -> dict[str, Any]:
         "poc": areas["70"]["poc"],
         "value_areas": areas,
         "bins": distribution,
-        "source_note": "日线OHLCV区间均匀分配估算；非逐笔成交分布，不代表真实持仓成本。历史成交量的拆股/送转股份单位尚未完成跨数据源独立核验。",
+        "source_note": "日线OHLCV区间均匀分配估算；非逐笔成交分布，不代表真实持仓成本。Yahoo已使用拆股调整后的价格和成交量；A股供应商送转股份口径仍待独立核验。",
     }
 
 
