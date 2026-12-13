@@ -3313,7 +3313,7 @@ function renderVolumeProfile(profile) {
   const regionRect = function (cls, y1, y2, opacity) {
     const yy = Math.min(y1, y2), hh = Math.max(0, Math.abs(y2 - y1));
     const stateClass = (cls === 'vp-area-90' ? (_volumeProfileCoverage === 90 ? ' is-active' : ' is-muted') : (_volumeProfileCoverage === 70 ? ' is-active' : ' is-muted'));
-    return '<rect class="' + cls + stateClass + '" x="' + (x0 - 5) + '" y="' + yy.toFixed(2) + '" width="' + (maxW + 7) + '" height="' + hh.toFixed(2) + '" rx="2" opacity="' + opacity + '"/>;
+    return '<rect class="' + cls + stateClass + '" x="' + (x0 - 5) + '" y="' + yy.toFixed(2) + '" width="' + (maxW + 7) + '" height="' + hh.toFixed(2) + '" rx="2" opacity="' + opacity + '"/>';
   };
   const svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="筹码峰估算成交量分布图，显示70%核心价值区和90%扩展价值区" style="width:100%;height:auto;display:block;">'
     + '<text x="3" y="14" fill="var(--text-dim)" font-size="10">' + maxP.toFixed(2) + '</text>'
