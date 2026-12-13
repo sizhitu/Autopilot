@@ -2,7 +2,7 @@
 
 **Run date:** 2026-12-13  
 **Research branch:** `research/long-term-trend-engine`  
-**Engine commit:** `35d6f5272c8ad327e4bfe1fa3088adc8e4f84370`  
+**Evaluated code commit:** `d15d63d3a27ddf33589830aca5e84286525516ec`  
 **Scope:** exploratory case study only; not a production acceptance test.
 
 ## Data
@@ -21,14 +21,14 @@ All three candidate modes use the same next-week-open entry, structural invalida
 
 | Mode | Resolved trials | Success | Failed | Open | Success rate | Gross mean R | Gross total R |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Monthly-10 / weekly-26 MA baseline | 58 | 34 | 24 | 6 | 58.6% | +0.748R | +43.39R |
-| Price structure only | 43 | 19 | 24 | 1 | 44.2% | +0.321R | +13.80R |
-| Full structure + efficiency + volume + risk filter | 29 | 10 | 19 | 0 | 34.5% | +0.029R | +0.85R |
+| Monthly-10 / weekly-26 MA baseline | 51 | 31 | 20 | 5 | 60.8% | +0.821R | +41.88R |
+| Price structure only | 42 | 19 | 23 | 1 | 45.2% | +0.352R | +14.80R |
+| Full structure + efficiency + volume + risk filter | 28 | 8 | 20 | 0 | 28.6% | -0.148R | -4.15R |
 
 Wilson intervals (pooled, event-level, unclustered) for the resolved-event success rate:
-- MA baseline: 45.8%–70.4%.
-- Structure-only: 30.4%–58.9%.
-- Full engine: 19.9%–52.7%.
+- MA baseline: 47.1%–73.0%.
+- Structure-only: 31.2%–60.1%.
+- Full engine: 15.3%–47.1%.
 
 These are descriptive intervals only. They do not correct for dependence across symbols,
 market episodes, or repeated market-wide shocks. Gross R excludes commissions, spread,
@@ -38,17 +38,20 @@ slippage, taxes and portfolio-level constraints.
 
 1. The full engine did **not** outperform the predeclared MA baseline in this pilot.
 2. The full engine produced fewer trial events, but its resolved 2R-before-invalidation
-   success rate and gross R expectancy were lower in this sample.
-3. The result does not prove the MA baseline is generally superior; the universe is
+   success rate was 28.6% and gross expectancy was negative before costs.
+3. Price structure-only also underperformed the MA baseline in this selected sample.
+4. The result does not prove the MA baseline is generally superior; the universe is
    too small and selected, and no clustered inference or costs have been applied.
-4. The 2R trial success rate is an operational paper-trial outcome, not a universal
+5. The 2R trial success rate is an operational paper-trial outcome, not a universal
    definition of trend-direction accuracy. It must not be presented as a 95% probability.
-5. No threshold or parameter has been retuned to improve these observed results.
+6. No threshold or parameter has been retuned to improve these observed results.
 
 ## Decision
 
 **Not approved for production integration.** The 95% high-confidence target is not met,
-and the full engine has not shown incremental value over the MA baseline.
+and the full engine has not shown incremental value over the MA baseline. Its pilot
+gross expectancy is negative, so shipping it as a decision-support signal would be
+premature.
 
 ## Required next research stage
 
