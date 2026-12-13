@@ -35,6 +35,8 @@ _ANALYST_CACHE = {}
 _ANALYST_CACHE_TTL = 6 * 3600  # 6 小时
 _FUND_NAV_CACHE = {}
 _FUND_NAV_CACHE_TTL = 2 * 3600  # 净值缓存 2 小时
+_CN_SHARE_ACTION_CACHE = {}
+_CN_SHARE_ACTION_CACHE_TTL = 6 * 3600  # A股送转事件缓存 6 小时
 
 
 def _log_data_stage(stage: str, started: float, outcome: str = "ok",
@@ -1179,6 +1181,92 @@ class DataFetcher:
         return out
 
 
+
+    @staticmethod
+    def _adjust_cn_volume_for_share_actions(df: pd.DataFrame, actions: list) -> pd.DataFrame:
+        """将除权日前的历史成交量换算到当前股份单位；现金分红不改变股数。"""
+        if df is None or df.empty or "date" not in df.columns or "volume" not in df.columns:
+            return df
+        out = df.copy()
+        dates = pd.to_datetime(out["date"], errors="coerce")
+        volumes = pd.to_numeric(out["volume"], errors="coerce").astype(float).values.copy()
+        applied = 0
+        for action in actions or []:
+            try:
+                ex_date = pd.to_datetime(action.get("EX_DIVIDEND_DATE"), errors="coerce")
+                if pd.isna(ex_date) or ex_date > dates.iloc[-1]:
+                    continue
+                raw_ratio = action.get("BONUS_IT_RATIO")
+                try:
+                    ratio_per_10 = float(raw_ratio)
+                except (TypeError, ValueError):
+                    ratio_per_10 = 0.0
+                if ratio_per_10 <= 0:
+                    parts = []
+                    for key in ("BONUS_RATIO", "IT_RATIO"):
+                        try:
+                            value = float(action.get(key) or 0)
+                            if value > 0:
+                                parts.append(value)
+                        except (TypeError, ValueError):
+                            continue
+                    ratio_per_10 = sum(parts)
+                # Eastmoney RPT_SHAREBONUS_DET 的送转比例按每10股披露。
+                share_factor = 1.0 + ratio_per_10 / 10.0
+                if share_factor <= 1.0 or share_factor > 10.0:
+                    continue
+                mask = (dates < ex_date).fillna(False).to_numpy()
+                if not mask.any():
+                    continue
+                volumes[mask] *= share_factor
+                applied += 1
+            except Exception:
+                continue
+        out["volume"] = volumes
+        out.attrs.update(getattr(df, "attrs", {}) or {})
+        out.attrs["volume_basis"] = "share_adjusted_by_eastmoney_corporate_actions"
+        out.attrs["corporate_action_source"] = "eastmoney_RPT_SHAREBONUS_DET"
+        out.attrs["corporate_action_adjustments_applied"] = applied
+        return out
+
+    def _fetch_cn_share_actions(self, symbol: str):
+        """读取A股已实施送股/转增事件；失败返回None，不阻断行情。"""
+        code = self._normalize_cn_symbol(symbol)[2:]
+        now = time.time()
+        cached = _CN_SHARE_ACTION_CACHE.get(code)
+        if cached and now - cached[0] < _CN_SHARE_ACTION_CACHE_TTL:
+            return cached[1]
+        url = "https://datacenter-web.eastmoney.com/api/data/v1/get"
+        params = {
+            "reportName": "RPT_SHAREBONUS_DET",
+            "columns": "ALL",
+            "filter": f'(SECURITY_CODE="{code}")',
+            "pageSize": "500",
+            "pageNumber": "1",
+            "sortColumns": "EX_DIVIDEND_DATE",
+            "sortTypes": "-1",
+        }
+        try:
+            response = self.session.get(
+                url, params=params, timeout=5,
+                headers={
+                    "User-Agent": _rotate_ua(),
+                    "Referer": "https://emweb.securities.eastmoney.com/",
+                },
+            )
+            if response.status_code != 200:
+                return None
+            payload = response.json() or {}
+            result = payload.get("result") or {}
+            rows = result.get("data")
+            if not isinstance(rows, list):
+                return None
+            actions = [row for row in rows if isinstance(row, dict)]
+            _CN_SHARE_ACTION_CACHE[code] = (now, actions)
+            return actions
+        except Exception:
+            return None
+
     def _fetch_em_listing_date(self, symbol: str):
         """从东方财富证券快照 f189 获取 A 股上市日期；只缓存元数据，不参与行情主链路。"""
         key = str(symbol or "").strip().lower()
@@ -1257,6 +1345,14 @@ class DataFetcher:
 
         if len(out) == 0:
             raise ValueError("腾讯/东方财富/新浪均未返回数据，请检查股票代码")
+        # 腾讯/东财前复权价格配套A股送转事件，统一历史成交量股份单位。
+        # ETF份额拆分不属于该股票分红送转表，仍保留未核验标记。
+        code = self._normalize_cn_symbol(symbol)[2:]
+        is_etf = code.startswith(("15", "16", "50", "51", "52", "56", "58"))
+        if out.attrs.get("data_source") in ("tencent", "eastmoney") and not is_etf:
+            actions = self._fetch_cn_share_actions(symbol)
+            if actions is not None:
+                out = self._adjust_cn_volume_for_share_actions(out, actions)
         # 上市日期是独立的辅助元数据；获取失败不影响正常K线返回。
         listing_date = self._fetch_em_listing_date(symbol)
         result = out.tail(days).reset_index(drop=True)
