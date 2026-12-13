@@ -90,14 +90,16 @@ def main() -> None:
         symbol_meta = meta.get(symbol, {})
         sector = symbol_meta.get("sector", "Unclassified")
         states = walk_forward_states(monthly, weekly, confirm_weeks=2)
+        state_cache = {}
         if not states.empty:
             states = states[["as_of", "confirmed_phase"]].rename(columns={"as_of": "signal_date"})
             states["signal_date"] = pd.to_datetime(states["signal_date"]).dt.strftime("%Y-%m-%d")
             states["symbol"] = symbol
             state_frames.append(states)
+            state_cache = {row["signal_date"]: row for row in states.to_dict(orient="records")}
         base_outcomes = forward_outcomes(
             monthly, weekly, horizons=(13, 26, 52),
-            cost_bps_round_trip=0.0,
+            cost_bps_round_trip=0.0, state_cache=state_cache,
         )
         if base_outcomes.empty:
             continue
