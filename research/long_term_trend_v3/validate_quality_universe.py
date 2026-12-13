@@ -48,12 +48,15 @@ def validate_symbol(path: Path, step_weeks: int = 13) -> tuple[list[dict], dict]
             elapsed = result["weeks_since_trailing_high"]
             recovery = result["recovery_from_low_since_high"]
             expansion = result["current_true_range_to_prior_median"]
-            for name, value in (
-                ("drawdown", drawdown), ("recovery", recovery),
-                ("range expansion", expansion),
-            ):
+            for name, value in (("drawdown", drawdown), ("recovery", recovery)):
                 if value is None or not np.isfinite(float(value)):
                     raise AssertionError(f"missing/non-finite {name}")
+            # A zero median true range is a valid flat-market edge case; the
+            # expansion ratio is undefined rather than a failed calculation.
+            if expansion is not None and (
+                not np.isfinite(float(expansion)) or float(expansion) <= 0
+            ):
+                raise AssertionError("range expansion is invalid")
             if float(drawdown) > 1e-10:
                 raise AssertionError("drawdown from trailing high is positive")
             if int(elapsed) < 0:
@@ -145,6 +148,12 @@ def main() -> None:
         "collection_status_counts": collection_status_counts,
         "sector_coverage": sector_coverage,
         "diagnostic_rows": int(len(frame)),
+        "volume_ratio_undefined_rows": int(
+            frame["close_to_close_up_down_volume_ratio"].isna().sum()
+        ) if not frame.empty else 0,
+        "range_expansion_undefined_rows": int(
+            frame["current_true_range_to_prior_median"].isna().sum()
+        ) if not frame.empty else 0,
         "asof_checks": int(manifest and sum(v.get("checks", 0) for v in manifest.values())),
         "periods_weeks": [26, 52],
         "checkpoint_spacing_weeks": args.step_weeks,
@@ -168,6 +177,8 @@ def main() -> None:
         "collection_status_counts": summary["collection_status_counts"],
         "failed_symbols": summary["failed_symbols"],
         "diagnostic_rows": summary["diagnostic_rows"],
+        "volume_ratio_undefined_rows": summary["volume_ratio_undefined_rows"],
+        "range_expansion_undefined_rows": summary["range_expansion_undefined_rows"],
         "asof_checks": summary["asof_checks"],
         "periods_weeks": summary["periods_weeks"],
         "checkpoint_spacing_weeks": summary["checkpoint_spacing_weeks"],
