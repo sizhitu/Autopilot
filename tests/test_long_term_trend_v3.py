@@ -412,6 +412,9 @@ def test_feature_top_bottom_comparison_uses_paired_symbols_and_cluster_bootstrap
     assert len(result) == 1
     row = result.iloc[0]
     assert row["paired_symbols"] == 2
+    assert row["q1_bin"] == "Q1"
+    assert row["top_bin"] == "Q5"
+    assert row["top_bin_positive_rate"] == pytest.approx(1.0)
     assert row["symbol_balanced_positive_delta_pp"] == pytest.approx(100.0)
     assert row["symbol_balanced_positive_delta_ci_low_pp"] == pytest.approx(100.0)
     assert row["symbol_balanced_positive_delta_ci_high_pp"] == pytest.approx(100.0)
@@ -504,3 +507,33 @@ def test_pullback_age_uses_most_recent_retest_of_trailing_high():
     )
     result = pullback_quality(frame, periods=5, atr_periods=5)
     assert result["weeks_since_trailing_high"] == 0
+
+
+def test_discrete_feature_compares_highest_available_training_quantile_bin():
+    from research.long_term_trend_v3.feature_ablation import (
+        apply_quantile_bins, compare_top_bottom, fit_train_quantile_edges,
+    )
+
+    # Integer run lengths have ties and only three unique interior cut points.
+    train = pd.Series([1, 1, 2, 2, 3, 3, 4, 4, 5, 5])
+    edges = fit_train_quantile_edges(train, bins=5)
+    bins = apply_quantile_bins(pd.Series([1, 5]), edges)
+    assert len(edges) == 3
+    assert bins.tolist() == ["Q1", "Q4"]
+
+    frame = pd.DataFrame({
+        "partition": ["holdout"] * 4,
+        "cost_bps_round_trip": [50.0] * 4,
+        "first_phase": ["CONTINUING"] * 4,
+        "horizon_weeks": [13] * 4,
+        "feature": ["longest_positive_run_26w"] * 4,
+        "feature_bin": ["Q1", "Q4", "Q1", "Q4"],
+        "symbol": ["AAA", "AAA", "BBB", "BBB"],
+        "net_forward_return": [-0.10, 0.10, -0.05, 0.05],
+    })
+    result = compare_top_bottom(frame)
+    assert len(result) == 1
+    row = result.iloc[0]
+    assert row["top_bin"] == "Q4"
+    assert row["paired_symbols"] == 2
+    assert row["symbol_balanced_positive_delta_pp"] == pytest.approx(100.0)
