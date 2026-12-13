@@ -81,6 +81,7 @@ def main() -> None:
     meta = manifest.get("symbols", {})
     all_frames = []
     state_frames = []
+    buy_hold_rows = []
     for monthly_path in sorted(data.glob("*_monthly.csv")):
         symbol = monthly_path.name.removesuffix("_monthly.csv")
         weekly_path = data / f"{symbol}_weekly.csv"
@@ -89,6 +90,27 @@ def main() -> None:
         monthly, weekly = pd.read_csv(monthly_path), pd.read_csv(weekly_path)
         symbol_meta = meta.get(symbol, {})
         sector = symbol_meta.get("sector", "Unclassified")
+        weekly_dates = pd.to_datetime(weekly["date"])
+        for partition, (start, end) in PARTITIONS.items():
+            window = weekly.loc[(weekly_dates >= pd.Timestamp(start)) & (weekly_dates <= pd.Timestamp(end))].copy()
+            if len(window) < 2:
+                continue
+            closes = pd.to_numeric(window["close"], errors="coerce").dropna()
+            entry = float(window["open"].iloc[0])
+            if entry <= 0 or closes.empty:
+                continue
+            equity = closes / entry
+            drawdown = equity / equity.cummax() - 1.0
+            gross_hold = float(closes.iloc[-1] / entry - 1.0)
+            for cost in COSTS_BPS:
+                buy_hold_rows.append({
+                    "symbol": symbol, "sector": sector, "partition": partition,
+                    "cost_bps_round_trip": cost,
+                    "bars": int(len(window)),
+                    "gross_return": gross_hold,
+                    "net_return": gross_hold - cost / 10000.0,
+                    "max_drawdown": float(drawdown.min()),
+                })
         states = walk_forward_states(monthly, weekly, confirm_weeks=2)
         state_cache = {}
         if not states.empty:
@@ -145,6 +167,21 @@ def main() -> None:
     )
     volume_summary.to_csv(out / "volume_ablation_summary.csv", index=False)
 
+    buy_hold = pd.DataFrame(buy_hold_rows)
+    if not buy_hold.empty:
+        buy_hold.to_csv(out / "buy_hold_by_symbol.csv", index=False)
+        buy_hold_aggregate = buy_hold.groupby(
+            ["partition", "cost_bps_round_trip"], dropna=False
+        ).agg(
+            symbols=("symbol", "nunique"),
+            mean_net_return=("net_return", "mean"),
+            median_net_return=("net_return", "median"),
+            median_max_drawdown=("max_drawdown", "median"),
+        ).reset_index()
+    else:
+        buy_hold_aggregate = pd.DataFrame()
+    buy_hold_aggregate.to_csv(out / "buy_hold_aggregate.csv", index=False)
+
     report = {
         "scope": "exploratory v2 forward-outcome study on frozen current-listed sample; survivorship/selection biased",
         "symbols_evaluated": int(outcomes["symbol"].nunique()),
@@ -156,12 +193,14 @@ def main() -> None:
         "phase_summary": phase_summary.to_dict(orient="records"),
         "ma_baseline_summary": baseline_summary.to_dict(orient="records"),
         "volume_ablation_summary": volume_summary.to_dict(orient="records"),
+        "buy_hold_aggregate": buy_hold_aggregate.to_dict(orient="records"),
         "limitations": [
             "Current-listed curated sample has survivorship and selection bias; no delisted securities or point-in-time membership.",
             "Overlapping forward horizons are dependent; event rows are not independent observations.",
             "No symbol/market-episode clustered confidence intervals are calculated in this exploratory report.",
             "Costs are fixed round-trip bps scenarios, not a full spread, impact, borrow, tax or gap execution model.",
             "Forward outcome labels are not a position-sizing or portfolio backtest and do not imply calibrated probabilities.",
+            "Buy-and-hold benchmark is a per-symbol full-partition price-path comparison, not a matched-risk portfolio simulation.",
             "Holdout is chronological but not untouched if researchers inspect it and subsequently alter rules; freeze code and protocol before interpreting it.",
         ],
     }
