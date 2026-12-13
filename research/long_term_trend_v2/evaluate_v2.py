@@ -24,6 +24,13 @@ PARTITIONS = {
 COSTS_BPS = (20.0, 50.0, 100.0)
 
 
+def _build_state_cache(states: pd.DataFrame) -> dict[str, dict]:
+    """Preserve every feature required by forward_outcomes, keyed by as-of date."""
+    if states is None or states.empty:
+        return {}
+    return {row["as_of"]: row for row in states.to_dict(orient="records")}
+
+
 def _partition(frame: pd.DataFrame) -> pd.DataFrame:
     if frame.empty:
         return frame.assign(partition=pd.Series(dtype="object"))
@@ -116,9 +123,7 @@ def main() -> None:
         if not states.empty:
             # Keep the full as-of feature snapshot for forward labels. The
             # compact state table is only for joining the confirmed phase.
-            state_cache = {
-                row["as_of"]: row for row in states.to_dict(orient="records")
-            }
+            state_cache = _build_state_cache(states)
             state_join = states[["as_of", "confirmed_phase"]].rename(
                 columns={"as_of": "signal_date"}
             )
