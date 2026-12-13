@@ -95,7 +95,12 @@ def pullback_quality(weekly: pd.DataFrame, periods: int = 26, atr_periods: int =
         lows_after_peak = low_values[peak_pos:]
         valid_lows = lows_after_peak[np.isfinite(lows_after_peak)]
         low_since_peak = float(valid_lows.min()) if len(valid_lows) else None
-        elapsed = int(len(window) - 1 - peak_pos)
+        if "date" in window.columns:
+            observation_dates = pd.to_datetime(window["date"]).reset_index(drop=True)
+        else:
+            observation_dates = pd.Series(pd.to_datetime(window.index))
+        elapsed_days = (observation_dates.iloc[-1] - observation_dates.iloc[peak_pos]).days
+        elapsed = max(0, int(round(elapsed_days / 7.0)))
         recovery = (
             close / low_since_peak - 1.0
             if low_since_peak is not None and low_since_peak > 0 else None
@@ -171,6 +176,8 @@ def trend_episodes(
     frame = states.copy()
     if "symbol" not in frame:
         frame["symbol"] = "UNKNOWN"
+    if frame["symbol"].isna().any():
+        raise ValueError("states contain missing symbols")
     frame["as_of"] = pd.to_datetime(frame["as_of"], errors="coerce")
     if frame["as_of"].isna().any():
         raise ValueError("states contain invalid as_of dates")
