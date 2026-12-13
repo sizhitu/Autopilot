@@ -163,6 +163,11 @@ def build_model_frame(episodes: pd.DataFrame, features: pd.DataFrame) -> pd.Data
     )
     if joined["positive_week_share_26w"].isna().all():
         raise ValueError("feature join failed")
+    realized = pd.to_numeric(joined["net_forward_return"], errors="coerce")
+    valid_outcome = np.isfinite(realized.to_numpy(dtype=float))
+    joined = joined.loc[valid_outcome].copy()
+    if joined.empty:
+        raise ValueError("no finite realized forward-return outcomes remain")
     phase = joined["first_phase"].astype(str)
     for name in ("FORMING", "CONTINUING", "ACCELERATING"):
         joined[f"phase_{name}"] = (phase == name).astype(float)
