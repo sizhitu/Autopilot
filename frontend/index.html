@@ -3310,15 +3310,15 @@ function renderVolumeProfile(profile) {
   const binWidth = (maxP - minP) / bins.length;
   let summary = '';
   if (current > vah) {
-    summary = '现价高于价值区上沿，处于相对低密度区；关注回踩 VAH 后能否获得承接，避免仅凭脱离密集区追价。';
+    summary = '现价已高于主要成交密集区，处于相对低密度位置。可留意价格回落至密集区上沿时是否获得支撑；不要仅因价格走高就急于追入。';
   } else if (current < val) {
-    summary = '现价低于价值区下沿，处于相对低密度区；观察能否重新站回 VAL，未收复前不宜仅凭低位判断企稳。';
+    summary = '现价低于主要成交密集区，处于相对低密度位置。可观察价格能否重新回到密集区下沿上方；未能收复前，不宜仅因价格较低就判断已经企稳。';
   } else if (Math.abs(current - poc) <= binWidth * 1.5) {
-    summary = '现价靠近 POC，处于成交量最密集区域，价格可能反复；等待有效离开密集区并确认方向。';
+    summary = '现价靠近历史成交最集中的价位，买卖双方可能反复博弈。建议等待价格明确离开这一区域，再观察方向是否得到确认。';
   } else if (current > poc) {
-    summary = '现价位于价值区内、POC 上方，成交重心在下方；关注回踩 POC 的承接及 VAH 突破确认。';
+    summary = '现价处于主要成交密集区内，且高于成交最集中的价位。可关注回落至成交重心附近时是否有支撑，以及向上突破密集区上沿后能否站稳。';
   } else {
-    summary = '现价位于价值区内、POC 下方，成交重心在上方；关注能否收复 POC，避免把密集成交区误判为支撑。';
+    summary = '现价处于主要成交密集区内，但低于成交最集中的价位。可关注价格能否重新站上成交重心；成交密集不等于一定有支撑。';
   }
   body.innerHTML = svg
     + '<div class="vp-legend">'
