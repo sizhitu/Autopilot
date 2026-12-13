@@ -430,3 +430,31 @@ def test_missing_spy_benchmark_does_not_erase_stock_only_features():
     assert result["up_down_volume_ratio_26w"] is not None
     assert result["excess_return_13w_vs_spy"] is None
     assert result["benchmark_coverage"] == 0.0
+
+
+
+def test_missing_weekly_bar_is_not_counted_as_a_single_week_return():
+    frame = bars(np.linspace(20, 60, 32)).drop(index=15).reset_index(drop=True)
+    persistence = trend_persistence(frame, periods=26)
+    volume = close_to_close_volume_participation(frame, periods=26)
+    assert persistence["positive_week_share"] is None
+    assert persistence["observed_weeks"] == 25
+    assert volume["volume_observations"] == 25
+
+
+def test_pullback_features_fail_closed_on_malformed_current_ohlc():
+    frame = bars(np.linspace(20, 30, 8))
+    frame.loc[7, "high"] = 10.0
+    frame.loc[7, "low"] = 11.0
+    frame.loc[7, "close"] = 10.5
+    result = pullback_quality(frame, periods=5, atr_periods=5)
+    assert result["drawdown_from_trailing_high"] is None
+    assert result["weeks_since_trailing_high"] is None
+    assert result["recovery_from_trailing_low"] is None
+
+
+def test_relative_strength_returns_null_when_weekly_stock_bar_is_missing():
+    stock = bars(np.linspace(20, 40, 20)).drop(index=17).reset_index(drop=True)
+    benchmark = bars(np.linspace(100, 120, 20))
+    result = relative_strength(stock, benchmark, periods=(3,))
+    assert result["excess_return_3w"] is None
