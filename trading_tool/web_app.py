@@ -331,9 +331,6 @@ def result_to_dict(result) -> dict:
             "price_triangle": _to_jsonable(
                 result.chart_data.get("price_triangle") or {}
             ),
-            "support_zone": _to_jsonable(
-                result.chart_data.get("support_zone") or {}
-            ),
         },
         "volume_price_divergence": _to_jsonable(
             result.chart_data.get("volume_price_divergence") or {}
