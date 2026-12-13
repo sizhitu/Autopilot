@@ -1,5 +1,9 @@
 name: Long-term trend intelligence v2 research tests
 
+concurrency:
+  group: long-term-trend-v2-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches:
