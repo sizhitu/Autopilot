@@ -300,6 +300,28 @@ body {
 }
 
 .card-title { font-size:12px; font-weight:600; color:var(--text-dim); margin-bottom:8px; text-transform:uppercase; letter-spacing:0.5px; }
+
+/* 筹码峰专属控件：沿用系统暗色底、金色选中态 */
+.vp-coverage-btn {
+  min-width:42px; padding:4px 10px; border-radius:5px;
+  border:1px solid var(--border); background:rgba(255,255,255,.025);
+  color:var(--text-dim); font-size:11px; line-height:1.2;
+  cursor:pointer; transition:background .16s,border-color .16s,color .16s;
+}
+.vp-coverage-btn:hover { border-color:rgba(241,196,15,.55); color:var(--text); }
+.vp-coverage-btn.on {
+  color:var(--gold); border-color:rgba(241,196,15,.62);
+  background:rgba(241,196,15,.12); font-weight:600;
+}
+.vp-legend { display:flex; flex-wrap:wrap; gap:6px 12px; margin-top:5px; font-size:10px; color:var(--text-dim); }
+.vp-legend i { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:4px; }
+.vp-summary {
+  margin-top:8px; padding:8px 10px; border-radius:7px;
+  border:1px solid rgba(241,196,15,.16);
+  background:rgba(241,196,15,.045); color:var(--text);
+  font-size:11px; line-height:1.6;
+}
+.vp-summary b { color:var(--gold); font-weight:600; }
 .toolbar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
 .toolbar label { font-size:11px; color:var(--text-dim); }
 .toolbar input[type="number"], .toolbar input[type="text"] {
@@ -1602,8 +1624,8 @@ body.landing-locked #freeBanner { display: none !important; }
           </span>
         </span>
         <span style="display:flex;gap:4px;flex-shrink:0;">
-          <button type="button" id="vpCoverage70" class="on" onclick="setVolumeProfileCoverage(70)" style="padding:3px 9px;font-size:11px;">70%</button>
-          <button type="button" id="vpCoverage90" onclick="setVolumeProfileCoverage(90)" style="padding:3px 9px;font-size:11px;">90%</button>
+          <button type="button" id="vpCoverage70" class="vp-coverage-btn on" onclick="setVolumeProfileCoverage(70)">70%</button>
+          <button type="button" id="vpCoverage90" class="vp-coverage-btn" onclick="setVolumeProfileCoverage(90)">90%</button>
         </span>
       </div>
       <div id="volumeProfileBody" style="font-size:12px;line-height:1.5;color:var(--text-dim);">等待分析</div>
@@ -3256,15 +3278,20 @@ function renderVolumeProfile(profile) {
   const rows = bins.slice().reverse();
   const rowH = plotH / rows.length;
   const bars = rows.map((b, i) => {
-    const lo = Number(b.low), hi = Number(b.high), v = Number(b.volume) || 0;
+    const lo = Number(b.low), hi = Number(b.high), v = Math.max(0, Number(b.volume) || 0);
     const mid = (lo + hi) / 2;
     const y = top + i * rowH + Math.max(0.3, rowH * 0.12);
     const h = Math.max(1, rowH * 0.76);
-    const width = Math.max(0.5, v / maxVol * maxW);
-    const inArea = mid >= val && mid <= vah;
+    const ratio = Math.max(0, Math.min(1, v / maxVol));
+    const width = Math.max(0.5, ratio * maxW);
     const isPoc = mid >= Number(area.poc_low) && mid <= Number(area.poc_high);
-    const fill = isPoc ? '#d4af37' : (inArea ? '#4b8bc7' : '#718096');
-    return '<rect x="' + x0 + '" y="' + y.toFixed(2) + '" width="' + width.toFixed(2) + '" height="' + h.toFixed(2) + '" rx="1" fill="' + fill + '" opacity="' + (inArea ? '.92' : '.62') + '"/>';
+    // 低密度翠绿 → 高密度橙色；POC 单独用金色突出。
+    const t = Math.pow(ratio, 0.72);
+    const green = [52, 183, 121], orange = [230, 142, 53];
+    const rgb = green.map((c, k) => Math.round(c + (orange[k] - c) * t));
+    const fill = isPoc ? '#d4af37' : 'rgb(' + rgb.join(',') + ')';
+    const opacity = 0.48 + ratio * 0.44;
+    return '<rect x="' + x0 + '" y="' + y.toFixed(2) + '" width="' + width.toFixed(2) + '" height="' + h.toFixed(2) + '" rx="1" fill="' + fill + '" opacity="' + opacity.toFixed(2) + '"/>';
   }).join('');
   const yVah = yAt(vah), yVal = yAt(val), yCurrent = yAt(current);
   const svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="筹码峰估算成交量分布图" style="width:100%;height:auto;display:block;">'
@@ -3272,23 +3299,41 @@ function renderVolumeProfile(profile) {
     + '<text x="3" y="' + (top + plotH + 3) + '" fill="var(--text-dim)" font-size="10">' + minP.toFixed(2) + '</text>'
     + '<line x1="' + (x0 - 5) + '" y1="' + top + '" x2="' + (x0 - 5) + '" y2="' + (top + plotH) + '" stroke="var(--border)" stroke-width="1"/>'
     + bars
-    + '<line x1="' + (x0 - 4) + '" y1="' + yVah.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVah.toFixed(2) + '" stroke="#4b8bc7" stroke-width="1" stroke-dasharray="3 2"/>'
-    + '<line x1="' + (x0 - 4) + '" y1="' + yVal.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVal.toFixed(2) + '" stroke="#4b8bc7" stroke-width="1" stroke-dasharray="3 2"/>'
+    + '<line x1="' + (x0 - 4) + '" y1="' + yVah.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVah.toFixed(2) + '" stroke="#d99a52" stroke-width="1" stroke-dasharray="3 2" opacity=".85"/>'
+    + '<line x1="' + (x0 - 4) + '" y1="' + yVal.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVal.toFixed(2) + '" stroke="#d99a52" stroke-width="1" stroke-dasharray="3 2" opacity=".85"/>'
     + '<line x1="' + (x0 - 4) + '" y1="' + yCurrent.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yCurrent.toFixed(2) + '" stroke="var(--text)" stroke-width="1.4"/>'
-    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.max(10, yVah - 2).toFixed(2) + '" fill="#4b8bc7" font-size="9">VAH</text>'
-    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.min(H - 2, yVal + 9).toFixed(2) + '" fill="#4b8bc7" font-size="9">VAL</text>'
+    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.max(10, yVah - 2).toFixed(2) + '" fill="#d99a52" font-size="9">VAH</text>'
+    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.min(H - 2, yVal + 9).toFixed(2) + '" fill="#d99a52" font-size="9">VAL</text>'
     + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.max(10, Math.min(H - 2, yCurrent - 2)).toFixed(2) + '" fill="var(--text)" font-size="9">现价</text>'
     + '</svg>';
   const position = profile.current_position_label || '位置未知';
+  const binWidth = (maxP - minP) / bins.length;
+  let summary = '';
+  if (current > vah) {
+    summary = '现价高于价值区上沿，处于相对低密度区；关注回踩 VAH 后能否获得承接，避免仅凭脱离密集区追价。';
+  } else if (current < val) {
+    summary = '现价低于价值区下沿，处于相对低密度区；观察能否重新站回 VAL，未收复前不宜仅凭低位判断企稳。';
+  } else if (Math.abs(current - poc) <= binWidth * 1.5) {
+    summary = '现价靠近 POC，处于成交量最密集区域，价格可能反复；等待有效离开密集区并确认方向。';
+  } else if (current > poc) {
+    summary = '现价位于价值区内、POC 上方，成交重心在下方；关注回踩 POC 的承接及 VAH 突破确认。';
+  } else {
+    summary = '现价位于价值区内、POC 下方，成交重心在上方；关注能否收复 POC，避免把密集成交区误判为支撑。';
+  }
   body.innerHTML = svg
+    + '<div class="vp-legend">'
+    + '<span><i style="background:#35b779;"></i>低密度区</span>'
+    + '<span><i style="background:#e68e35;"></i>高密度区</span>'
+    + '<span><i style="background:#d4af37;"></i>POC 核心</span>'
+    + '</div>'
     + '<div style="display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:5px;">'
     + '<span>POC <b style="color:var(--gold);">' + poc.toFixed(2) + '</b></span>'
     + '<span>VAH <b>' + vah.toFixed(2) + '</b></span>'
     + '<span>VAL <b>' + val.toFixed(2) + '</b></span>'
     + '<span>现价 <b>' + current.toFixed(2) + '</b> · ' + position + '</span>'
-    + '</div><div style="font-size:10px;color:var(--text-dim);margin-top:5px;">覆盖约 ' + _volumeProfileCoverage + '% 样本成交量 · ' + Number(profile.lookback || bins.length) + ' 根日线估算</div>';
+    + '</div><div style="font-size:10px;color:var(--text-dim);margin-top:5px;">覆盖约 ' + _volumeProfileCoverage + '% 样本成交量 · ' + Number(profile.lookback || bins.length) + ' 根日线估算</div>'
+    + '<div class="vp-summary"><b>结构观察：</b>' + summary + '</div>';
 }
-
 function updateVolumeConvergence(vc) {
   const overall = document.getElementById('volConvOverall');
   const panels = document.getElementById('volConvPanels');
