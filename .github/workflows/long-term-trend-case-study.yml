@@ -1,0 +1,37 @@
+name: Long-term trend case-study research
+
+on:
+  push:
+    branches:
+      - research/long-term-trend-engine
+    paths:
+      - "research/long_term_trend/**"
+      - "trading_tool/long_term_trend/**"
+      - ".github/workflows/long-term-trend-case-study.yml"
+
+jobs:
+  collect-and-evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install "numpy>=1.26" "pandas>=2.1" "requests>=2.28"
+      - name: Collect current-watchlist and benchmark case studies
+        run: python research/long_term_trend/collect_case_study_data.py --days 3500
+      - name: Evaluate weekly/monthly trend hypotheses
+        env:
+          PYTHONPATH: .
+        run: python research/long_term_trend/evaluate_case_study.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: long-term-trend-case-study
+          path: |
+            research_data/long_term_trend_case_study/
+            research_results/long_term_trend_case_study/
+          if-no-files-found: warn
+          retention-days: 30
