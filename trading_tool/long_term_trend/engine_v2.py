@@ -65,6 +65,7 @@ def analyze_v2(
             "weekly_der_13w": None,
             "weekly_der_26w": None,
             "volume_participation_26w": None,
+            "ma_baseline_eligible": False,
             "monthly_structure": "INSUFFICIENT_DATA",
             "weekly_structure": "INSUFFICIENT_DATA",
             "evidence": ["历史长度不足，暂不分类"],
@@ -76,6 +77,15 @@ def analyze_v2(
     der13 = directional_efficiency_ratio(w["close"], 13)
     der26 = directional_efficiency_ratio(w["close"], 26)
     volume_ratio = _volume_participation(w, 26)
+    m_sma = m["close"].rolling(10, min_periods=10).mean()
+    w_sma = w["close"].rolling(26, min_periods=26).mean()
+    ma_baseline = bool(
+        len(m_sma.dropna()) >= 4 and len(w_sma.dropna()) >= 4
+        and float(m["close"].iloc[-1]) > float(m_sma.iloc[-1])
+        and float(w["close"].iloc[-1]) > float(w_sma.iloc[-1])
+        and float(m_sma.iloc[-1]) > float(m_sma.iloc[-4])
+        and float(w_sma.iloc[-1]) > float(w_sma.iloc[-4])
+    )
     ms = _structure(m, cfg)
     ws = _structure(w, cfg)
 
@@ -129,6 +139,7 @@ def analyze_v2(
         "weekly_der_13w": der13,
         "weekly_der_26w": der26,
         "volume_participation_26w": volume_ratio,
+        "ma_baseline_eligible": ma_baseline,
         "monthly_structure": ms["state"],
         "weekly_structure": ws["state"],
         "evidence": evidence,
@@ -221,6 +232,7 @@ def forward_outcomes(
                 "exit_date": str(w.index[exit_idx].date()),
                 "phase": state["phase"],
                 "direction": state["direction"],
+                "ma_baseline_eligible": state["ma_baseline_eligible"],
                 "horizon_weeks": horizon,
                 "gross_forward_return": gross,
                 "net_forward_return": gross - cost_bps_round_trip / 10000.0,
