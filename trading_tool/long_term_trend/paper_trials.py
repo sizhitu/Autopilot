@@ -100,6 +100,8 @@ def simulate_paper_trials(monthly: pd.DataFrame, weekly: pd.DataFrame,
         if active is None and not had_active_at_bar_start and candidate and armed:
             if signal is None or signal.atr is None or signal.support is None:
                 continue
+            # Consume this candidate event once, even if its risk geometry is invalid.
+            armed = False
             entry = float(bar["open"])
             invalidation = float(signal.support) - 0.5 * float(signal.atr)
             risk = entry - invalidation
@@ -124,7 +126,6 @@ def simulate_paper_trials(monthly: pd.DataFrame, weekly: pd.DataFrame,
                 "signal_score": signal.score,
                 "signal_er": signal.efficiency_ratio,
             }
-            armed = False
             # Evaluate the entry week after the next-week-open fill.
             entry_invalidated = float(bar["low"]) <= active["invalidation"]
             entry_target_hit = float(bar["high"]) >= active["target"]
