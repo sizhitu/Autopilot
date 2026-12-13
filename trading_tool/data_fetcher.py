@@ -284,9 +284,13 @@ def _parse_cn_share_action_events(rows):
 
         bonus = _safe_action_number(row.get("BONUS_RATIO"))
         transfer = _safe_action_number(row.get("IT_RATIO"))
-        separate_ratio = (bonus or 0.0) + (transfer or 0.0)
         combined_ratio = _safe_action_number(row.get("BONUS_IT_RATIO"))
-        total_ratio = separate_ratio if separate_ratio > 0 else combined_ratio
+        if bonus is not None and transfer is not None:
+            total_ratio = bonus + transfer
+        elif combined_ratio is not None:
+            total_ratio = combined_ratio
+        else:
+            total_ratio = (bonus or 0.0) + (transfer or 0.0)
         if total_ratio is None or total_ratio <= 0:
             continue
         factor = 1.0 + total_ratio / 10.0
