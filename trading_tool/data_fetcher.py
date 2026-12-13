@@ -284,10 +284,9 @@ def _parse_cn_share_action_events(rows):
 
         bonus = _safe_action_number(row.get("BONUS_RATIO"))
         transfer = _safe_action_number(row.get("IT_RATIO"))
-        if bonus is None and transfer is None:
-            total_ratio = _safe_action_number(row.get("BONUS_IT_RATIO"))
-        else:
-            total_ratio = (bonus or 0.0) + (transfer or 0.0)
+        separate_ratio = (bonus or 0.0) + (transfer or 0.0)
+        combined_ratio = _safe_action_number(row.get("BONUS_IT_RATIO"))
+        total_ratio = separate_ratio if separate_ratio > 0 else combined_ratio
         if total_ratio is None or total_ratio <= 0:
             continue
         factor = 1.0 + total_ratio / 10.0
@@ -1294,8 +1293,8 @@ class DataFetcher:
                             response = self.session.get(
                                 "https://fund.eastmoney.com/Data/funddataIndex_Interface.aspx",
                                 params={
-                                    "dt": "9", "page": "1", "rank": "FSRQ",
-                                    "sort": "desc", "gs": "", "ftype": "", "year": str(year), "page": "-1",
+                                    "dt": "9", "page": "-1", "rank": "FSRQ",
+                                    "sort": "desc", "gs": "", "ftype": "", "year": str(year),
                                 },
                                 timeout=5,
                                 headers={"User-Agent": _rotate_ua(), "Referer": "https://fund.eastmoney.com/"},
@@ -1375,9 +1374,12 @@ class DataFetcher:
                     raise ValueError(f"公司行为接口 HTTP {response.status_code}")
                 payload = response.json() or {}
                 result = payload.get("result")
-                if not isinstance(result, dict) or not isinstance(result.get("data"), list):
-                    raise ValueError("公司行为接口响应缺少 result.data")
-                all_events = _parse_cn_share_action_events(result.get("data"))
+                if not isinstance(result, dict):
+                    raise ValueError("公司行为接口响应缺少 result")
+                data_rows = result.get("data") or []
+                if not isinstance(data_rows, list):
+                    raise ValueError("公司行为接口 result.data 格式异常")
+                all_events = _parse_cn_share_action_events(data_rows)
                 _CN_SHARE_ACTION_CACHE[code] = (now, all_events)
             return [
                 event for event in all_events
