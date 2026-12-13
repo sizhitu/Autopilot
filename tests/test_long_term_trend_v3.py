@@ -415,3 +415,18 @@ def test_feature_top_bottom_comparison_uses_paired_symbols_and_cluster_bootstrap
     assert row["symbol_balanced_positive_delta_pp"] == pytest.approx(100.0)
     assert row["symbol_balanced_positive_delta_ci_low_pp"] == pytest.approx(100.0)
     assert row["symbol_balanced_positive_delta_ci_high_pp"] == pytest.approx(100.0)
+
+
+
+def test_missing_spy_benchmark_does_not_erase_stock_only_features():
+    from research.long_term_trend_v3.feature_ablation import compute_asof_features
+
+    stock = bars(np.linspace(30, 70, 80) + np.sin(np.arange(80)) * 2)
+    result = compute_asof_features(
+        stock, pd.DataFrame(columns=["date", "high", "low", "close", "volume"]),
+        stock.loc[69, "date"],
+    )
+    assert result["positive_week_share_26w"] is not None
+    assert result["up_down_volume_ratio_26w"] is not None
+    assert result["excess_return_13w_vs_spy"] is None
+    assert result["benchmark_coverage"] == 0.0
