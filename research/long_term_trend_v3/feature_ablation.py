@@ -147,7 +147,8 @@ def compare_top_bottom(frame: pd.DataFrame) -> pd.DataFrame:
         "horizon_weeks", "feature",
     ]
     columns = group_keys + [
-        "paired_symbols", "q1_positive_rate", "q5_positive_rate",
+        "q1_bin", "top_bin", "paired_symbols",
+        "q1_positive_rate", "top_bin_positive_rate",
         "symbol_balanced_positive_delta_pp",
         "symbol_balanced_positive_delta_ci_low_pp",
         "symbol_balanced_positive_delta_ci_high_pp",
@@ -166,14 +167,36 @@ def compare_top_bottom(frame: pd.DataFrame) -> pd.DataFrame:
         ).mean()),
         _mean=("net_forward_return", "mean"),
     ).reset_index()
+    # Discrete or tied features can have fewer than five unique training
+    # quantile cut points. Compare Q1 with the highest bin actually defined by
+    # the training cut points, rather than silently dropping that feature
+    # because a hard-coded Q5 does not exist.
+    top_bin_by_feature = {}
+    for feature_name, feature_rows in frame.groupby("feature", dropna=False):
+        labels = feature_rows["feature_bin"].astype(str).str.extract(r"^Q(\\d+)$")[0]
+        numbers = pd.to_numeric(labels, errors="coerce").dropna()
+        if not numbers.empty:
+            top_bin_by_feature[feature_name] = f"Q{int(numbers.max())}"
+
     q1 = by_symbol.loc[by_symbol["feature_bin"] == "Q1"].drop(
         columns="feature_bin"
     ).rename(columns={"_positive": "q1_positive", "_mean": "q1_mean"})
-    q5 = by_symbol.loc[by_symbol["feature_bin"] == "Q5"].drop(
-        columns="feature_bin"
-    ).rename(columns={"_positive": "q5_positive", "_mean": "q5_mean"})
+    q1["q1_bin"] = "Q1"
+    top_parts = []
+    for feature_name, top_bin in top_bin_by_feature.items():
+        selected = by_symbol.loc[
+            (by_symbol["feature"] == feature_name)
+            & (by_symbol["feature_bin"] == top_bin)
+        ].drop(columns="feature_bin").copy()
+        selected["top_bin"] = top_bin
+        top_parts.append(selected)
+    if not top_parts:
+        return pd.DataFrame(columns=columns)
+    top = pd.concat(top_parts, ignore_index=True).rename(
+        columns={"_positive": "top_positive", "_mean": "top_mean"}
+    )
     paired = q1.merge(
-        q5, on=group_keys + ["symbol"], how="inner", validate="one_to_one"
+        top, on=group_keys + ["symbol"], how="inner", validate="one_to_one"
     )
     rows = []
     rng = np.random.default_rng(20261213)
@@ -181,15 +204,17 @@ def compare_top_bottom(frame: pd.DataFrame) -> pd.DataFrame:
         if not isinstance(key, tuple):
             key = (key,)
         positive_delta = (
-            group["q5_positive"] - group["q1_positive"]
+            group["top_positive"] - group["q1_positive"]
         ).dropna().to_numpy(dtype=float)
         mean_delta = (
-            group["q5_mean"] - group["q1_mean"]
+            group["top_mean"] - group["q1_mean"]
         ).dropna().to_numpy(dtype=float)
         row = dict(zip(group_keys, key))
+        row["q1_bin"] = "Q1"
+        row["top_bin"] = str(group["top_bin"].iloc[0])
         row["paired_symbols"] = int(len(group))
         row["q1_positive_rate"] = float(group["q1_positive"].mean())
-        row["q5_positive_rate"] = float(group["q5_positive"].mean())
+        row["top_bin_positive_rate"] = float(group["top_positive"].mean())
         row["symbol_balanced_positive_delta_pp"] = float(positive_delta.mean() * 100)
         row["symbol_balanced_mean_return_delta_pp"] = float(mean_delta.mean() * 100)
         if len(positive_delta) >= 2:
@@ -328,14 +353,16 @@ def main() -> None:
             pd.to_numeric(feature_frame["benchmark_coverage"], errors="coerce").mean()
         ),
         "features": list(FEATURES),
+        "quantile_bin_counts": {name: cutpoints[name]["bin_count"] for name in FEATURES},
         "train_only_quantile_edges": True,
         "as_of_rule": "Only weekly stock and SPY bars with date <= signal_date are used.",
         "validation_and_holdout_threshold_tuning": False,
-        "top_bottom_comparison": "Paired Q5 versus Q1 within the same symbols; 95% bootstrap intervals resample symbols.",
+        "top_bottom_comparison": "Paired Q1 versus the highest training-defined quantile bin within the same symbols; discrete features may have fewer than five bins; 95% bootstrap intervals resample symbols.",
         "top_bottom_comparison_rows": int(len(top_bottom)),
         "limitations": [
             "Current-listed curated universe; survivorship and selection bias remain.",
             "Quantile buckets are descriptive associations, not calibrated probabilities or causal effects.",
+            "Top-versus-bottom confidence intervals are exploratory and are not adjusted for multiple feature/phase/horizon comparisons.",
             "Feature bins are frozen from training-period quantiles; no threshold optimization is performed on validation or holdout.",
             "Outcomes are episode starts with overlapping forward horizons and symbol-level dependence.",
             "SPY is the only relative-strength benchmark; sector-relative strength is not tested.",
