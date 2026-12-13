@@ -108,7 +108,13 @@ def test_cached_walk_forward_states_preserve_forward_outcomes():
         monthly, weekly, horizons=(13, 26), cost_bps_round_trip=0,
         state_cache=cache,
     )
-    pd.testing.assert_frame_equal(cached, baseline)
+    # Cache adds the independently confirmed label; all raw features and
+    # forward labels must still match the uncached raw-only calculation.
+    pd.testing.assert_frame_equal(
+        cached.drop(columns=["confirmed_phase"]),
+        baseline.drop(columns=["confirmed_phase"]),
+    )
+    assert "confirmed_phase" in cached.columns
 
 
 
