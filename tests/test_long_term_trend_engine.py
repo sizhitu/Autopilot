@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from trading_tool.long_term_trend import TrendConfig, analyze, walk_forward
+from trading_tool.long_term_trend import TrendConfig, analyze, walk_forward, simulate_paper_trials, summarize_trials
 from trading_tool.long_term_trend.engine import _confirmed_pivots
 
 
@@ -76,3 +76,24 @@ def test_bad_ohlcv_is_rejected():
         assert "invalid high" in str(exc)
     else:
         raise AssertionError("invalid OHLCV should be rejected")
+
+
+
+def test_paper_trials_enter_no_earlier_than_signal_week_and_report_ci():
+    monthly = make_bars(60, "MONTH_END")
+    weekly = make_bars(240, "W-FRI")
+    cfg = TrendConfig(min_monthly_bars=24, min_weekly_bars=52)
+    trials = simulate_paper_trials(monthly, weekly, config=cfg)
+    assert not trials.empty
+    assert (pd.to_datetime(trials["entry_date"]) > pd.to_datetime(trials["signal_date"])).all()
+    summary = summarize_trials(trials)
+    assert summary["resolved"] + summary["open"] == len(trials)
+    if summary["resolved"]:
+        assert 0 <= summary["wilson_95_low"] <= summary["success_rate"] <= summary["wilson_95_high"] <= 1
+
+
+def test_wilson_interval_does_not_claim_95_percent_from_small_sample():
+    trials = pd.DataFrame({"status": ["SUCCESS"] * 19 + ["FAILED"]})
+    summary = summarize_trials(trials)
+    assert summary["success_rate"] == 0.95
+    assert summary["wilson_95_low"] < 0.95
