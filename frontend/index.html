@@ -3299,11 +3299,13 @@ function renderVolumeProfile(profile) {
     + '<text x="3" y="' + (top + plotH + 3) + '" fill="var(--text-dim)" font-size="10">' + minP.toFixed(2) + '</text>'
     + '<line x1="' + (x0 - 5) + '" y1="' + top + '" x2="' + (x0 - 5) + '" y2="' + (top + plotH) + '" stroke="var(--border)" stroke-width="1"/>'
     + bars
-    + '<line x1="' + (x0 - 4) + '" y1="' + yVah.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVah.toFixed(2) + '" stroke="#d99a52" stroke-width="1" stroke-dasharray="3 2" opacity=".85"/>'
-    + '<line x1="' + (x0 - 4) + '" y1="' + yVal.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVal.toFixed(2) + '" stroke="#d99a52" stroke-width="1" stroke-dasharray="3 2" opacity=".85"/>'
+    + '<line x1="' + (x0 - 4) + '" y1="' + yVah.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVah.toFixed(2) + '" stroke="#101820" stroke-width="4" opacity=".9"/>'
+    + '<line x1="' + (x0 - 4) + '" y1="' + yVah.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVah.toFixed(2) + '" stroke="#38bdf8" stroke-width="2" stroke-dasharray="6 3"/>'
+    + '<line x1="' + (x0 - 4) + '" y1="' + yVal.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVal.toFixed(2) + '" stroke="#101820" stroke-width="4" opacity=".9"/>'
+    + '<line x1="' + (x0 - 4) + '" y1="' + yVal.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yVal.toFixed(2) + '" stroke="#38bdf8" stroke-width="2" stroke-dasharray="6 3"/>'
     + '<line x1="' + (x0 - 4) + '" y1="' + yCurrent.toFixed(2) + '" x2="' + (x0 + maxW + 2) + '" y2="' + yCurrent.toFixed(2) + '" stroke="var(--text)" stroke-width="1.4"/>'
-    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.max(10, yVah - 2).toFixed(2) + '" fill="#d99a52" font-size="9">VAH</text>'
-    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.min(H - 2, yVal + 9).toFixed(2) + '" fill="#d99a52" font-size="9">VAL</text>'
+    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.max(10, yVah - 2).toFixed(2) + '" fill="#38bdf8" font-size="9" font-weight="700" stroke="#101820" stroke-width="2.5" paint-order="stroke">VAH</text>'
+    + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.min(H - 2, yVal + 9).toFixed(2) + '" fill="#38bdf8" font-size="9" font-weight="700" stroke="#101820" stroke-width="2.5" paint-order="stroke">VAL</text>'
     + '<text x="' + (x0 + maxW + 5) + '" y="' + Math.max(10, Math.min(H - 2, yCurrent - 2)).toFixed(2) + '" fill="var(--text)" font-size="9">现价</text>'
     + '</svg>';
   const position = profile.current_position_label || '位置未知';
