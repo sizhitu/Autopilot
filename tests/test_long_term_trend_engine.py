@@ -112,6 +112,26 @@ def test_comparison_modes_share_same_weekly_entry_and_exit_framework():
             assert (pd.to_datetime(trials["entry_date"]) > pd.to_datetime(trials["signal_date"])).all()
 
 
+def test_precomputed_signal_cache_preserves_trial_results():
+    monthly = make_bars(60, "MONTH_END")
+    weekly = make_bars(240, "W-FRI")
+    cfg = TrendConfig()
+    first = max(cfg.min_weekly_bars, cfg.atr_period + 2)
+    cache = {}
+    for signal_end in range(first, len(weekly)):
+        cutoff = pd.to_datetime(weekly.iloc[signal_end]["date"])
+        monthly_slice = monthly.loc[pd.to_datetime(monthly["date"]) <= cutoff]
+        if len(monthly_slice) >= cfg.min_monthly_bars:
+            cache[signal_end] = analyze(
+                monthly_slice, weekly.iloc[:signal_end + 1], config=cfg
+            )
+    baseline = simulate_paper_trials(monthly, weekly, config=cfg, mode="full")
+    cached = simulate_paper_trials(
+        monthly, weekly, config=cfg, mode="full", signal_cache=cache
+    )
+    pd.testing.assert_frame_equal(cached, baseline)
+
+
 def test_trial_summary_reports_r_multiple_expectancy_without_claiming_costs():
     trials = pd.DataFrame({
         "status": ["SUCCESS", "FAILED", "OPEN"],
