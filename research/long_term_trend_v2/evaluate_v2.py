@@ -114,11 +114,19 @@ def main() -> None:
         states = walk_forward_states(monthly, weekly, confirm_weeks=2)
         state_cache = {}
         if not states.empty:
-            states = states[["as_of", "confirmed_phase"]].rename(columns={"as_of": "signal_date"})
-            states["signal_date"] = pd.to_datetime(states["signal_date"]).dt.strftime("%Y-%m-%d")
-            states["symbol"] = symbol
-            state_frames.append(states)
-            state_cache = {row["signal_date"]: row for row in states.to_dict(orient="records")}
+            # Keep the full as-of feature snapshot for forward labels. The
+            # compact state table is only for joining the confirmed phase.
+            state_cache = {
+                row["as_of"]: row for row in states.to_dict(orient="records")
+            }
+            state_join = states[["as_of", "confirmed_phase"]].rename(
+                columns={"as_of": "signal_date"}
+            )
+            state_join["signal_date"] = pd.to_datetime(
+                state_join["signal_date"]
+            ).dt.strftime("%Y-%m-%d")
+            state_join["symbol"] = symbol
+            state_frames.append(state_join)
         base_outcomes = forward_outcomes(
             monthly, weekly, horizons=(13, 26, 52),
             cost_bps_round_trip=0.0, state_cache=state_cache,
