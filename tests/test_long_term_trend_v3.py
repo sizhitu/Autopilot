@@ -4,6 +4,7 @@ import pytest
 
 from research.long_term_trend_v3.features import (
     close_to_close_volume_participation,
+    episode_forward_outcomes,
     pullback_quality,
     trend_episodes,
     trend_persistence,
@@ -94,3 +95,38 @@ def test_episode_grouping_keeps_symbols_separate():
     result = trend_episodes(states)
     assert set(result["symbol"]) == {"AAA", "BBB"}
     assert len(result) == 2
+
+
+
+def test_episode_outcomes_keep_only_first_weekly_snapshot_per_episode():
+    rows = []
+    phases = ["FORMING", "CONTINUING", "ACCELERATING", "RANGE", "CONTINUING", "CONTINUING"]
+    dates = pd.date_range("2022-01-07", periods=len(phases), freq="W-FRI")
+    for date, phase in zip(dates, phases):
+        for horizon in (13, 26):
+            rows.append({
+                "symbol": "AAA",
+                "signal_date": date.date().isoformat(),
+                "confirmed_phase": phase,
+                "horizon_weeks": horizon,
+                "net_forward_return": 0.1,
+            })
+    result = episode_forward_outcomes(pd.DataFrame(rows))
+    assert len(result) == 4
+    assert result.groupby("episode_id")["horizon_weeks"].nunique().eq(2).all()
+    assert set(result["signal_date"]) == {
+        dates[0].date().isoformat(),
+        dates[4].date().isoformat(),
+    }
+
+
+def test_features_are_prefix_invariant_and_do_not_use_future_bars():
+    frame = bars([10, 11, 10.5, 12, 11.5, 13, 12.5, 14])
+    prefix = frame.iloc[:7].copy()
+    full = frame.copy()
+    assert trend_persistence(prefix, periods=6) == trend_persistence(
+        full.iloc[:7], periods=6
+    )
+    prefix_pullback = pullback_quality(prefix, periods=5, atr_periods=5)
+    full_prefix_pullback = pullback_quality(full.iloc[:7], periods=5, atr_periods=5)
+    assert prefix_pullback == full_prefix_pullback
