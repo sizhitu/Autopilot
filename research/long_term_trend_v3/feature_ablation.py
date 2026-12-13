@@ -72,15 +72,27 @@ def compute_asof_features(
     benchmark = benchmark.loc[
         benchmark["date"].notna() & (benchmark["date"] <= cutoff)
     ].sort_values("date")
-    if stock.empty or benchmark.empty:
+    if stock.empty:
         return {name: None for name in FEATURES} | {"benchmark_coverage": 0.0}
-    if stock["date"].max() > cutoff or benchmark["date"].max() > cutoff:
+    if stock["date"].max() != cutoff:
+        raise ValueError("stock weekly bars do not contain the exact signal_date")
+    if stock["date"].max() > cutoff or (
+        not benchmark.empty and benchmark["date"].max() > cutoff
+    ):
         raise AssertionError("future bar entered point-in-time feature calculation")
 
     persistence = trend_persistence(stock, periods=26)
     pullback = pullback_quality(stock, periods=26, atr_periods=26)
     volume = close_to_close_volume_participation(stock, periods=26)
-    relative = relative_strength(stock, benchmark, periods=(13, 26, 52))
+    relative = (
+        relative_strength(stock, benchmark, periods=(13, 26, 52))
+        if not benchmark.empty else {
+            "excess_return_13w": None,
+            "excess_return_26w": None,
+            "excess_return_52w": None,
+            "benchmark_coverage": 0.0,
+        }
+    )
     return {
         "positive_week_share_26w": persistence["positive_week_share"],
         "negative_week_share_26w": persistence["negative_week_share"],
