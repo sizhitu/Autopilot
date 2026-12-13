@@ -125,3 +125,54 @@ def test_profile_history_extension_requires_same_latest_bar_and_data_basis():
     different_date = candidate.copy()
     different_date.loc[different_date.index[-1], "date"] += pd.Timedelta(days=1)
     assert not is_compatible_profile_history(different_date, reference)
+
+
+def test_sina_split_heuristic_adjusts_historical_volume_to_current_share_units():
+    from trading_tool.data_fetcher import DataFetcher
+
+    raw = pd.DataFrame({
+        "date": pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03"]),
+        "open": [100.0, 50.0, 51.0],
+        "high": [101.0, 51.0, 52.0],
+        "low": [99.0, 49.0, 50.0],
+        "close": [100.0, 50.0, 51.0],
+        "volume": [1000.0, 2000.0, 1500.0],
+    })
+    adjusted = DataFetcher._adjust_cn_splits(raw)
+    assert adjusted["close"].tolist() == [50.0, 50.0, 51.0]
+    assert adjusted["volume"].tolist() == [2000.0, 2000.0, 1500.0]
+    assert adjusted.attrs["volume_basis"] == "split_adjusted_estimate"
+
+
+def test_yahoo_split_events_adjust_only_pre_split_volume():
+    from trading_tool.data_fetcher import _parse_yahoo_chart_frame
+
+    timestamps = [
+        int(pd.Timestamp("2025-01-02T15:00:00Z").timestamp()),
+        int(pd.Timestamp("2025-01-03T15:00:00Z").timestamp()),
+    ]
+    split_timestamp = int(pd.Timestamp("2025-01-03T15:00:00Z").timestamp())
+    payload = {
+        "meta": {"exchangeTimezoneName": "America/New_York"},
+        "timestamp": timestamps,
+        "indicators": {
+            "quote": [{
+                "open": [100.0, 50.0], "high": [101.0, 51.0],
+                "low": [99.0, 49.0], "close": [100.0, 50.0],
+                "volume": [1000.0, 2000.0],
+            }],
+            "adjclose": [{"adjclose": [100.0, 50.0]}],
+        },
+        "events": {
+            "splits": {
+                "2025-01-03": {
+                    "date": split_timestamp, "numerator": 2, "denominator": 1,
+                    "splitRatio": "2:1",
+                }
+            }
+        },
+    }
+    frame = _parse_yahoo_chart_frame(payload)
+    assert frame["volume"].tolist() == [2000.0, 2000.0]
+    assert frame.attrs["split_adjustments_applied"] == 1
+    assert frame.attrs["volume_basis"] == "split_adjusted_to_latest_shares"
