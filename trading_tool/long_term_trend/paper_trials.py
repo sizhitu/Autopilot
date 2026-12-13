@@ -142,9 +142,19 @@ def summarize_trials(trials: pd.DataFrame) -> dict:
         center = (rate + z*z/(2*n)) / denom
         margin = z * ((rate*(1-rate)/n + z*z/(4*n*n)) ** 0.5) / denom
         low, high = max(0.0, center-margin), min(1.0, center+margin)
+    resolved_rows = trials.loc[trials["status"] != "OPEN"].copy()
+    r_values = None
+    if n and {"entry_price", "exit_price", "risk_per_share"}.issubset(resolved_rows.columns):
+        risk = pd.to_numeric(resolved_rows["risk_per_share"], errors="coerce")
+        pnl = pd.to_numeric(resolved_rows["exit_price"], errors="coerce") - pd.to_numeric(resolved_rows["entry_price"], errors="coerce")
+        valid = risk > 0
+        r_values = pnl[valid] / risk[valid]
     return {
         "resolved": n, "success": success, "failed": failed, "open": opened,
         "success_rate": rate, "wilson_95_low": low, "wilson_95_high": high,
+        "gross_mean_R": float(r_values.mean()) if r_values is not None and len(r_values) else None,
+        "gross_median_R": float(r_values.median()) if r_values is not None and len(r_values) else None,
+        "gross_total_R": float(r_values.sum()) if r_values is not None and len(r_values) else None,
         "median_bars_held": (
             float(trials.loc[trials["status"] != "OPEN", "bars_held"].median())
             if n and "bars_held" in trials.columns else None
