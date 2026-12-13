@@ -382,3 +382,13 @@ def test_asof_feature_ablation_ignores_all_future_stock_and_benchmark_bars():
     ], ignore_index=True)
     extended = compute_asof_features(future_stock, future_benchmark, as_of)
     assert extended == baseline
+
+
+
+def test_asof_feature_ablation_rejects_missing_exact_stock_signal_bar():
+    from research.long_term_trend_v3.feature_ablation import compute_asof_features
+
+    stock = bars(np.linspace(20, 60, 70))
+    benchmark = bars(np.linspace(100, 130, 70))
+    with pytest.raises(ValueError, match="exact signal_date"):
+        compute_asof_features(stock, benchmark, "2022-12-30")
