@@ -217,7 +217,7 @@ def is_compatible_profile_history(candidate: pd.DataFrame, reference: pd.DataFra
         return False
     candidate_attrs = getattr(candidate, "attrs", {}) or {}
     reference_attrs = getattr(reference, "attrs", {}) or {}
-    overlap = min(20, len(reference))
+    overlap = len(reference)
     columns = ["open", "high", "low", "close", "volume"]
     profile_columns = ("profile_open", "profile_high", "profile_low", "profile_close")
     candidate_has_profile = all(column in candidate.columns for column in profile_columns)
