@@ -76,7 +76,7 @@ def test_episode_grouping_collapses_adjacent_eligible_states():
 def test_episode_gap_sensitivity_is_explicit():
     states = pd.DataFrame({
         "symbol": ["AAA"] * 4,
-        "as_of": pd.to_datetime(["2022-01-07", "2022-01-14", "2022-01-28", "2022-02-04"]),
+        "as_of": pd.to_datetime(["2022-01-07", "2022-01-14", "2022-01-21", "2022-01-28"]),
         "confirmed_phase": ["CONTINUING", "RANGE", "CONTINUING", "CONTINUING"],
     })
     base = trend_episodes(states, reentry_gap_weeks=0)
