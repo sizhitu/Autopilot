@@ -1723,7 +1723,6 @@ async def _get_quote_unlocked(req: QuoteRequest, request: Request = None,
             pass
 
     # 筹码峰直接复用主行情 DataFrame，不再单独请求500日历史。
-    profile_df = df
     # 实时成功时，把每日 K 线写入缓存层（供回测 / 指标分析 / 容错）
     if source == "live" and not stale and df is not None and (len(df) >= 180 or _quote_df_has_complete_ipo_history(df, req.symbol)):
         try:
