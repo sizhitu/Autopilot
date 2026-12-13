@@ -41,3 +41,10 @@ The 112-name current-listed sample is exploratory and survivorship/selection bia
 
 ## Acceptance gate
 V2 advances only if it improves net-of-cost forward outcome distributions and downside characteristics versus both v1 and the MA baseline across multiple chronological holdouts, with stable per-symbol/market-regime results. A higher hit rate alone is insufficient. No production integration until data bias, statistical uncertainty, execution costs and prospective paper validation are addressed.
+
+
+## Confirmation-effect measurement (v0.2 amendment)
+- Every forward outcome retains `raw_phase` and `confirmed_phase` from the same as-of weekly snapshot; `phase` remains a backward-compatible alias for `raw_phase`.
+- Raw-phase and confirmed-phase summaries use identical signal dates, next-week-open entries, exit dates, horizons and cost scenarios. Only the phase label differs. This tests whether confirmation improves state classification; it is not a portfolio backtest and does not claim that entries were independently executed by either label.
+- `confirmation_transition_diagnostics.csv` records each confirmed phase transition, the first observed raw transition into that phase, and elapsed weeks. `BROKEN` remains immediate under the frozen rule.
+- Do not interpret lower state churn or better conditional forward returns as proof of higher portfolio returns. A separate executable portfolio simulation is required to assess entry delay, exposure, turnover and drawdown.
