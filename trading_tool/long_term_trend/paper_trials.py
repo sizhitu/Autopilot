@@ -27,6 +27,7 @@ def simulate_paper_trials(monthly: pd.DataFrame, weekly: pd.DataFrame,
     for i in range(first, len(w)):
         bar = w.iloc[i]
         date = w.index[i]
+        had_active_at_bar_start = active is not None
         if active is not None:
             # Conservative OHLC convention: if both barriers are touched in one
             # weekly bar, count invalidation first (avoid optimistic sequencing).
@@ -47,7 +48,7 @@ def simulate_paper_trials(monthly: pd.DataFrame, weekly: pd.DataFrame,
                 active["bars_held"] += 1
                 active["max_favorable"] = max(active["max_favorable"], float(bar["high"]))
                 active["max_adverse"] = min(active["max_adverse"], float(bar["low"]))
-        if active is None:
+        if active is None and not had_active_at_bar_start:
             # Signal computed with bars through the prior close; execution uses
             # this week's open, so the signal bar cannot also be the entry bar.
             signal_end = i - 1
