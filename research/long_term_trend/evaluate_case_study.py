@@ -45,8 +45,24 @@ def main():
         cfg = TrendConfig()
         latest = analyze(monthly, weekly, config=cfg)
         hold = buy_hold_summary(weekly)
+        # Compute each as-of weekly trend snapshot once, then reuse it for all
+        # three trial modes. This is a performance-only optimization: the
+        # simulator still uses the identical prior-week information set.
+        signal_cache = {}
+        first = max(cfg.min_weekly_bars, cfg.atr_period + 2)
+        for signal_end in range(first, len(weekly)):
+            cutoff = pd.to_datetime(weekly.iloc[signal_end]["date"])
+            monthly_slice = monthly.loc[pd.to_datetime(monthly["date"]) <= cutoff]
+            if len(monthly_slice) >= cfg.min_monthly_bars:
+                weekly_slice = weekly.iloc[:signal_end + 1]
+                signal_cache[signal_end] = analyze(
+                    monthly_slice, weekly_slice, config=cfg
+                )
         for mode in ("ma_baseline", "structure_only", "full"):
-            trials = simulate_paper_trials(monthly, weekly, config=cfg, mode=mode)
+            trials = simulate_paper_trials(
+                monthly, weekly, config=cfg, mode=mode,
+                signal_cache=signal_cache,
+            )
             summary = summarize_trials(trials)
             rows.append({
                 "symbol": symbol, "sector": sector, "group": group, "mode": mode,
