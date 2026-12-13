@@ -19,7 +19,7 @@ PYTHONPATH=. python research/long_term_trend/evaluate_case_study.py
 
 Outputs:
 - `research_data/long_term_trend_case_study/manifest.json`: provider and per-symbol coverage.
-- `research_results/long_term_trend_case_study/symbol_summary.csv`: latest signal and trial summary.
+- `research_results/long_term_trend_case_study/strategy_comparison.csv`: MA baseline, structure-only and full-engine trial summaries.
 - `research_results/long_term_trend_case_study/paper_trials.csv`: individual virtual-trial events.
 - `research_results/long_term_trend_case_study/report.json`: scope and limitations.
 
