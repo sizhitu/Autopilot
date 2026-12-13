@@ -1381,7 +1381,7 @@ class DataFetcher:
                                     "dt": "9", "page": "-1", "rank": "FSRQ",
                                     "sort": "desc", "gs": "", "ftype": "", "year": str(year),
                                 },
-                                timeout=5,
+                                timeout=3,
                                 headers={"User-Agent": _rotate_ua(), "Referer": "https://fund.eastmoney.com/"},
                             )
                             if response.status_code != 200:
@@ -1456,7 +1456,7 @@ class DataFetcher:
                         "source": "WEB",
                         "client": "WEB",
                     },
-                    timeout=5,
+                    timeout=3,
                     headers={"User-Agent": _rotate_ua(), "Referer": "https://data.eastmoney.com/"},
                 )
                 if response.status_code != 200:
