@@ -45,10 +45,11 @@ def fetch_yahoo_adjusted(fetcher: DataFetcher, symbol: str, days: int) -> pd.Dat
                 last_error = str(payload.get("chart", {}).get("error") or "empty Yahoo result")
                 continue
             frame = _parse_yahoo_chart_frame(results[0])
-            if frame is not None and len(frame):
+            if frame is not None and len(frame) >= 500:
                 frame.attrs["source"] = "Yahoo Finance v8 adjusted OHLCV"
                 return frame.tail(days).reset_index(drop=True)
-            last_error = "Yahoo returned no parsed bars"
+            returned_rows = 0 if frame is None else len(frame)
+            last_error = f"Yahoo returned only {returned_rows} bars; minimum 500 required"
         except Exception as exc:
             last_error = str(exc)
     raise RuntimeError(f"Yahoo adjusted OHLCV unavailable: {last_error}")
