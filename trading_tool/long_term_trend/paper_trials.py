@@ -46,7 +46,8 @@ def _close_trial(active: dict, bar: pd.Series, date, reason: str) -> dict:
 def simulate_paper_trials(monthly: pd.DataFrame, weekly: pd.DataFrame,
                           config: Optional[TrendConfig] = None,
                           reward_risk: float = 2.0,
-                          mode: str = "full") -> pd.DataFrame:
+                          mode: str = "full",
+                          signal_cache: Optional[dict[int, object]] = None) -> pd.DataFrame:
     if reward_risk <= 0:
         raise ValueError("reward_risk must be positive")
     if mode not in {"full", "structure_only", "ma_baseline"}:
@@ -95,7 +96,11 @@ def simulate_paper_trials(monthly: pd.DataFrame, weekly: pd.DataFrame,
             m_slice = m.loc[m.index <= cutoff]
             if len(m_slice) >= cfg.min_monthly_bars:
                 w_slice = w.iloc[:signal_end + 1]
-                signal = analyze(m_slice, w_slice, config=cfg)
+                signal = (
+                    signal_cache.get(signal_end)
+                    if signal_cache is not None and signal_end in signal_cache
+                    else analyze(m_slice, w_slice, config=cfg)
+                )
                 candidate = _is_candidate(mode, signal, m_slice, w_slice)
 
         # Re-arm only after the candidate regime has actually switched off.
