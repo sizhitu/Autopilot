@@ -173,7 +173,7 @@ def compare_top_bottom(frame: pd.DataFrame) -> pd.DataFrame:
     # because a hard-coded Q5 does not exist.
     top_bin_by_feature = {}
     for feature_name, feature_rows in frame.groupby("feature", dropna=False):
-        labels = feature_rows["feature_bin"].astype(str).str.extract(r"^Q(\\d+)$")[0]
+        labels = feature_rows["feature_bin"].astype(str).str.extract(r"^Q(\d+)$")[0]
         numbers = pd.to_numeric(labels, errors="coerce").dropna()
         if not numbers.empty:
             top_bin_by_feature[feature_name] = f"Q{int(numbers.max())}"
