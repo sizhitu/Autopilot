@@ -95,6 +95,7 @@ import analysis_store
 import ratelimit
 import reports
 import volume_convergence
+import volume_profile
 
 def _log_api_stage(component: str, stage: str, started: float, outcome: str = "ok", rows: int = None, trace_id: str = None):
     """Opt-in, privacy-safe stage timing; never logs symbols, URLs, or user data."""
@@ -423,6 +424,10 @@ def _quote_payload_has_current_volume_convergence(payload: dict) -> bool:
     """Reject quote-cache entries created before weekly/monthly price-score schema existed."""
     try:
         vc = payload.get("volume_convergence")
+        chart = payload.get("chart") or {}
+        profile = chart.get("volume_profile") if isinstance(chart, dict) else None
+        if not isinstance(profile, dict) or not {"status", "bins", "value_areas", "current_price"}.issubset(profile):
+            return False
         if not isinstance(vc, dict):
             return False
         required = (
@@ -580,6 +585,7 @@ def df_to_chart_json(df: pd.DataFrame, result, show_last=None) -> dict:
         "stop_loss": round(float(result.stop_loss), 2) if result and result.stop_loss else None,
         "swing_high": round(float(result.chart_data.get("swing_high", 0)), 2) if result else None,
         "swing_low": round(float(result.chart_data.get("swing_low", 0)), 2) if result else None,
+        "volume_profile": volume_profile.compute_volume_profile(recent),
     }
 
 
