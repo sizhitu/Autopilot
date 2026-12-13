@@ -955,6 +955,11 @@ class DataFetcher:
         if not recs:
             raise ValueError("Stooq 无有效数据行")
         df = pd.DataFrame(recs).sort_values('date').reset_index(drop=True)
+        df.attrs.update({
+            "price_basis": "raw",
+            "volume_basis": "provider_reported_raw_shares",
+            "data_source": "stooq",
+        })
         if len(df) > days:
             df = df.tail(days).reset_index(drop=True)
         return df
