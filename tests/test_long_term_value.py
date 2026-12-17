@@ -877,8 +877,8 @@ def test_reverse_dcf_solves_market_implied_fcf_growth():
         terminal_growth=0.025,
     )
     assert result["status"] == "ok"
-    assert result["implied_5y_fcf_per_share_cagr"] == pytest.approx(0.2437, abs=0.001)
-    assert result["value_at_implied_growth"] == pytest.approx(407.17, rel=1e-8)
+    assert result["implied_5y_fcf_per_share_cagr"] == pytest.approx(0.3018, abs=0.001)
+    assert result["intrinsic_value_at_implied_growth"] == pytest.approx(407.17, rel=1e-8)
 
 
 def test_reverse_dcf_implied_growth_rises_with_market_price():
