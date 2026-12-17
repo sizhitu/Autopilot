@@ -334,6 +334,59 @@ def risk_adjusted_annual_return(current_price: float, scenarios: Sequence[Mappin
     }
 
 
+def validate_forecast_quality(records: Sequence[AnnualFinancial],
+                               forecast: Mapping[str, Any]) -> dict[str, Any]:
+    """Add conservative, explainable checks around the five-year FCF/share estimate."""
+    ordered = sorted(records, key=lambda row: row.fiscal_year)
+    value = _finite_number(forecast.get("value"))
+    if value is None:
+        return {"status": "unavailable", "label": "暂不可解读",
+                "interpretation": forecast.get("reason") or "预测数据不足，暂不作增长判断",
+                "checks": []}
+
+    latest_year = ordered[-1].fiscal_year if ordered else None
+    by_year = {row.fiscal_year: row for row in ordered}
+    required_years = list(range(latest_year - 5, latest_year + 1)) if latest_year else []
+    missing_years = [year for year in required_years if year not in by_year]
+    proxy_years = [row.fiscal_year for row in ordered
+                   if row.share_count_basis == "diluted_eps_derived_proxy"]
+    incomplete_years = [row.fiscal_year for row in ordered
+                        if row.fiscal_year in required_years and
+                        any(getattr(row, field) is None
+                            for field in ("cfo", "capex", "diluted_shares", "revenue"))]
+
+    checks: list[str] = []
+    cautions: list[str] = []
+    if missing_years:
+        cautions.append("五年预测窗口存在缺失财年")
+        checks.append("缺失财年：" + ", ".join(map(str, missing_years)))
+    if incomplete_years:
+        cautions.append("部分年度财务字段不完整")
+        checks.append("字段不完整：" + ", ".join(map(str, incomplete_years)))
+    if proxy_years:
+        relevant_proxy = [year for year in proxy_years if year in required_years]
+        if relevant_proxy:
+            cautions.append("每股数据使用估算股数，结果可能偏差")
+            checks.append("估算股数年份：" + ", ".join(map(str, relevant_proxy)))
+
+    trend = classify_fcf_trend(ordered)
+    if value > 0.15:
+        cautions.append("增长预测较高，需要确认收入增长和现金流利润率能否持续")
+    elif value < 0:
+        cautions.append("预测每股自由现金流收缩，不代表股价必然下跌")
+        if trend.get("status") == "positive_improving":
+            cautions.append("预测与最近两年现金流改善方向不同，建议复核长期假设")
+    if not cautions:
+        return {"status": "passed", "label": "基础校验通过",
+                "interpretation": ("模型按历史收入增长、自由现金流利润率和股数变化推算；"
+                                   "表示现金流增长情景，不是股票收益率或公司承诺。"),
+                "checks": ["预测窗口与关键财务字段完整", "未发现估算股数"]}
+    return {"status": "caution", "label": "需结合数据谨慎解读",
+            "interpretation": "；".join(dict.fromkeys(cautions)) +
+                "。该数值是基于历史数据的情景推算，不是公司指引，也不代表股价回报。",
+            "checks": checks}
+
+
 def build_long_term_metrics(records: Sequence[AnnualFinancial], *,
                             annual_fcf_growth: float | None = None,
                             annual_share_dilution: float = 0.0,
@@ -385,6 +438,7 @@ def build_long_term_metrics(records: Sequence[AnnualFinancial], *,
         "fcf_trend": classify_fcf_trend(ordered),
         "historical_5y_fcf_per_share_cagr": historical,
         "forecast_5y_fcf_per_share_cagr": forecast,
+        "forecast_validation": validate_forecast_quality(ordered, forecast),
         "risk_adjusted_5y_annual_return": risk,
         "history_years_available": len(ordered),
         "data_quality": data_quality,
