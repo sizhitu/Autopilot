@@ -32,20 +32,19 @@ def _write_json(path:Path,payload:Any)->None:
 
 def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str,
              start_year:int,end_year:int,staging_root:Path)->dict[str,Any]:
-    accepted=[]; rejected=[]; quality_counts={"pass":0,"warning":0,"rejected":0}
+    accepted=[]; rejected=[]; staging_entries=[]
+    quality_counts={"pass":0,"warning":0,"rejected":0}
     for rec in records:
         check=validate_annual_record(rec,ticker,start_year,end_year)
         quality_counts[check["quality"]]+=1
+        entry={"record":rec.to_dict(),"validation":check}
+        staging_entries.append(entry)
         if check["status"] == "rejected":
-            rejected.append({"record":rec.to_dict(),"validation":check})
+            rejected.append(entry)
         else:
             accepted.append((rec,check))
     safe=ticker.replace(".","_")
     stamp=fetched_at.replace("-","").replace(":","").replace("+","_").replace(".","_")
-    staging_entries=[]
-    for rec in records:
-        check=validate_annual_record(rec,ticker,start_year,end_year)
-        staging_entries.append({"record":rec.to_dict(),"validation":check})
     write_staging_snapshot(staging_root/safe/f"{stamp}.json",ticker,fetched_at,staging_entries)
     if rejected:
         _write_json(root/"quarantine"/f"{date.today().isoformat()}_{safe}.json",{
