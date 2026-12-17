@@ -1,6 +1,8 @@
 """Free A-share annual financial provider using AKShare/Sina public statements."""
 from __future__ import annotations
 from datetime import date
+import json
+from pathlib import Path
 import inspect
 import time
 from typing import Any, Mapping, Sequence
@@ -106,6 +108,25 @@ def validate_annual_record(record: AnnualFinancial, expected_ticker: str,
         "errors": errors,
         "warnings": warnings,
     }
+
+
+def write_staging_snapshot(path: str | Path, ticker: str, fetched_at: str,
+                           entries: Sequence[Mapping[str, Any]]) -> None:
+    """Persist normalized pre-archive rows and quality decisions outside the cold store."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "ticker": ticker,
+        "fetched_at_utc": fetched_at,
+        "stage": "normalized_before_archive",
+        "records": list(entries),
+    }
+    temporary = target.with_suffix(target.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, default=str),
+        encoding="utf-8",
+    )
+    temporary.replace(target)
 
 class AKShareProvider:
     """AKShare/Sina provider. No API token is required."""
