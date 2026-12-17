@@ -234,7 +234,12 @@ def test_metrics_do_not_auto_invent_forecast_or_risk_estimate():
 
 
 def test_metrics_flag_proxy_share_count_quality():
-    row = AnnualFinancial(ticker="TEST", fiscal_year=2025, cfo=100, capex=10,\n                          diluted_shares=10, currency="USD", amount_unit="USD",\n                          share_count_basis="diluted_eps_derived_proxy",\n                          source="fixture", revenue=100)
+    row = AnnualFinancial(
+        ticker="TEST", fiscal_year=2025, cfo=100, capex=10,
+        diluted_shares=10, currency="USD", amount_unit="USD",
+        share_count_basis="diluted_eps_derived_proxy",
+        source="fixture", revenue=100,
+    )
     assert build_long_term_metrics([row])["data_quality"] == "proxy_share_count"
 
 
