@@ -3,6 +3,7 @@ from datetime import date
 from scripts.validate_financial_pit import (
     first_fully_disclosed_record,
     next_session_close,
+    build_daily_pit_valuation_series,
     restore_split_adjusted_close,
 )
 
@@ -93,3 +94,30 @@ def test_yahoo_utc_midnight_timestamp_does_not_shift_session_to_previous_day():
     from datetime import datetime, timezone
     timestamp = int(datetime(2025, 2, 3, tzinfo=timezone.utc).timestamp())
     assert datetime.fromtimestamp(timestamp, timezone.utc).date().isoformat() == "2025-02-03"
+
+
+def test_daily_pit_series_uses_latest_public_facts_and_rolls_shares_through_splits():
+    from trading_tool.long_term_value import AnnualFinancial
+
+    record = AnnualFinancial(
+        ticker="ETN", fiscal_year=2024, cfo=100, capex=20,
+        diluted_shares=10, currency="USD", amount_unit="USD",
+        share_count_basis="reported_diluted_weighted_average",
+        source="SEC fixture",
+        sec_fact_history={
+            "cfo": [{"filed": "2025-02-05", "accn": "1", "val": 100, "tag": "cfo", "unit": "USD"}],
+            "capex": [{"filed": "2025-02-05", "accn": "1", "val": 20, "tag": "capex", "unit": "USD"}],
+            "diluted_shares": [{"filed": "2025-02-05", "accn": "1", "val": 10, "tag": "shares", "unit": "shares"}],
+        },
+    )
+    prices = [
+        {"date": "2025-02-06", "close_as_traded_estimate": 100},
+        {"date": "2025-02-07", "close_as_traded_estimate": 40},
+    ]
+    splits = [{"date": "2025-02-07", "ratio": 3.0, "timestamp": 1}]
+    series = build_daily_pit_valuation_series([record], prices, splits)
+    assert len(series) == 2
+    assert series[0]["p_fcf_proxy"] == 12.5
+    assert series[0]["diluted_shares_in_session_units"] == 10
+    assert series[1]["diluted_shares_in_session_units"] == 30
+    assert series[1]["p_fcf_proxy"] == 15.0

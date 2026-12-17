@@ -157,6 +157,76 @@ def next_session_close(price_rows: list[dict[str, Any]], cutoff: date,
     return None
 
 
+def _percentile(values: list[float], probability: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    position = (len(ordered) - 1) * probability
+    lower = int(math.floor(position))
+    upper = int(math.ceil(position))
+    if lower == upper:
+        return ordered[lower]
+    weight = position - lower
+    return ordered[lower] * (1 - weight) + ordered[upper] * weight
+
+
+def build_daily_pit_valuation_series(
+    records: list[AnnualFinancial],
+    price_rows: list[dict[str, Any]],
+    splits: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Mark daily prices against the latest fully public annual FCF/share.
+
+    SEC facts are selected only through the calendar day before each price
+    session. Share counts are rolled forward through splits after the filing
+    date so the share unit matches the as-traded close on each session.
+    """
+    series = []
+    for price in price_rows:
+        price_date = date.fromisoformat(price["date"])
+        cutoff = date.fromordinal(price_date.toordinal() - 1)
+        candidates = []
+        for record in records:
+            selected = select_sec_financial_records_as_of([record], cutoff)
+            if not selected:
+                continue
+            row = selected[0]
+            if any(getattr(row, field) is None for field in REQUIRED_FACTS):
+                continue
+            if row.fcf is None or row.diluted_shares is None or row.diluted_shares <= 0:
+                continue
+            candidates.append(row)
+        if not candidates:
+            continue
+        row = max(candidates, key=lambda item: item.fiscal_year)
+        if row.fcf <= 0:
+            continue
+        filed_date = date.fromisoformat(row.announcement_date)
+        split_factor = math.prod(
+            float(event["ratio"])
+            for event in splits
+            if filed_date < date.fromisoformat(event["date"]) <= price_date
+        )
+        shares_at_session = row.diluted_shares * split_factor
+        fcf_per_share = row.fcf / shares_at_session
+        close = float(price["close_as_traded_estimate"])
+        if fcf_per_share <= 0 or close <= 0:
+            continue
+        series.append({
+            "date": price["date"],
+            "latest_public_fiscal_year": row.fiscal_year,
+            "financial_filed_through": row.announcement_date,
+            "price_close_as_traded_estimate": close,
+            "fcf": row.fcf,
+            "diluted_shares_at_filing": row.diluted_shares,
+            "split_factor_since_filing": split_factor,
+            "diluted_shares_in_session_units": shares_at_session,
+            "fcf_per_share_in_session_units": fcf_per_share,
+            "p_fcf_proxy": close / fcf_per_share,
+        })
+    return series
+
+
 def build_symbol_report(symbol: str, archive_path: Path,
                         price_rows: list[dict[str, Any]],
                         splits: list[dict[str, Any]]) -> dict[str, Any]:
@@ -206,7 +276,9 @@ def build_symbol_report(symbol: str, archive_path: Path,
                 for field in REQUIRED_FACTS
             },
         })
+    daily_series = build_daily_pit_valuation_series(records, price_rows, splits)
     values = [item["p_fcf_proxy"] for item in observations]
+    daily_values = [item["p_fcf_proxy"] for item in daily_series]
     return {
         "ticker": symbol,
         "price_provider": "Yahoo Finance chart v8 (unofficial)",
@@ -215,6 +287,20 @@ def build_symbol_report(symbol: str, archive_path: Path,
         "valuation_metric": "P/FCF proxy = historical close / annual FCF per diluted weighted-average share",
         "observations": observations,
         "skipped_years": skipped,
+        "daily_pit_valuation": {
+            "method": "daily close / latest fully disclosed annual FCF per share; SEC facts known through prior calendar day; split-adjusted share count",
+            "observations": daily_series,
+            "summary": {
+                "count": len(daily_values),
+                "p10": _percentile(daily_values, 0.10),
+                "p25": _percentile(daily_values, 0.25),
+                "median": _percentile(daily_values, 0.50),
+                "p75": _percentile(daily_values, 0.75),
+                "p90": _percentile(daily_values, 0.90),
+                "min": min(daily_values) if daily_values else None,
+                "max": max(daily_values) if daily_values else None,
+            },
+        },
         "summary": {
             "count": len(values),
             "median_p_fcf": median(values) if values else None,
