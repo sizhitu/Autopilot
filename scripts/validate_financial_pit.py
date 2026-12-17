@@ -84,7 +84,7 @@ def fetch_yahoo_daily(symbol: str, session: requests.Session | None = None) -> t
         try:
             response = client.get(
                 YAHOO_URL.format(symbol),
-                params={"range": "max", "interval": "1d", "events": "splits"},
+                params={"range": "10y", "interval": "1d", "events": "splits"},
                 headers=HEADERS,
                 timeout=30,
             )
@@ -130,8 +130,11 @@ def fetch_yahoo_daily(symbol: str, session: requests.Session | None = None) -> t
                     "close_as_traded_estimate": close_as_traded,
                 })
             rows.sort(key=lambda item: item["date"])
-            if not rows:
-                raise RuntimeError("Yahoo returned no usable daily closes")
+            if len(rows) < 1500:
+                raise RuntimeError(
+                    f"Yahoo returned only {len(rows)} daily rows for a 10-year request; "
+                    "refusing to treat sparse data as daily history"
+                )
             return rows, splits
         except Exception as exc:
             last_error = exc
@@ -217,6 +220,13 @@ def build_symbol_report(symbol: str, archive_path: Path,
             "median_p_fcf": median(values) if values else None,
             "min_p_fcf": min(values) if values else None,
             "max_p_fcf": max(values) if values else None,
+        },
+        "price_data_coverage": {
+            "daily_rows": len(price_rows),
+            "first_session": price_rows[0]["date"] if price_rows else None,
+            "last_session": price_rows[-1]["date"] if price_rows else None,
+            "weekend_rows": sum(date.fromisoformat(row["date"]).weekday() >= 5
+                                for row in price_rows),
         },
         "split_events": splits,
         "limitations": [
