@@ -166,6 +166,36 @@ def test_forward_backtest_fails_closed_when_trailing_history_is_insufficient():
     assert report["summary_by_horizon_and_valuation_bucket"]["1y"]["低估值（≤历史P25）"]["count"] == 0
 
 
+
+def test_robustness_checks_include_annual_sampling_and_alternate_lookback():
+    from scripts.validate_financial_pit import build_robustness_checks
+
+    prices, valuations = [], []
+    for i in range(1600):
+        day = f"2020-{(i // 28) % 12 + 1:02d}-{(i % 28) + 1:02d}"
+        prices.append({"date": day, "adjusted_close_total_return": 100.0 + i * 0.1})
+        valuations.append({"date": day, "p_fcf_proxy": 20.0 + (i % 400) / 100.0})
+
+    report = build_robustness_checks(valuations, prices)
+    variants = report["variants"]
+    assert set(variants) == {
+        "baseline_quarterly_3y_lookback",
+        "semiannual_3y_lookback",
+        "annual_non_overlapping_3y_lookback",
+        "quarterly_2y_lookback",
+    }
+    annual = variants["annual_non_overlapping_3y_lookback"]
+    assert annual["sampling"]["step_trading_days"] == 252
+    assert annual["overlapping_samples"] is True
+    assert variants["quarterly_2y_lookback"]["sampling"]["lookback_trading_days"] == 504
+    for variant in variants.values():
+        for buckets in variant["summary_by_horizon_and_valuation_bucket"].values():
+            for metrics in buckets.values():
+                assert metrics["sample_quality"] in {
+                    "insufficient", "small", "limited", "more_usable"
+                }
+
+
 def test_daily_pit_keeps_selected_fiscal_year_sec_provenance_attached():
     from trading_tool.long_term_value import AnnualFinancial
 
