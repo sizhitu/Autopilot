@@ -294,3 +294,38 @@ def test_risk_adjusted_fcf_return_refuses_negative_current_fcf():
     from trading_tool.long_term_value import risk_adjusted_return_from_fcf
     result = risk_adjusted_return_from_fcf(100, -1, 2)
     assert result["status"] == "not_applicable"
+
+
+
+def test_tushare_provider_success_fetches_both_statements_and_parses_annual_record():
+    class Response:
+        def __init__(self, body): self.body = body
+        def raise_for_status(self): pass
+        def json(self): return self.body
+
+    class Session:
+        def __init__(self): self.calls = []
+        def post(self, url, **kwargs):
+            self.calls.append(kwargs["json"]["api_name"])
+            api = kwargs["json"]["api_name"]
+            if api == "cashflow":
+                return Response({"code": 0, "data": {
+                    "fields": ["end_date", "ann_date", "n_cashflow_act",
+                               "c_pay_acq_const_fiolta", "update_flag"],
+                    "items": [["20251231", "20260320", 1000, 200, "1"]],
+                }})
+            return Response({"code": 0, "data": {
+                "fields": ["end_date", "ann_date", "total_revenue",
+                           "n_income_attr_p", "diluted_eps", "update_flag"],
+                "items": [["20251231", "20260320", 2000, 500, 2.5, "1"]],
+            }})
+
+    session = Session()
+    rows = TuShareProvider("token", session=session).fetch_annual_financials(
+        "600519.SH", years=1, as_of=date(2026, 12, 1)
+    )
+    assert session.calls == ["cashflow", "income"]
+    assert len(rows) == 1
+    assert rows[0].fiscal_year == 2025
+    assert rows[0].fcf_per_share == pytest.approx(4)
+    assert rows[0].revenue == 2000
