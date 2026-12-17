@@ -549,3 +549,79 @@ def test_forecast_validation_does_not_flag_small_proxy_share_changes():
     ]
     result = validate_forecast_quality(records, {"value": 0.10})
     assert not any("股数跳变" in item for item in result["checks"])
+
+
+def _forecast_window_with_margins(margins, bases=None):
+    rows = []
+    bases = bases or ["reported_diluted_weighted_average"] * 6
+    for index, year in enumerate(range(2020, 2026)):
+        revenue = 1000 * (1.08 ** index)
+        fcf = revenue * margins[index]
+        rows.append(AnnualFinancial(
+            ticker="TEST", fiscal_year=year, cfo=fcf + 100,
+            capex=100, diluted_shares=100 * (1.01 ** index),
+            currency="USD", amount_unit="USD", share_count_basis=bases[index],
+            source="fixture", revenue=revenue,
+        ))
+    return rows
+
+
+def test_history_forecast_refuses_missing_intermediate_fiscal_year():
+    rows = _forecast_window_with_margins([0.15] * 6)
+    rows = [row for row in rows if row.fiscal_year != 2022]
+    result = forecast_fcf_per_share_from_history(rows)
+    assert result["value"] is None
+    assert result["status"] == "missing_data"
+    assert "2022" in result["reason"]
+
+
+@pytest.mark.parametrize("field", ["cfo", "capex", "diluted_shares", "revenue"])
+def test_history_forecast_refuses_incomplete_required_annual_fields(field):
+    rows = _forecast_window_with_margins([0.15] * 6)
+    row = rows[2]
+    rows[2] = AnnualFinancial(
+        **{**row.__dict__, field: None}
+    )
+    result = forecast_fcf_per_share_from_history(rows)
+    assert result["value"] is None
+    assert result["status"] == "missing_data"
+    assert "2022" in result["reason"]
+
+
+def test_history_forecast_refuses_share_count_basis_change():
+    rows = _forecast_window_with_margins(
+        [0.15] * 6,
+        ["reported_diluted_weighted_average"] * 5 + ["diluted_eps_derived_proxy"],
+    )
+    result = forecast_fcf_per_share_from_history(rows)
+    assert result["value"] is None
+    assert result["status"] == "caution"
+    assert "股数口径发生变化" in result["reason"]
+
+
+def test_forecast_validation_flags_fcf_margin_instability():
+    from trading_tool.long_term_value import validate_forecast_quality
+
+    rows = _forecast_window_with_margins([0.30, 0.28, 0.25, 0.08, 0.05, 0.03])
+    result = validate_forecast_quality(
+        rows, {"value": 0.08, "status": "model_based"}
+    )
+    assert result["status"] == "caution"
+    assert any("FCF/收入范围" in item or "FCF/收入区间" in item
+               for item in result["checks"])
+    assert any("最近三年 FCF 利润率" in item
+               for item in result["interpretation"].split("；"))
+
+
+def test_forecast_validation_flags_share_count_methodology_change():
+    from trading_tool.long_term_value import validate_forecast_quality
+
+    rows = _forecast_window_with_margins(
+        [0.15] * 6,
+        ["reported_diluted_weighted_average"] * 5 + ["diluted_eps_derived_proxy"],
+    )
+    result = validate_forecast_quality(
+        rows, {"value": 0.08, "status": "model_based"}
+    )
+    assert result["status"] == "caution"
+    assert any("股数来源变化" in item for item in result["checks"])
