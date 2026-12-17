@@ -1,6 +1,6 @@
 import pytest
 from datetime import date
-from trading_tool.financial_cold_storage import AKShareProvider, _report_year, _unit_multiplier
+from trading_tool.financial_cold_storage import AKShareProvider, _report_year, _unit_multiplier, format_ingest_warnings
 
 class FakeAK:
     def stock_financial_report_sina(self, stock, symbol):
@@ -239,3 +239,9 @@ def test_archive_clean_handles_multi_value_array_like_recursively(monkeypatch):
         {"filed": "2025-02-20", "val": 100},
         {"filed": "2026-02-20", "val": 120},
     ]
+
+
+def test_ingest_warnings_keep_parquet_string_schema():
+    assert format_ingest_warnings(["proxy_share_count", "missing_revenue"]) == "proxy_share_count; missing_revenue"
+    assert format_ingest_warnings("proxy_share_count") == "proxy_share_count"
+    assert format_ingest_warnings(None) == ""
