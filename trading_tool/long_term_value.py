@@ -367,6 +367,7 @@ def parse_sec_companyfacts(ticker: str, payload: Mapping[str, Any],
     cfo = _annual_sec_fact(payload, CFO_TAGS, start_year, end_year)
     capex = _annual_sec_fact(payload, CAPEX_TAGS, start_year, end_year)
     shares = _annual_sec_fact(payload, DILUTED_SHARES_TAGS, start_year, end_year)
+    revenue = _annual_sec_fact(payload, REVENUE_TAGS, start_year, end_year)
     rows = []
     for year in range(start_year, end_year + 1):
         a, b, c, d = cfo.get(year), capex.get(year), shares.get(year), revenue.get(year)
