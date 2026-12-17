@@ -1541,21 +1541,20 @@ body.landing-locked #freeBanner { display: none !important; }
       </div>
       <div id="ltvLoading" style="color:var(--text-dim);font-size:12px;padding:6px 0;">正在读取财务数据…</div>
       <div id="ltvBody" style="display:none;">
-        <div class="signal-grid" style="margin-top:2px;">
-          <div style="padding:8px 7px;">
-            <span>未来5年每股 FCF CAGR</span>
-            <b id="ltvForecastValue" class="ltv-metric-value ltv-neutral" style="font-size:22px;">-</b>
-          </div>
-          <div style="padding:8px 7px;">
-            <span>风险调整后年化回报</span>
-            <b id="ltvRiskValue" class="ltv-metric-value ltv-neutral" style="font-size:22px;">-</b>
-          </div>
-        </div>
-        <div style="margin-top:6px;font-size:11px;color:var(--text-dim);">
+        <div id="ltvHistoryHint" style="margin-top:4px;font-size:11px;color:var(--text-dim);"></div>
+        <div style="margin-top:5px;font-size:11px;color:var(--text-dim);">
           <span id="ltvFcfTrend">近两年现金流：-</span>
         </div>
-        <div id="ltvForecastHint" style="margin-top:5px;font-size:11px;line-height:1.5;color:var(--text-dim);"></div>
-        <div id="ltvHistoryHint" style="margin-top:4px;font-size:11px;color:var(--text-dim);"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px;padding:7px 0 2px;">
+          <span style="font-size:12px;">未来5年每股 FCF CAGR</span>
+          <b id="ltvForecastValue" class="ltv-metric-value ltv-neutral" style="font-size:22px;">-</b>
+        </div>
+        <div id="ltvForecastHint" style="font-size:11px;line-height:1.5;color:var(--text-dim);"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px;padding:7px 0 2px;">
+          <span style="font-size:12px;">风险调整后年化回报</span>
+          <b id="ltvRiskValue" class="ltv-metric-value ltv-neutral" style="font-size:22px;">-</b>
+        </div>
+        <div id="ltvRiskHint" style="font-size:11px;line-height:1.5;color:var(--text-dim);"></div>
         <details id="ltvRiskDetails" style="margin-top:7px;border-top:1px solid var(--border);padding-top:6px;">
           <summary style="cursor:pointer;color:var(--text-dim);font-size:11px;">估值情景</summary>
           <div id="ltvRiskBreakdown" style="margin-top:6px;font-size:11px;line-height:1.55;color:var(--text-dim);white-space:pre-line;"></div>
@@ -4341,6 +4340,23 @@ function loadLongTermValue(symbol, closePrice, isStale) {
           hasMissingData ? '（历史数据不完整，谨慎参考）' : '';
         forecastHint.textContent = '预测结果解读：' + interpretation + caveat;
         forecastHint.style.color = (hasProxyShares || hasMissingData || growth < 0)
+          ? 'var(--orange)' : 'var(--text-dim)';
+      }
+      const riskHint = document.getElementById('ltvRiskHint');
+      if (riskHint) {
+        const annualReturn = Number(risk.risk_adjusted_annual_return);
+        let interpretation = '暂无可靠回报评估，不代表零回报';
+        if (risk.status !== 'not_applicable' && risk.status !== 'missing_data' &&
+            risk.status !== 'not_configured' &&
+            risk.risk_adjusted_annual_return !== null && Number.isFinite(annualReturn)) {
+          if (annualReturn >= 0.12) interpretation = '回报潜力较高，重点核查估值与风险';
+          else if (annualReturn >= 0.08) interpretation = '回报预期较好，值得重点关注';
+          else if (annualReturn >= 0.05) interpretation = '回报预期一般，关注买入价格';
+          else if (annualReturn >= 0) interpretation = '回报空间有限，安全边际不足';
+          else interpretation = '风险收益不匹配，谨慎考虑';
+        }
+        riskHint.textContent = '投资回报解读：' + interpretation;
+        riskHint.style.color = Number.isFinite(annualReturn) && annualReturn < 0.05
           ? 'var(--orange)' : 'var(--text-dim)';
       }
       const riskDetails = document.getElementById('ltvRiskDetails');
