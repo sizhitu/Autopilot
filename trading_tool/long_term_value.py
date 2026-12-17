@@ -239,18 +239,56 @@ def forecast_fcf_per_share_from_history(records: Sequence[AnnualFinancial],
     if latest.fcf_per_share is None or latest.fcf_per_share <= 0:
         return {"value": None, "status": "not_applicable",
                 "reason": "最新年度每股 FCF 非正，不适合外推"}
-    revenue_growth = (latest.revenue / start.revenue) ** (1 / years) - 1
-    window = [by_year.get(year) for year in range(start_year + 1, latest.fiscal_year + 1)]
-    margins = [row.fcf / row.revenue for row in window
-               if row is not None and row.fcf is not None
-               and row.revenue is not None and row.revenue > 0]
-    if len(margins) < 3:
+    # A five-year endpoint CAGR must not silently bridge missing fiscal years
+    # or incomplete annual statements. Require all six observations (t-5 ... t).
+    required_years = list(range(start_year, latest.fiscal_year + 1))
+    missing_years = [year for year in required_years if year not in by_year]
+    if missing_years:
         return {"value": None, "status": "missing_data",
-                "reason": "五年窗口内至少需要三年有效 FCF/收入数据"}
+                "reason": "五年预测窗口缺少财年：" + ", ".join(map(str, missing_years))}
+    required_fields = ("revenue", "cfo", "capex", "diluted_shares")
+    incomplete = [
+        (year, field) for year in required_years
+        for field in required_fields if getattr(by_year[year], field) is None
+    ]
+    if incomplete:
+        details = "；".join(f"{year} 年缺少 {field}" for year, field in incomplete)
+        return {"value": None, "status": "missing_data",
+                "reason": "五年预测窗口关键字段不完整：" + details}
+    invalid_years = [
+        year for year in required_years
+        if by_year[year].revenue <= 0 or by_year[year].diluted_shares <= 0
+    ]
+    if invalid_years:
+        return {"value": None, "status": "not_applicable",
+                "reason": "以下年度收入或稀释股数非正：" + ", ".join(map(str, invalid_years))}
+    share_bases = {by_year[year].share_count_basis for year in required_years}
+    if None in share_bases or "" in share_bases or "unavailable" in share_bases:
+        return {"value": None, "status": "missing_data",
+                "reason": "五年预测窗口存在不可用的股数来源"}
+    if len(share_bases) > 1:
+        details = "、".join(sorted(str(item) for item in share_bases))
+        return {"value": None, "status": "caution",
+                "reason": f"五年预测窗口股数口径发生变化（{details}），无法确认年度可比性"}
+    revenue_growth = (latest.revenue / start.revenue) ** (1 / years) - 1
+    window = [by_year[year] for year in range(start_year + 1, latest.fiscal_year + 1)]
+    margins = [row.fcf / row.revenue for row in window]
+    if len(margins) != years:
+        return {"value": None, "status": "missing_data",
+                "reason": "五年窗口内 FCF/收入年度数据不完整"}
     fcf_margin = median(margins)
     if fcf_margin <= 0:
         return {"value": None, "status": "not_applicable",
                 "reason": "过去五年 FCF/收入中位数非正，无法建立正向现金流基准"}
+    margin_min, margin_max = min(margins), max(margins)
+    recent_three_margin = median(margins[-3:])
+    margin_warnings = []
+    if margin_min <= 0:
+        margin_warnings.append("五年窗口内存在非正 FCF 利润率")
+    if margin_max - margin_min >= 0.20:
+        margin_warnings.append("五年 FCF 利润率区间超过 20 个百分点")
+    if abs(recent_three_margin - fcf_margin) >= 0.10:
+        margin_warnings.append("最近三年 FCF 利润率中位数与五年中位数相差至少 10 个百分点")
     if (start.diluted_shares is None or latest.diluted_shares is None
             or start.diluted_shares <= 0 or latest.diluted_shares <= 0):
         return {"value": None, "status": "missing_data", "reason": "缺少稀释股数趋势"}
@@ -290,8 +328,12 @@ def forecast_fcf_per_share_from_history(records: Sequence[AnnualFinancial],
         "terminal_fcf_per_share": projected_fcf_per_share,
         "assumptions": {"revenue_cagr": revenue_growth,
                         "median_historical_fcf_margin": fcf_margin,
+                        "min_historical_fcf_margin": margin_min,
+                        "max_historical_fcf_margin": margin_max,
+                        "recent_3y_median_fcf_margin": recent_three_margin,
+                        "fcf_margin_warnings": margin_warnings,
                         "diluted_share_cagr": share_growth, "forecast_years": years},
-        "reason": "基于历史收入 CAGR、FCF/收入中位数和稀释股数 CAGR 的基准情景；不代表公司指引",
+        "reason": "基于完整年度收入、FCF 利润率和可比股数口径的基准情景；不代表公司指引",
     })
     return result
 
