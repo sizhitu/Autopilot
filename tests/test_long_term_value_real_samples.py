@@ -18,7 +18,7 @@ _FIXTURES = json.loads(_FIXTURE_PATH.read_text(encoding="utf-8"))["snapshots"]
         ("ISRG", "ok", 0.1674120525349283, "model_based", 0.0771237945236507, "verified_fields"),
         ("ASTS", "missing_data", None, "missing_data", None, "partial_history"),
         ("600519_SH", "ok", 0.033697160209424926, "model_based", 0.17108671269262676, "proxy_share_count"),
-        ("300750_SZ", "not_applicable", None, "model_based", 0.2383262358247955, "partial_history_proxy_share_count"),
+        ("300750_SZ", "not_applicable", None, "caution", None, "partial_history_proxy_share_count"),
         ("002415_SZ", "ok", 0.09254456215753115, "model_based", -0.058593970541046314, "proxy_share_count"),
     ],
 )
@@ -38,6 +38,8 @@ def test_real_cold_archive_samples_regression(
         assert historical["value"] == pytest.approx(history_value, abs=1e-8)
 
     assert forecast["status"] == forecast_status
+    if ticker == "300750_SZ":
+        assert "股数口径核实前不进行五年外推" in forecast["reason"]
     if forecast_value is None:
         assert forecast["value"] is None
     else:
