@@ -1534,7 +1534,7 @@ body.landing-locked #freeBanner { display: none !important; }
       <div class="card-title">长期现金流与回报
         <span class="help-q" onclick="event.stopPropagation();toggleHelp(this)" title="指标说明">?
           <span class="help-pop" onclick="event.stopPropagation()">
-            <div class="hp-row"><b>未来5年每股自由现金流复合年增长率</b><br>每股自由现金流的基准增长预测。</div>
+            <div class="hp-row"><b>未来5年每股自由现金流复合年增长率</b><br>按历史收入增长、自由现金流利润率和股数变化推算，不是公司承诺，也不是股票预期收益率；下方会提示数据质量和异常情况。</div>
             <div class="hp-row"><b>风险调整后回报</b><br>按当前估值和三种退出估值情景估算，已计入下行惩罚，不含股息。</div>
           </span>
         </span>
@@ -1554,6 +1554,7 @@ body.landing-locked #freeBanner { display: none !important; }
         <div style="margin-top:6px;font-size:11px;color:var(--text-dim);">
           <span id="ltvFcfTrend">近两年现金流：-</span>
         </div>
+        <div id="ltvForecastHint" style="margin-top:5px;font-size:11px;line-height:1.5;color:var(--text-dim);"></div>
         <div id="ltvHistoryHint" style="margin-top:4px;font-size:11px;color:var(--text-dim);"></div>
         <details id="ltvRiskDetails" style="margin-top:7px;border-top:1px solid var(--border);padding-top:6px;">
           <summary style="cursor:pointer;color:var(--text-dim);font-size:11px;">估值情景</summary>
@@ -4314,6 +4315,7 @@ function loadLongTermValue(symbol, closePrice, isStale) {
       const risk = metrics.risk_adjusted_5y_annual_return || {};
       const historical = metrics.historical_5y_fcf_per_share_cagr || {};
       const trend = metrics.fcf_trend || {};
+      const validation = metrics.forecast_validation || {};
       const forecastValueEl = document.getElementById('ltvForecastValue');
       const riskValueEl = document.getElementById('ltvRiskValue');
       forecastValueEl.textContent = _ltvMetricValue(forecast);
@@ -4321,6 +4323,12 @@ function loadLongTermValue(symbol, closePrice, isStale) {
       _setLtvMetricTone(forecastValueEl, forecast, 'value', 'ltv-growth-positive');
       _setLtvMetricTone(riskValueEl, risk, 'risk_adjusted_annual_return', 'ltv-return-positive');
       document.getElementById('ltvFcfTrend').textContent = '近两年现金流：' + (trend.label || '数据不足');
+      const forecastHint = document.getElementById('ltvForecastHint');
+      if (forecastHint) {
+        forecastHint.textContent = (validation.label || '预测解读') + '：' +
+          (validation.interpretation || forecast.reason || '基于历史数据推算，需结合经营情况判断。');
+        forecastHint.style.color = validation.status === 'caution' ? 'var(--orange)' : 'var(--text-dim)';
+      }
       const riskDetails = document.getElementById('ltvRiskDetails');
       const riskBreakdown = document.getElementById('ltvRiskBreakdown');
       if (riskDetails && riskBreakdown) {
