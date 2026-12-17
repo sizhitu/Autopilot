@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch, normalize and archive 10-year financials as versioned Parquet + JSON."""
+"""Fetch, normalize and archive long-history financials as versioned Parquet + JSON."""
 from __future__ import annotations
 import argparse, hashlib, json, os, sys
 from datetime import date, datetime, timezone
@@ -163,13 +163,20 @@ def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str,
 
 def main()->int:
     p=argparse.ArgumentParser()
-    p.add_argument("--out",default="data/financial"); p.add_argument("--years",type=int,default=10)
+    p.add_argument("--out",default="data/financial")
+    p.add_argument("--years",type=int,default=None,help="Legacy override applied to both US and CN providers")
+    p.add_argument("--us-years",type=int,default=20)
+    p.add_argument("--cn-years",type=int,default=10)
     p.add_argument("--symbols",choices=["all","us","cn"],default="all")
     p.add_argument("--staging-out",default=os.path.join(os.getenv("RUNNER_TEMP","/tmp"),"financial-staging"))
     args=p.parse_args()
-    if args.years<=0: p.error("--years must be positive")
+    us_years=args.years if args.years is not None else args.us_years
+    cn_years=args.years if args.years is not None else args.cn_years
+    if us_years<=0 or cn_years<=0: p.error("US and CN history years must be positive")
     root=Path(args.out); now=date.today(); fetched=datetime.now(timezone.utc).isoformat()
-    end_year=now.year-1; start_year=end_year-args.years+1
+    end_year=now.year-1
+    us_start_year=end_year-us_years+1
+    cn_start_year=end_year-cn_years+1
     staging_root=Path(args.staging_out)
     results=[]; errors=[]
     if args.symbols in {"all","us"}:
@@ -178,14 +185,20 @@ def main()->int:
         else:
             provider=SECProvider(ua)
             for ticker in SEC_COMPANIES:
-                try: results.append(_archive(root,ticker,provider.fetch_annual_financials(ticker,args.years,now),fetched,start_year,end_year,staging_root))
+                try:
+                    records=provider.fetch_annual_financials(ticker,us_years,now)
+                    # SEC XBRL company facts begin around the 2009–2011 phase-in; omit empty placeholders.
+                    records=[row for row in records if any(getattr(row,field) is not None
+                             for field in ("cfo","capex","diluted_shares","revenue"))]
+                    results.append(_archive(root,ticker,records,fetched,us_start_year,end_year,staging_root))
                 except Exception as exc: errors.append({"ticker":ticker,"provider":"SEC","error":str(exc)[:500]})
     if args.symbols in {"all","cn"}:
         provider=AKShareProvider()
         for ticker in CN_COMPANIES:
-            try: results.append(_archive(root,ticker,provider.fetch_annual_financials(ticker,args.years,now),fetched,start_year,end_year,staging_root))
+            try: results.append(_archive(root,ticker,provider.fetch_annual_financials(ticker,cn_years,now),fetched,cn_start_year,end_year,staging_root))
             except Exception as exc: errors.append({"ticker":ticker,"provider":"AKShare","error":str(exc)[:500]})
-    report={"run_date_utc":now.isoformat(),"fetched_at_utc":fetched,"years_requested":args.years,
+    report={"run_date_utc":now.isoformat(),"fetched_at_utc":fetched,
+      "years_requested":args.years,"years_requested_us":us_years,"years_requested_cn":cn_years,
       "results":results,"errors":errors,"success_count":len(results),"error_count":len(errors)}
     _write_json(root/"runs"/f"{now.isoformat()}.json",report)
     print(json.dumps(report,ensure_ascii=False,indent=2))
