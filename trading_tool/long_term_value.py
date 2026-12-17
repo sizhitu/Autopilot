@@ -344,32 +344,22 @@ def risk_adjusted_return_from_fcf(current_price: float,
                                   years: int = 5,
                                   dividends_per_share: float = 0.0,
                                   downside_penalty: float = 0.5) -> dict[str, Any]:
-    """Bear/base/bull exit prices use 0.75x/1.00x/1.25x today's P/FCF."""
+    """Fail closed until an independent, point-in-time historical valuation anchor exists."""
     price = _finite_number(current_price)
     current_fcf = _finite_number(current_fcf_per_share)
     terminal_fcf = _finite_number(terminal_fcf_per_share)
     dividends = _finite_number(dividends_per_share)
     if price is None or price <= 0 or current_fcf is None or current_fcf <= 0:
-        return {"status": "not_applicable", "reason": "当前价格或当前每股 FCF 无效，无法建立 P/FCF 估值锚"}
+        return {"status": "not_applicable", "reason": "当前价格或当前每股 FCF 无效，无法建立估值基础"}
     if terminal_fcf is None or terminal_fcf <= 0 or dividends is None or dividends < 0:
         return {"status": "not_applicable", "reason": "预测期末每股 FCF 或股息假设无效"}
-    current_multiple = price / current_fcf
-    scenarios = [
-        {"name": "bear", "probability": 0.25, "terminal_price": terminal_fcf * current_multiple * 0.75,
-         "dividends_per_share": dividends},
-        {"name": "base", "probability": 0.50, "terminal_price": terminal_fcf * current_multiple,
-         "dividends_per_share": dividends},
-        {"name": "bull", "probability": 0.25, "terminal_price": terminal_fcf * current_multiple * 1.25,
-         "dividends_per_share": dividends},
-    ]
-    result = risk_adjusted_annual_return(price, scenarios, years, downside_penalty)
-    result["valuation_anchor"] = "current_price / current_fcf_per_share"
-    result["current_p_to_fcf"] = current_multiple
-    result["exit_multiple_factors"] = {"bear": 0.75, "base": 1.0, "bull": 1.25}
-    result["dividends_included"] = dividends > 0
-    result["reason"] = ("以当前 P/FCF 为估值锚，假设期末估值倍数分别收缩25%、不变、扩张25%；"
-                        "情景概率25%/50%/25%，股息默认不计。属于简化情景估算")
-    return result
+    return {
+        "status": "not_configured",
+        "reason": (
+            "尚无经过验证的历史估值倍数序列。当前 P/FCF 不能同时作为买入估值和未来退出估值锚，"
+            "否则股价会在收益率公式中抵消；待补齐按原始披露时点匹配的历史估值数据后再计算。"
+        ),
+    }
 
 
 def risk_adjusted_annual_return(current_price: float, scenarios: Sequence[Mapping[str, Any]],
