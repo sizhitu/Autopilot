@@ -17,7 +17,6 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from statistics import median
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import requests
 
@@ -99,8 +98,6 @@ def fetch_yahoo_daily(symbol: str, session: requests.Session | None = None) -> t
             if not results:
                 raise RuntimeError("Yahoo returned no chart result")
             data = results[0]
-            timezone_name = (data.get("meta") or {}).get("exchangeTimezoneName") or "America/New_York"
-            tz = ZoneInfo(timezone_name)
             quote = (data.get("indicators", {}).get("quote") or [{}])[0]
             timestamps = data.get("timestamp") or []
             closes = quote.get("close") or []
@@ -111,7 +108,7 @@ def fetch_yahoo_daily(symbol: str, session: requests.Session | None = None) -> t
                 if numerator > 0 and denominator > 0:
                     splits.append({
                         "timestamp": int(stamp),
-                        "date": datetime.fromtimestamp(int(stamp), tz).date().isoformat(),
+                        "date": datetime.fromtimestamp(int(stamp), timezone.utc).date().isoformat(),
                         "ratio": numerator / denominator,
                     })
             splits.sort(key=lambda item: item["timestamp"])
@@ -119,13 +116,15 @@ def fetch_yahoo_daily(symbol: str, session: requests.Session | None = None) -> t
             for stamp, close in zip(timestamps, closes):
                 if close is None or not math.isfinite(float(close)) or float(close) <= 0:
                     continue
-                local_date = datetime.fromtimestamp(int(stamp), tz).date()
+                # Yahoo daily bars are timestamped at UTC session boundaries.
+                # Converting midnight UTC to New York shifts valid bars to the prior day.
+                session_date = datetime.fromtimestamp(int(stamp), timezone.utc).date()
                 # Yahoo's historical close is split-adjusted. Restore the price
                 # unit that actually traded on this date for pairing with shares
                 # reported on the same historical share basis.
                 close_as_traded, factor = restore_split_adjusted_close(float(close), int(stamp), splits)
                 rows.append({
-                    "date": local_date.isoformat(),
+                    "date": session_date.isoformat(),
                     "close_split_adjusted": float(close),
                     "split_restore_factor": factor,
                     "close_as_traded_estimate": close_as_traded,
@@ -141,10 +140,17 @@ def fetch_yahoo_daily(symbol: str, session: requests.Session | None = None) -> t
     raise RuntimeError(f"{symbol}: {last_error}")
 
 
-def next_session_close(price_rows: list[dict[str, Any]], cutoff: date) -> dict[str, Any] | None:
+def next_session_close(price_rows: list[dict[str, Any]], cutoff: date,
+                       max_calendar_gap: int = 4) -> dict[str, Any] | None:
     for row in price_rows:
-        if date.fromisoformat(row["date"]) > cutoff:
-            return row
+        session_date = date.fromisoformat(row["date"])
+        if session_date <= cutoff:
+            continue
+        if session_date.weekday() >= 5:
+            continue
+        if (session_date - cutoff).days > max_calendar_gap:
+            return None
+        return row
     return None
 
 
