@@ -1,5 +1,7 @@
 # 长期投资价值模块：数据探针与模型验证
 
+> 当前免费日常冷备入口已改为 `scripts/archive/financial_cold_storage.py`：美股 SEC EDGAR + A 股 AKShare，写入独立 Parquet/JSON 冷备。本文保留的是早期手动探针说明；其中 TuShare A 股适配器仅作可选备用，不是日常任务依赖。详见 `docs/financial_cold_storage.md`。
+
 本模块是独立财务分析层，当前不接入 `/api/quote`，不修改前端，也不会增加行情请求耗时。数据抓取只在手动运行探针时发生。
 
 ## 样本
