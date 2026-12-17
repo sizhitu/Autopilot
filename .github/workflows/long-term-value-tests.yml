@@ -20,6 +20,8 @@ on:
       - "trading_tool/financial_cold_storage.py"
       - "scripts/archive/financial_cold_storage.py"
       - "tests/test_financial_cold_storage.py"
+      - "tests/test_financial_pit.py"
+      - "scripts/validate_financial_pit.py"
       - ".github/workflows/long-term-value-tests.yml"
 
 jobs:
@@ -35,4 +37,4 @@ jobs:
           python -m pip install --upgrade pip
           pip install pytest requests
       - name: Run long-term value tests
-        run: python -m pytest -q tests/test_long_term_value.py tests/test_financial_cold_storage.py tests/test_long_term_value_service.py tests/test_long_term_value_frontend.py tests/test_long_term_value_real_samples.py
+        run: python -m pytest -q tests/test_long_term_value.py tests/test_financial_pit.py tests/test_financial_cold_storage.py tests/test_long_term_value_service.py tests/test_long_term_value_frontend.py tests/test_long_term_value_real_samples.py
