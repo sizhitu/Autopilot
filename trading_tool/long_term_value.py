@@ -727,7 +727,6 @@ def _annual_sec_fact(facts: Mapping[str, Any], tags: Iterable[str],
 
 def parse_sec_companyfacts(ticker: str, payload: Mapping[str, Any],
                            start_year: int, end_year: int) -> list[AnnualFinancial]:
-    namespaces = payload.get("facts", {})
     cfo_history = _annual_sec_fact_observations(payload, CFO_TAGS, start_year, end_year)
     capex_history = _annual_sec_fact_observations(payload, CAPEX_TAGS, start_year, end_year)
     shares_history = _annual_sec_fact_observations(payload, DILUTED_SHARES_TAGS, start_year, end_year)
