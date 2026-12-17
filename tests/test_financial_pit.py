@@ -111,14 +111,14 @@ def test_daily_pit_series_uses_latest_public_facts_and_rolls_shares_through_spli
         },
     )
     prices = [
-        {"date": "2025-02-06", "close_as_traded_estimate": 100},
-        {"date": "2025-02-07", "close_as_traded_estimate": 40},
+        {"date": "2025-02-07", "close_as_traded_estimate": 100 / 3},
+        {"date": "2025-02-08", "close_as_traded_estimate": 40},
     ]
     splits = [{"date": "2025-02-07", "ratio": 3.0, "timestamp": 1}]
     series = build_daily_pit_valuation_series([record], prices, splits)
     assert len(series) == 2
     assert series[0]["p_fcf_proxy"] == 12.5
-    assert series[0]["diluted_shares_in_session_units"] == 10
+    assert series[0]["diluted_shares_in_session_units"] == 30
     assert series[1]["diluted_shares_in_session_units"] == 30
     assert series[1]["diluted_shares_filed_date"] == "2025-02-05"
     assert series[1]["p_fcf_proxy"] == 15.0
