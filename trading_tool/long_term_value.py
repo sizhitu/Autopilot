@@ -178,8 +178,9 @@ def forecast_fcf_per_share_from_history(records: Sequence[AnnualFinancial],
     margins = [row.fcf / row.revenue for row in window
                if row is not None and row.fcf is not None
                and row.revenue is not None and row.revenue > 0]
-    if not margins:
-        return {"value": None, "status": "missing_data", "reason": "缺少可计算的历史 FCF 利润率"}
+    if len(margins) < 3:
+        return {"value": None, "status": "missing_data",
+                "reason": "五年窗口内至少需要三年有效 FCF/收入数据"}
     fcf_margin = median(margins)
     if fcf_margin <= 0:
         return {"value": None, "status": "not_applicable",
@@ -328,6 +329,7 @@ def build_long_term_metrics(records: Sequence[AnnualFinancial], *,
 def _annual_sec_fact(facts: Mapping[str, Any], tags: Iterable[str],
                      start_year: int, end_year: int) -> dict[int, dict[str, Any]]:
     namespaces = facts.get("facts", {})
+    merged: dict[int, dict[str, Any]] = {}
     for taxonomy in ("us-gaap", "ifrs-full"):
         taxonomy_facts = namespaces.get(taxonomy, {})
         for tag in tags:
@@ -354,9 +356,10 @@ def _annual_sec_fact(facts: Mapping[str, Any], tags: Iterable[str],
                     previous = found.get(year)
                     if previous is None or str(row.get("filed", "")) > str(previous.get("filed", "")):
                         found[year] = row
-            if found:
-                return found
-    return {}
+            # Keep the preferred tag where present, but backfill years from alternate tags.
+            for year, row in found.items():
+                merged.setdefault(year, row)
+    return merged
 
 
 def parse_sec_companyfacts(ticker: str, payload: Mapping[str, Any],
