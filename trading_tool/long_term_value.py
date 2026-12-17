@@ -424,6 +424,27 @@ def validate_forecast_quality(records: Sequence[AnnualFinancial],
             cautions.append("每股数据使用估算股数，结果可能偏差")
             checks.append("估算股数年份：" + ", ".join(map(str, relevant_proxy)))
 
+    # A large gap between the five-year and recent three-year revenue trends
+    # signals that the long window may be dominated by an earlier growth phase.
+    if latest_year is not None:
+        five_start = by_year.get(latest_year - 5)
+        three_start = by_year.get(latest_year - 3)
+        latest_record = by_year.get(latest_year)
+        if (five_start and three_start and latest_record
+                and five_start.revenue and three_start.revenue and latest_record.revenue
+                and five_start.revenue > 0 and three_start.revenue > 0
+                and latest_record.revenue > 0):
+            five_year_growth = (latest_record.revenue / five_start.revenue) ** (1 / 5) - 1
+            recent_three_growth = (latest_record.revenue / three_start.revenue) ** (1 / 3) - 1
+            gap = five_year_growth - recent_three_growth
+            if abs(gap) >= 0.10:
+                direction = "放缓" if gap > 0 else "加速"
+                cautions.append(f"收入增长窗口差异较大，近三年较五年趋势{direction}")
+                checks.append(
+                    f"收入增速窗口对比：过去五年 {five_year_growth:+.1%}；"
+                    f"最近三年 {recent_three_growth:+.1%}"
+                )
+
     # EPS-derived share counts can jump when historical EPS is not restated
     # consistently after bonus issues, capital-reserve conversions or placements.
     # Do not treat such a discontinuity as a sustainable dilution/growth rate.
