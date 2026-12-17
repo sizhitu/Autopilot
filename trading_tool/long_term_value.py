@@ -344,7 +344,11 @@ def risk_adjusted_return_from_fcf(current_price: float,
                                   years: int = 5,
                                   dividends_per_share: float = 0.0,
                                   downside_penalty: float = 0.5) -> dict[str, Any]:
-    """Fail closed until an independent, point-in-time historical valuation anchor exists."""
+    """Estimate five-year return using DCF-implied exit multiples independent of entry price.
+
+    This is a transparent scenario model, not a historical-multiple backtest.
+    Terminal multiples are Gordon-growth implied: (1 + g) / (cost_of_equity - g).
+    """
     price = _finite_number(current_price)
     current_fcf = _finite_number(current_fcf_per_share)
     terminal_fcf = _finite_number(terminal_fcf_per_share)
@@ -353,13 +357,52 @@ def risk_adjusted_return_from_fcf(current_price: float,
         return {"status": "not_applicable", "reason": "当前价格或当前每股 FCF 无效，无法建立估值基础"}
     if terminal_fcf is None or terminal_fcf <= 0 or dividends is None or dividends < 0:
         return {"status": "not_applicable", "reason": "预测期末每股 FCF 或股息假设无效"}
-    return {
-        "status": "not_configured",
-        "reason": (
-            "尚无经过验证的历史估值倍数序列。当前 P/FCF 不能同时作为买入估值和未来退出估值锚，"
-            "否则股价会在收益率公式中抵消；待补齐按原始披露时点匹配的历史估值数据后再计算。"
-        ),
-    }
+    if years <= 0:
+        return {"status": "not_applicable", "reason": "预测期限无效"}
+
+    assumptions = (
+        {"name": "bear", "probability": 0.25, "fcf_factor": 0.75,
+         "cost_of_equity": 0.12, "terminal_growth": 0.015},
+        {"name": "base", "probability": 0.50, "fcf_factor": 1.00,
+         "cost_of_equity": 0.10, "terminal_growth": 0.025},
+        {"name": "bull", "probability": 0.25, "fcf_factor": 1.20,
+         "cost_of_equity": 0.09, "terminal_growth": 0.03},
+    )
+    scenarios: list[dict[str, Any]] = []
+    for item in assumptions:
+        spread = item["cost_of_equity"] - item["terminal_growth"]
+        if spread <= 0:
+            return {"status": "not_applicable", "reason": "终值折现率必须高于永续增长率"}
+        exit_multiple = (1 + item["terminal_growth"]) / spread
+        scenario_terminal_fcf = terminal_fcf * item["fcf_factor"]
+        terminal_value = scenario_terminal_fcf * exit_multiple
+        scenarios.append({
+            "name": item["name"], "probability": item["probability"],
+            "terminal_price": terminal_value,
+            "dividends_per_share": dividends * years,
+            "terminal_fcf_per_share": scenario_terminal_fcf,
+            "exit_multiple": exit_multiple,
+            "cost_of_equity": item["cost_of_equity"],
+            "terminal_growth": item["terminal_growth"],
+        })
+    result = risk_adjusted_annual_return(
+        price, scenarios, years=years, downside_penalty=downside_penalty
+    )
+    result.update({
+        "status": "scenario_based",
+        "model": "dcf_implied_exit_multiple",
+        "valuation_quality": "assumption_based",
+        "assumptions": {
+            "bear_probability": 0.25, "base_probability": 0.50,
+            "bull_probability": 0.25,
+            "bear_fcf_factor": 0.75, "base_fcf_factor": 1.0,
+            "bull_fcf_factor": 1.2,
+            "exit_multiple_method": "(1 + 永续增长率) / (股权回报要求 - 永续增长率)",
+            "historical_multiple_backtest": False,
+        },
+        "reason": "基于独立于当前买入价的DCF隐含退出倍数；属于假设情景估算，非历史估值回测",
+    })
+    return result
 
 
 def risk_adjusted_annual_return(current_price: float, scenarios: Sequence[Mapping[str, Any]],
@@ -581,6 +624,13 @@ def build_long_term_metrics(records: Sequence[AnnualFinancial], *,
             current_price, latest.fcf_per_share,
             forecast.get("terminal_fcf_per_share"), years=5,
         )
+        if risk.get("status") == "scenario_based":
+            if any(row.share_count_basis == "diluted_eps_derived_proxy" for row in ordered):
+                risk["valuation_quality"] = "caution_proxy_shares"
+                risk["reason"] += "；历史股数含估算值，结果需谨慎解读"
+            elif forecast.get("status") == "caution":
+                risk["valuation_quality"] = "caution_forecast"
+                risk["reason"] += "；FCF预测存在质量警示，结果需谨慎解读"
     required_fields = ("cfo", "capex", "diluted_shares", "revenue")
     has_incomplete_history = any(
         any(getattr(row, field) is None for field in required_fields)
