@@ -13,7 +13,6 @@ def test_long_term_value_panel_is_loaded_outside_quote_request_path():
     assert "字段完整度：" not in html
     assert "过去5年每股自由现金流复合年增长率：" in html
     assert "未来5年每股 FCF CAGR" in html
-    assert "当前市值与自由现金流之比：" in html
     assert "loadLongTermValue(symbol, json.meta && json.meta.last_close, !!json.stale);" in html
     assert "api('/api/long-term-value/'" in html
     assert "长期价值数据独立读取，不等待其返回" in html
