@@ -9,7 +9,7 @@ import pandas as pd
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/"trading_tool"))
-from financial_cold_storage import AKShareProvider, validate_annual_record
+from financial_cold_storage import AKShareProvider, validate_annual_record, write_staging_snapshot
 from long_term_value import (CN_COMPANIES, SEC_COMPANIES, AnnualFinancial,
                              SECProvider, build_long_term_metrics, normalize_announcement_date)
 
@@ -31,7 +31,7 @@ def _write_json(path:Path,payload:Any)->None:
     temp.replace(path)
 
 def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str,
-             start_year:int,end_year:int)->dict[str,Any]:
+             start_year:int,end_year:int,staging_root:Path)->dict[str,Any]:
     accepted=[]; rejected=[]; quality_counts={"pass":0,"warning":0,"rejected":0}
     for rec in records:
         check=validate_annual_record(rec,ticker,start_year,end_year)
@@ -40,8 +40,14 @@ def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str,
             rejected.append({"record":rec.to_dict(),"validation":check})
         else:
             accepted.append((rec,check))
+    safe=ticker.replace(".","_")
+    stamp=fetched_at.replace("-","").replace(":","").replace("+","_").replace(".","_")
+    staging_entries=[]
+    for rec in records:
+        check=validate_annual_record(rec,ticker,start_year,end_year)
+        staging_entries.append({"record":rec.to_dict(),"validation":check})
+    write_staging_snapshot(staging_root/safe/f"{stamp}.json",ticker,fetched_at,staging_entries)
     if rejected:
-        safe=ticker.replace(".","_")
         _write_json(root/"quarantine"/f"{date.today().isoformat()}_{safe}.json",{
             "ticker":ticker,"fetched_at_utc":fetched_at,"rejected_records":rejected})
     if not accepted:
@@ -114,10 +120,13 @@ def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str,
 def main()->int:
     p=argparse.ArgumentParser()
     p.add_argument("--out",default="data/financial"); p.add_argument("--years",type=int,default=10)
-    p.add_argument("--symbols",choices=["all","us","cn"],default="all"); args=p.parse_args()
+    p.add_argument("--symbols",choices=["all","us","cn"],default="all")
+    p.add_argument("--staging-out",default=os.path.join(os.getenv("RUNNER_TEMP","/tmp"),"financial-staging"))
+    args=p.parse_args()
     if args.years<=0: p.error("--years must be positive")
     root=Path(args.out); now=date.today(); fetched=datetime.now(timezone.utc).isoformat()
     end_year=now.year-1; start_year=end_year-args.years+1
+    staging_root=Path(args.staging_out)
     results=[]; errors=[]
     if args.symbols in {"all","us"}:
         ua=os.getenv("SEC_USER_AGENT","").strip()
@@ -125,12 +134,12 @@ def main()->int:
         else:
             provider=SECProvider(ua)
             for ticker in SEC_COMPANIES:
-                try: results.append(_archive(root,ticker,provider.fetch_annual_financials(ticker,args.years,now),fetched,start_year,end_year))
+                try: results.append(_archive(root,ticker,provider.fetch_annual_financials(ticker,args.years,now),fetched,start_year,end_year,staging_root))
                 except Exception as exc: errors.append({"ticker":ticker,"provider":"SEC","error":str(exc)[:500]})
     if args.symbols in {"all","cn"}:
         provider=AKShareProvider()
         for ticker in CN_COMPANIES:
-            try: results.append(_archive(root,ticker,provider.fetch_annual_financials(ticker,args.years,now),fetched,start_year,end_year))
+            try: results.append(_archive(root,ticker,provider.fetch_annual_financials(ticker,args.years,now),fetched,start_year,end_year,staging_root))
             except Exception as exc: errors.append({"ticker":ticker,"provider":"AKShare","error":str(exc)[:500]})
     report={"run_date_utc":now.isoformat(),"fetched_at_utc":fetched,"years_requested":args.years,
       "results":results,"errors":errors,"success_count":len(results),"error_count":len(errors)}
