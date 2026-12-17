@@ -1551,12 +1551,13 @@ body.landing-locked #freeBanner { display: none !important; }
             <b id="ltvRiskValue" class="ltv-metric-value ltv-neutral" style="display:block;font-size:22px;margin-top:3px;">-</b>
           </div>
         </div>
-        <div style="margin-top:8px;font-size:11px;line-height:1.5;color:var(--text-dim);">
+        <div id="ltvInterpretation" style="margin-top:8px;font-size:11px;line-height:1.5;color:var(--text-dim);">
           <div id="ltvHistoryHint"></div>
           <div id="ltvFcfTrend" style="margin-top:3px;">近两年现金流：-</div>
           <div id="ltvForecastHint" style="margin-top:3px;"></div>
           <div id="ltvRiskHint" style="margin-top:3px;"></div>
         </div>
+        <div id="ltvDataNote" style="display:none;margin-top:8px;font-size:11px;line-height:1.5;color:var(--text-dim);">财务数据不足，暂无法评估长期现金流增长与投资回报。</div>
         <details id="ltvRiskDetails" style="margin-top:7px;border-top:1px solid var(--border);padding-top:6px;">
           <summary style="cursor:pointer;color:var(--text-dim);font-size:11px;">估值情景</summary>
           <div id="ltvRiskBreakdown" style="margin-top:6px;font-size:11px;line-height:1.55;color:var(--text-dim);white-space:pre-line;"></div>
@@ -4317,6 +4318,13 @@ function loadLongTermValue(symbol, closePrice, isStale) {
       const historical = metrics.historical_5y_fcf_per_share_cagr || {};
       const trend = metrics.fcf_trend || {};
       const validation = metrics.forecast_validation || {};
+      const hasForecastValue = typeof forecast.value === 'number' && Number.isFinite(forecast.value);
+      const hasRiskValue = typeof risk.risk_adjusted_annual_return === 'number' && Number.isFinite(risk.risk_adjusted_annual_return);
+      const hasAnyCoreValue = hasForecastValue || hasRiskValue;
+      const interpretationEl = document.getElementById('ltvInterpretation');
+      const dataNoteEl = document.getElementById('ltvDataNote');
+      if (interpretationEl) interpretationEl.style.display = hasAnyCoreValue ? 'block' : 'none';
+      if (dataNoteEl) dataNoteEl.style.display = hasAnyCoreValue ? 'none' : 'block';
       const forecastValueEl = document.getElementById('ltvForecastValue');
       const riskValueEl = document.getElementById('ltvRiskValue');
       forecastValueEl.textContent = _ltvMetricValue(forecast);
@@ -4374,7 +4382,7 @@ function loadLongTermValue(symbol, closePrice, isStale) {
         });
         const multiple = Number.isFinite(risk.current_p_to_fcf) ? risk.current_p_to_fcf.toFixed(1) + ' 倍' : '暂不可计算';
         riskBreakdown.textContent = '当前市值与自由现金流之比：' + multiple + '\n' + (rows.length ? rows.join('\n') : '暂无可用情景数据') + '\n期末估值假设：当前倍数的 75% / 100% / 125%。';
-        riskDetails.style.display = (risk.status === 'not_configured' || risk.status === 'not_applicable') ? 'none' : 'block';
+        riskDetails.style.display = hasRiskValue && scenarios.length ? 'block' : 'none';
       }
       const historyText = typeof historical.value === 'number' && Number.isFinite(historical.value)
         ? ('过去5年每股自由现金流复合年增长率：' + (historical.value * 100).toFixed(1) + '%')
