@@ -428,6 +428,73 @@ def _linear_percentile(values: Sequence[float], probability: float) -> float | N
 
 
 
+
+def implied_5y_fcf_growth_from_price(
+    current_price: float,
+    current_fcf_per_share: float | None,
+    cost_of_equity: float,
+    terminal_growth: float,
+    years: int = 5,
+    fade_years: int = 5,
+    fcf_factor: float = 1.0,
+    lower_growth_bound: float = -0.50,
+    upper_growth_bound: float = 1.00,
+    iterations: int = 80,
+) -> dict[str, Any]:
+    """Reverse-DCF: solve the five-year FCF/share CAGR implied by today's price."""
+    price = _finite_number(current_price)
+    base_fcf = _finite_number(current_fcf_per_share)
+    discount_rate = _finite_number(cost_of_equity)
+    stable_growth = _finite_number(terminal_growth)
+    factor = _finite_number(fcf_factor)
+    low = _finite_number(lower_growth_bound)
+    high = _finite_number(upper_growth_bound)
+    if (price is None or price <= 0 or base_fcf is None or base_fcf <= 0
+            or discount_rate is None or stable_growth is None or factor is None
+            or factor <= 0 or low is None or high is None or low <= -1 or high <= low
+            or discount_rate <= stable_growth or stable_growth <= -1
+            or years <= 0 or fade_years <= 0 or iterations < 1):
+        return {"status": "not_applicable", "reason": "反向现金流估值参数无效"}
+
+    def horizon_value(growth: float) -> float:
+        projected = base_fcf * ((1 + growth) ** years) * factor
+        value = 0.0
+        for step in range(1, fade_years + 1):
+            annual_growth = growth + (stable_growth - growth) * step / fade_years
+            projected *= 1 + annual_growth
+            value += projected / ((1 + discount_rate) ** step)
+        terminal = projected * (1 + stable_growth) / (discount_rate - stable_growth)
+        return value + terminal / ((1 + discount_rate) ** fade_years)
+
+    value_low = horizon_value(low)
+    value_high = horizon_value(high)
+    if price < value_low or price > value_high:
+        return {
+            "status": "not_bracketed",
+            "reason": "当前价格对应的隐含增长率超出模型搜索区间",
+            "value_at_lower_growth": value_low,
+            "value_at_upper_growth": value_high,
+            "growth_search_range": [low, high],
+        }
+    left, right = low, high
+    for _ in range(iterations):
+        middle = (left + right) / 2
+        if horizon_value(middle) < price:
+            left = middle
+        else:
+            right = middle
+    implied = (left + right) / 2
+    return {
+        "status": "ok",
+        "implied_5y_fcf_per_share_cagr": implied,
+        "value_at_implied_growth": horizon_value(implied),
+        "growth_search_range": [low, high],
+        "cost_of_equity": discount_rate,
+        "terminal_growth": stable_growth,
+        "fcf_factor": factor,
+    }
+
+
 def risk_adjusted_return_from_multistage_fcf(
     current_price: float,
     current_fcf_per_share: float | None,
@@ -484,6 +551,10 @@ def risk_adjusted_return_from_multistage_fcf(
         terminal_value = projected_fcf * (1 + terminal_growth) / (discount_rate - terminal_growth)
         horizon_value += terminal_value / ((1 + discount_rate) ** fade_years)
         implied_multiple = horizon_value / horizon_fcf if horizon_fcf > 0 else None
+        market_implied = implied_5y_fcf_growth_from_price(
+            price, base_fcf, discount_rate, terminal_growth,
+            years=years, fade_years=fade_years, fcf_factor=fcf_factor,
+        )
         scenario_rows.append({
             "name": str(item.get("name", "scenario")),
             "probability": probability,
@@ -495,6 +566,11 @@ def risk_adjusted_return_from_multistage_fcf(
             "terminal_growth": terminal_growth,
             "fcf_factor": fcf_factor,
             "fade_years": fade_years,
+            "market_implied_5y_fcf_per_share_cagr": market_implied.get("implied_5y_fcf_per_share_cagr"),
+            "forecast_vs_market_implied_growth_gap": (
+                growth - market_implied["implied_5y_fcf_per_share_cagr"]
+                if market_implied.get("status") == "ok" else None
+            ),
         })
 
     result = risk_adjusted_annual_return(
