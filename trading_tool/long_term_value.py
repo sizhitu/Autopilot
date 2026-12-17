@@ -427,6 +427,96 @@ def _linear_percentile(values: Sequence[float], probability: float) -> float | N
     return ordered[lower] * (1.0 - weight) + ordered[upper] * weight
 
 
+
+def risk_adjusted_return_from_multistage_fcf(
+    current_price: float,
+    current_fcf_per_share: float | None,
+    forecast_5y_growth: float | None,
+    years: int = 5,
+    fade_years: int = 5,
+    dividends_per_share: float = 0.0,
+    downside_penalty: float = 0.5,
+    scenarios: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Estimate horizon value by discounting an explicit post-horizon FCF fade.
+
+    Forecast FCF/share through the first five years using the supplied growth
+    estimate. Then fade growth linearly to a stable rate and discount future
+    FCF/share plus a Gordon terminal value back to the investment horizon.
+    No market exit multiple is assumed or imported from a peer group.
+    """
+    price = _finite_number(current_price)
+    base_fcf = _finite_number(current_fcf_per_share)
+    growth = _finite_number(forecast_5y_growth)
+    dividends = _finite_number(dividends_per_share)
+    if price is None or price <= 0 or base_fcf is None or base_fcf <= 0:
+        return {"status": "not_applicable", "reason": "当前价格或每股自由现金流无效"}
+    if growth is None or growth <= -1 or growth > 1:
+        return {"status": "not_applicable", "reason": "未来五年每股自由现金流增长假设无效"}
+    if dividends is None or dividends < 0 or years <= 0 or fade_years <= 0:
+        return {"status": "not_applicable", "reason": "预测期限、过渡期或股息假设无效"}
+
+    assumptions = scenarios or (
+        {"name": "bear", "probability": 0.25, "fcf_factor": 0.75,
+         "cost_of_equity": 0.12, "terminal_growth": 0.02},
+        {"name": "base", "probability": 0.50, "fcf_factor": 1.00,
+         "cost_of_equity": 0.10, "terminal_growth": 0.025},
+        {"name": "bull", "probability": 0.25, "fcf_factor": 1.20,
+         "cost_of_equity": 0.09, "terminal_growth": 0.03},
+    )
+    scenario_rows = []
+    for item in assumptions:
+        probability = _finite_number(item.get("probability"))
+        fcf_factor = _finite_number(item.get("fcf_factor", 1.0))
+        discount_rate = _finite_number(item.get("cost_of_equity"))
+        terminal_growth = _finite_number(item.get("terminal_growth"))
+        if (probability is None or probability < 0 or fcf_factor is None or fcf_factor <= 0
+                or discount_rate is None or terminal_growth is None
+                or discount_rate <= terminal_growth or terminal_growth <= -1):
+            return {"status": "not_applicable", "reason": "多阶段估值情景参数无效"}
+        horizon_fcf = base_fcf * ((1 + growth) ** years) * fcf_factor
+        projected_fcf = horizon_fcf
+        horizon_value = 0.0
+        for step in range(1, fade_years + 1):
+            annual_growth = growth + (terminal_growth - growth) * step / fade_years
+            projected_fcf *= (1 + annual_growth)
+            horizon_value += projected_fcf / ((1 + discount_rate) ** step)
+        terminal_value = projected_fcf * (1 + terminal_growth) / (discount_rate - terminal_growth)
+        horizon_value += terminal_value / ((1 + discount_rate) ** fade_years)
+        implied_multiple = horizon_value / horizon_fcf if horizon_fcf > 0 else None
+        scenario_rows.append({
+            "name": str(item.get("name", "scenario")),
+            "probability": probability,
+            "terminal_price": horizon_value,
+            "dividends_per_share": dividends,
+            "terminal_fcf_per_share": horizon_fcf,
+            "exit_multiple": implied_multiple,
+            "cost_of_equity": discount_rate,
+            "terminal_growth": terminal_growth,
+            "fcf_factor": fcf_factor,
+            "fade_years": fade_years,
+        })
+
+    result = risk_adjusted_annual_return(
+        price, scenario_rows, years=years, downside_penalty=downside_penalty
+    )
+    annualized = {row["name"]: row["annualized_return"] for row in result["scenarios"]}
+    result["scenarios"] = [
+        {**row, "annualized_return": annualized[row["name"]]}
+        for row in scenario_rows
+    ]
+    result.update({
+        "model": "multi_stage_fcf_fade_dcf",
+        "valuation_quality": "fundamental_assumption_based",
+        "forecast_5y_fcf_per_share_growth": growth,
+        "explicit_fade_years": fade_years,
+        "terminal_value_method": "explicit_fcf_fade_then_gordon_growth",
+        "market_exit_multiple_used": False,
+        "reason": "先预测五年每股自由现金流，再将后续增长逐步过渡至稳定增长并折现；隐含倍数是DCF结果，不是预设退出倍数",
+    })
+    return result
+
+
 def risk_adjusted_return_from_historical_multiples(
     current_price: float,
     terminal_fcf_per_share: float | None,
