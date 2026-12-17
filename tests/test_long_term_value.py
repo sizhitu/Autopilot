@@ -14,7 +14,8 @@ from trading_tool.long_term_value import (
     forecast_fcf_per_share_cagr,
     historical_fcf_per_share_cagr,
     parse_sec_companyfacts,
-    parse_tushare_annual_financials,\n    normalize_announcement_date,
+    parse_tushare_annual_financials,
+    normalize_announcement_date,
     risk_adjusted_annual_return,
     forecast_fcf_per_share_from_history,
 )
