@@ -101,6 +101,10 @@ def fetch_yahoo_daily(symbol: str, session: requests.Session | None = None) -> t
             quote = (data.get("indicators", {}).get("quote") or [{}])[0]
             timestamps = data.get("timestamp") or []
             closes = quote.get("close") or []
+            adjclose_rows = (data.get("indicators", {}).get("adjclose") or [{}])[0]
+            adjusted_closes = adjclose_rows.get("adjclose") or []
+            if len(adjusted_closes) != len(timestamps):
+                raise RuntimeError("Yahoo adjusted-close series is missing or misaligned; total-return backtest refused")
             splits = []
             for stamp, event in (data.get("events", {}).get("splits") or {}).items():
                 numerator = float(event.get("numerator") or 0)
@@ -113,8 +117,10 @@ def fetch_yahoo_daily(symbol: str, session: requests.Session | None = None) -> t
                     })
             splits.sort(key=lambda item: item["timestamp"])
             rows = []
-            for stamp, close in zip(timestamps, closes):
-                if close is None or not math.isfinite(float(close)) or float(close) <= 0:
+            for stamp, close, adjusted_close in zip(timestamps, closes, adjusted_closes):
+                if (close is None or adjusted_close is None
+                        or not math.isfinite(float(close)) or float(close) <= 0
+                        or not math.isfinite(float(adjusted_close)) or float(adjusted_close) <= 0):
                     continue
                 # Yahoo daily bars are timestamped at UTC session boundaries.
                 # Converting midnight UTC to New York shifts valid bars to the prior day.
@@ -126,6 +132,7 @@ def fetch_yahoo_daily(symbol: str, session: requests.Session | None = None) -> t
                 rows.append({
                     "date": session_date.isoformat(),
                     "close_split_adjusted": float(close),
+                    "adjusted_close_total_return": float(adjusted_close),
                     "split_restore_factor": factor,
                     "close_as_traded_estimate": close_as_traded,
                 })
@@ -227,6 +234,118 @@ def build_daily_pit_valuation_series(
     return series
 
 
+
+def _bucket_from_trailing_history(history: list[float], value: float) -> str | None:
+    """Classify an entry multiple using only the prior 3 years of observed multiples."""
+    if len(history) < 252:
+        return None
+    p25 = _percentile(history, 0.25)
+    p50 = _percentile(history, 0.50)
+    p75 = _percentile(history, 0.75)
+    if value <= p25:
+        return "低估值（≤历史P25）"
+    if value <= p50:
+        return "偏低估值（P25–P50）"
+    if value <= p75:
+        return "偏高估值（P50–P75）"
+    return "高估值（>历史P75）"
+
+
+def build_forward_return_backtest(
+    daily_valuation: list[dict[str, Any]],
+    price_rows: list[dict[str, Any]],
+    horizons: dict[str, int] | None = None,
+    sample_step: int = 63,
+    lookback: int = 756,
+) -> dict[str, Any]:
+    """Quarterly PIT valuation buckets vs dividend-adjusted forward total returns.
+
+    All entry classifications use only the preceding 756 trading sessions.
+    Yahoo adjusted close is used as a total-return proxy; horizon returns are
+    measured from adjusted-close ratios. Samples overlap and are not independent.
+    """
+    horizons = horizons or {"1y": 252, "3y": 756, "5y": 1260}
+    prices = [row for row in price_rows if row.get("adjusted_close_total_return")]
+    valuation_by_date = {row["date"]: float(row["p_fcf_proxy"])
+                         for row in daily_valuation}
+    adjusted = [float(row["adjusted_close_total_return"]) for row in prices]
+    dates = [row["date"] for row in prices]
+    samples: list[dict[str, Any]] = []
+    first_entry = lookback
+    for entry_idx in range(first_entry, len(prices), sample_step):
+        entry_date = dates[entry_idx]
+        multiple = valuation_by_date.get(entry_date)
+        if multiple is None:
+            continue
+        prior_values = [
+            valuation_by_date[dates[i]]
+            for i in range(max(0, entry_idx - lookback), entry_idx)
+            if dates[i] in valuation_by_date
+        ]
+        bucket = _bucket_from_trailing_history(prior_values, multiple)
+        if bucket is None:
+            continue
+        for horizon, steps in horizons.items():
+            exit_idx = entry_idx + steps
+            if exit_idx >= len(prices):
+                continue
+            entry_adj = adjusted[entry_idx]
+            exit_adj = adjusted[exit_idx]
+            if entry_adj <= 0 or exit_adj <= 0:
+                continue
+            path = adjusted[entry_idx:exit_idx + 1]
+            peak = path[0]
+            drawdowns = []
+            for point in path:
+                peak = max(peak, point)
+                drawdowns.append(point / peak - 1.0)
+            samples.append({
+                "entry_date": entry_date,
+                "exit_date": dates[exit_idx],
+                "horizon": horizon,
+                "entry_p_fcf": multiple,
+                "valuation_bucket": bucket,
+                "total_return": exit_adj / entry_adj - 1.0,
+                "max_drawdown": min(drawdowns),
+            })
+
+    summaries = {}
+    for horizon in horizons:
+        horizon_samples = [item for item in samples if item["horizon"] == horizon]
+        summaries[horizon] = {}
+        for bucket in ("低估值（≤历史P25）", "偏低估值（P25–P50）",
+                       "偏高估值（P50–P75）", "高估值（>历史P75）"):
+            group = [item for item in horizon_samples if item["valuation_bucket"] == bucket]
+            returns = [item["total_return"] for item in group]
+            drawdowns = [item["max_drawdown"] for item in group]
+            summaries[horizon][bucket] = {
+                "count": len(group),
+                "positive_return_rate": (
+                    sum(value > 0 for value in returns) / len(returns) if returns else None
+                ),
+                "median_total_return": _percentile(returns, 0.50),
+                "median_max_drawdown": _percentile(drawdowns, 0.50),
+                "warning": "季度样本存在重叠，统计量不代表独立样本概率" if group else "样本不足",
+            }
+    return {
+        "method": "quarterly_entry_trailing_3y_pit_valuation_bucket_total_return",
+        "return_basis": "Yahoo adjusted close ratio; dividend-adjusted total-return proxy",
+        "sampling": {"step_trading_days": sample_step, "lookback_trading_days": lookback},
+        "overlapping_samples": True,
+        "horizons_trading_days": horizons,
+        "sample_count": len(samples),
+        "samples": samples,
+        "summary_by_horizon_and_valuation_bucket": summaries,
+        "limitations": [
+            "Yahoo adjusted close is a dividend-adjusted total-return proxy, not independently reconciled to issuer dividend records.",
+            "Quarterly entry samples overlap for 1y, 3y and 5y horizons and are not statistically independent.",
+            "Valuation buckets use only the preceding three years of available PIT observations; at least 252 prior observations are required.",
+            "P/FCF remains a proxy based on diluted weighted-average shares, not exact market capitalization divided by FCF.",
+            "Results are descriptive historical associations, not causal evidence or guaranteed future returns.",
+        ],
+    }
+
+
 def build_symbol_report(symbol: str, archive_path: Path,
                         price_rows: list[dict[str, Any]],
                         splits: list[dict[str, Any]]) -> dict[str, Any]:
@@ -279,6 +398,7 @@ def build_symbol_report(symbol: str, archive_path: Path,
     daily_series = build_daily_pit_valuation_series(records, price_rows, splits)
     values = [item["p_fcf_proxy"] for item in observations]
     daily_values = [item["p_fcf_proxy"] for item in daily_series]
+    forward_backtest = build_forward_return_backtest(daily_series, price_rows)
     return {
         "ticker": symbol,
         "price_provider": "Yahoo Finance chart v8 (unofficial)",
@@ -287,6 +407,7 @@ def build_symbol_report(symbol: str, archive_path: Path,
         "valuation_metric": "P/FCF proxy = historical close / annual FCF per diluted weighted-average share",
         "observations": observations,
         "skipped_years": skipped,
+        "forward_return_backtest": forward_backtest,
         "daily_pit_valuation": {
             "method": "daily close / latest fully disclosed annual FCF per share; SEC facts known through prior calendar day; split-adjusted share count",
             "observations": daily_series,
