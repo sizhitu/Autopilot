@@ -15,6 +15,7 @@ from trading_tool.long_term_value import (
     parse_sec_companyfacts,
     parse_tushare_annual_financials,
     risk_adjusted_annual_return,
+    forecast_fcf_per_share_from_history,
 )
 
 
@@ -133,6 +134,10 @@ def test_sec_parser_selects_latest_annual_filing_and_ignores_quarterly_facts():
             {"start": "2024-01-01", "end": "2024-12-31", "val": 10,
              "form": "10-K", "filed": "2025-02-01"},
         ]}},
+        "RevenueFromContractWithCustomerExcludingAssessedTax": {"units": {"USD": [
+            {"start": "2024-01-01", "end": "2024-12-31", "val": 1000,
+             "form": "10-K", "filed": "2025-02-01"},
+        ]}},
     }}}
     rows = parse_sec_companyfacts("ETN", payload, 2024, 2024)
     assert len(rows) == 1
@@ -140,6 +145,7 @@ def test_sec_parser_selects_latest_annual_filing_and_ignores_quarterly_facts():
     assert rows[0].capex == 30
     assert rows[0].diluted_shares == 10
     assert rows[0].fcf_per_share == 9
+    assert rows[0].revenue == 1000
 
 
 def test_sec_parser_keeps_missing_fields_null_not_zero():
@@ -184,13 +190,15 @@ def test_tushare_parser_marks_diluted_eps_share_count_as_proxy():
     }]
     income = [{
         "end_date": "20241231", "ann_date": "20250301",
-        "n_income_attr_p": 500, "diluted_eps": 2.5, "update_flag": "1",
+        "n_income_attr_p": 500, "diluted_eps": 2.5, "total_revenue": 2000,
+        "update_flag": "1",
     }]
     row = parse_tushare_annual_financials("600519.SH", cashflow, income, 2024, 2024)[0]
     assert row.fcf == 800
     assert row.diluted_shares == 200
     assert row.fcf_per_share == 4
     assert row.share_count_basis == "diluted_eps_derived_proxy"
+    assert row.revenue == 2000
 
 
 def test_tushare_parser_does_not_use_nine_month_ytd_as_annual_data():
@@ -220,7 +228,7 @@ def test_metrics_do_not_auto_invent_forecast_or_risk_estimate():
     rows = [_annual(y, 1000 + (y - 2020) * 100, 100, 100)
             for y in range(2020, 2026)]
     result = build_long_term_metrics(rows)
-    assert result["forecast_5y_fcf_per_share_cagr"]["status"] == "not_configured"
+    assert result["forecast_5y_fcf_per_share_cagr"]["status"] == "missing_data"
     assert result["risk_adjusted_5y_annual_return"]["status"] == "not_configured"
     assert result["data_quality"] == "verified_fields"
 
@@ -228,3 +236,61 @@ def test_metrics_do_not_auto_invent_forecast_or_risk_estimate():
 def test_metrics_flag_proxy_share_count_quality():
     row = _annual(2025, 100, 10, 10, basis="diluted_eps_derived_proxy")
     assert build_long_term_metrics([row])["data_quality"] == "proxy_share_count"
+
+
+def test_history_based_forecast_uses_revenue_growth_fcf_margin_and_share_dilution():
+    rows = []
+    for year in range(2020, 2026):
+        n = year - 2020
+        revenue = 1000 * (1.10 ** n)
+        shares = 100 * (1.01 ** n)
+        rows.append(AnnualFinancial(
+            ticker="TEST", fiscal_year=year, cfo=revenue * 0.25,
+            capex=revenue * 0.05, diluted_shares=shares, currency="USD",
+            amount_unit="USD", share_count_basis="reported_diluted_weighted_average",
+            source="fixture", revenue=revenue,
+        ))
+    result = forecast_fcf_per_share_from_history(rows, years=5)
+    assert result["status"] == "model_based"
+    assert result["assumptions"]["revenue_cagr"] == pytest.approx(0.10)
+    assert result["assumptions"]["median_historical_fcf_margin"] == pytest.approx(0.20)
+    assert result["assumptions"]["diluted_share_cagr"] == pytest.approx(0.01)
+    assert result["value"] == pytest.approx(1.10 / 1.01 - 1)
+
+
+def test_history_based_forecast_refuses_negative_fcf_margin():
+    rows = []
+    for year in range(2020, 2026):
+        rows.append(AnnualFinancial(
+            ticker="TEST", fiscal_year=year, cfo=10, capex=20,
+            diluted_shares=100, currency="USD", amount_unit="USD",
+            share_count_basis="reported_diluted_weighted_average",
+            source="fixture", revenue=100,
+        ))
+    result = forecast_fcf_per_share_from_history(rows)
+    assert result["status"] == "not_applicable"
+    assert result["value"] is None
+
+
+def test_build_metrics_derives_both_five_year_indicators_when_inputs_exist():
+    rows = []
+    for year in range(2020, 2026):
+        n = year - 2020
+        revenue = 1000 * (1.10 ** n)
+        shares = 100 * (1.01 ** n)
+        rows.append(AnnualFinancial(
+            ticker="TEST", fiscal_year=year, cfo=revenue * 0.25,
+            capex=revenue * 0.05, diluted_shares=shares, currency="USD",
+            amount_unit="USD", share_count_basis="reported_diluted_weighted_average",
+            source="fixture", revenue=revenue,
+        ))
+    result = build_long_term_metrics(rows, current_price=100)
+    assert result["forecast_5y_fcf_per_share_cagr"]["status"] == "model_based"
+    assert result["risk_adjusted_5y_annual_return"]["status"] == "scenario_based"
+    assert result["risk_adjusted_5y_annual_return"]["current_p_to_fcf"] > 0
+
+
+def test_risk_adjusted_fcf_return_refuses_negative_current_fcf():
+    from trading_tool.long_term_value import risk_adjusted_return_from_fcf
+    result = risk_adjusted_return_from_fcf(100, -1, 2)
+    assert result["status"] == "not_applicable"
