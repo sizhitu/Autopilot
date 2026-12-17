@@ -90,3 +90,36 @@ def test_real_catl_sample_flags_proxy_share_count_discontinuity():
     assert validation["status"] == "caution"
     assert any("股数跳变" in item and "2021-2022 年 +84.4%" in item
                for item in validation["checks"])
+
+
+def test_forecast_validation_flags_large_gap_between_five_and_three_year_revenue_growth():
+    from trading_tool.long_term_value import validate_forecast_quality
+
+    snapshot = _FIXTURES["300750_SZ"]
+    records = [
+        AnnualFinancial(**{key: value for key, value in row.items()
+                           if key in AnnualFinancial.__dataclass_fields__})
+        for row in snapshot["records"]
+    ]
+    validation = validate_forecast_quality(
+        records, {"value": 0.20, "status": "model_based"}
+    )
+    assert validation["status"] == "caution"
+    assert any("收入增速窗口对比" in item for item in validation["checks"])
+    assert any("过去五年 +53.1%" in item and "最近三年 +8.8%" in item
+               for item in validation["checks"])
+
+
+def test_forecast_validation_does_not_flag_consistent_revenue_growth_windows():
+    from trading_tool.long_term_value import validate_forecast_quality
+
+    snapshot = _FIXTURES["ETN"]
+    records = [
+        AnnualFinancial(**{key: value for key, value in row.items()
+                           if key in AnnualFinancial.__dataclass_fields__})
+        for row in snapshot["records"]
+    ]
+    validation = validate_forecast_quality(
+        records, {"value": 0.08, "status": "model_based"}
+    )
+    assert not any("收入增速窗口对比" in item for item in validation["checks"])
