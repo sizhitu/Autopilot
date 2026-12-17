@@ -58,6 +58,17 @@ def _report_year(row: Mapping[str, Any]) -> int | None:
     return parsed.year if parsed.month==12 and parsed.day==31 else None
 
 
+def format_ingest_warnings(warnings: Any) -> str:
+    """Keep archive warning metadata compatible with the existing Parquet string column."""
+    if warnings is None:
+        return ""
+    if isinstance(warnings, str):
+        return warnings
+    if isinstance(warnings, Sequence) and not isinstance(warnings, (str, bytes)):
+        return "; ".join(str(item) for item in warnings)
+    return str(warnings)
+
+
 def validate_annual_record(record: AnnualFinancial, expected_ticker: str,
                            start_year: int, end_year: int) -> dict[str, Any]:
     """Reject structurally invalid rows; retain valid-but-incomplete rows with warnings."""
