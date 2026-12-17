@@ -321,8 +321,9 @@ def test_build_metrics_derives_both_five_year_indicators_when_inputs_exist():
         ))
     result = build_long_term_metrics(rows, current_price=100)
     assert result["forecast_5y_fcf_per_share_cagr"]["status"] == "model_based"
-    assert result["risk_adjusted_5y_annual_return"]["status"] == "scenario_based"
-    assert result["risk_adjusted_5y_annual_return"]["current_p_to_fcf"] > 0
+    risk = result["risk_adjusted_5y_annual_return"]
+    assert risk["status"] == "not_configured"
+    assert "历史估值倍数序列" in risk["reason"]
 
 
 def test_risk_adjusted_fcf_return_refuses_negative_current_fcf():
@@ -625,3 +626,14 @@ def test_forecast_validation_flags_share_count_methodology_change():
     )
     assert result["status"] == "caution"
     assert any("股数来源变化" in item for item in result["checks"])
+
+
+
+@pytest.mark.parametrize("price", [50.0, 100.0, 200.0])
+def test_risk_adjusted_fcf_return_fails_closed_without_independent_valuation_history(price):
+    from trading_tool.long_term_value import risk_adjusted_return_from_fcf
+
+    result = risk_adjusted_return_from_fcf(price, 5.0, 8.0)
+    assert result["status"] == "not_configured"
+    assert "历史估值倍数序列" in result["reason"]
+    assert "股价会在收益率公式中抵消" in result["reason"]

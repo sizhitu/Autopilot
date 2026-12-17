@@ -37,7 +37,9 @@ def test_build_payload_recomputes_metrics_using_price_and_archive_records():
     assert payload["ticker"] == "ETN"
     assert payload["latest_fiscal_year"] == 2025
     assert payload["metrics"]["forecast_5y_fcf_per_share_cagr"]["status"] == "model_based"
-    assert payload["metrics"]["risk_adjusted_5y_annual_return"]["status"] == "scenario_based"
+    risk = payload["metrics"]["risk_adjusted_5y_annual_return"]
+    assert risk["status"] == "not_configured"
+    assert "历史估值倍数序列" in risk["reason"]
     assert payload["metrics"]["fcf_trend"]["status"] == "positive_improving"
 
 
