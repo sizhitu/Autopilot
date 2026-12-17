@@ -1,6 +1,13 @@
 name: Daily financial cold storage
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "trading_tool/financial_cold_storage.py"
+      - "scripts/archive/financial_cold_storage.py"
+      - ".github/workflows/financial-cold-storage.yml"
   schedule:
     - cron: "35 2 * * *"
   workflow_dispatch:
@@ -37,7 +44,7 @@ jobs:
         env:
           DATA_REPO_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
-          SYMBOLS: ${{ inputs.symbols || 'all' }}
+          SYMBOLS: ${{ inputs.symbols || (github.event_name == 'push' && 'cn') || 'all' }}
         run: |
           if [ -z "$DATA_REPO_TOKEN" ]; then
             echo "::error::Missing DATA_REPO_TOKEN with write access to sizhitu/Autopilot-data."
