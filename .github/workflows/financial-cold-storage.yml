@@ -78,7 +78,7 @@ jobs:
         working-directory: app
         env:
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
-          SYMBOLS: ${{ inputs.symbols || 'all' }}
+          SYMBOLS: ${{ inputs.symbols || (github.event_name == 'push' && 'cn') || 'all' }}
         run: |
           PYTHONPATH=trading_tool python scripts/archive/financial_cold_storage.py \
             --out ../data-repo/data/financial --years 10 --symbols "$SYMBOLS"
