@@ -1,3 +1,4 @@
+import pytest
 from datetime import date
 from trading_tool.financial_cold_storage import AKShareProvider, _report_year, _unit_multiplier
 
