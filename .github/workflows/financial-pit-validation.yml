@@ -2,7 +2,7 @@ name: Historical financial PIT validation
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/pit-calibrated-fcf-return-model]
     paths:
       - "scripts/validate_financial_pit.py"
       - "trading_tool/long_term_value.py"
