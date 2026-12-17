@@ -456,18 +456,25 @@ def implied_5y_fcf_growth_from_price(
             or years <= 0 or fade_years <= 0 or iterations < 1):
         return {"status": "not_applicable", "reason": "反向现金流估值参数无效"}
 
-    def horizon_value(growth: float) -> float:
-        projected = base_fcf * ((1 + growth) ** years) * factor
-        value = 0.0
+    def intrinsic_value(growth: float) -> float:
+        projected = base_fcf
+        cash_flows = []
+        for _ in range(years):
+            projected *= 1 + growth
+            cash_flows.append(projected * factor)
         for step in range(1, fade_years + 1):
             annual_growth = growth + (stable_growth - growth) * step / fade_years
             projected *= 1 + annual_growth
-            value += projected / ((1 + discount_rate) ** step)
-        terminal = projected * (1 + stable_growth) / (discount_rate - stable_growth)
-        return value + terminal / ((1 + discount_rate) ** fade_years)
+            cash_flows.append(projected * factor)
+        value = sum(
+            cash_flow / ((1 + discount_rate) ** period)
+            for period, cash_flow in enumerate(cash_flows, start=1)
+        )
+        terminal = projected * factor * (1 + stable_growth) / (discount_rate - stable_growth)
+        return value + terminal / ((1 + discount_rate) ** (years + fade_years))
 
-    value_low = horizon_value(low)
-    value_high = horizon_value(high)
+    value_low = intrinsic_value(low)
+    value_high = intrinsic_value(high)
     if price < value_low or price > value_high:
         return {
             "status": "not_bracketed",
@@ -479,7 +486,7 @@ def implied_5y_fcf_growth_from_price(
     left, right = low, high
     for _ in range(iterations):
         middle = (left + right) / 2
-        if horizon_value(middle) < price:
+        if intrinsic_value(middle) < price:
             left = middle
         else:
             right = middle
@@ -487,7 +494,7 @@ def implied_5y_fcf_growth_from_price(
     return {
         "status": "ok",
         "implied_5y_fcf_per_share_cagr": implied,
-        "value_at_implied_growth": horizon_value(implied),
+        "intrinsic_value_at_implied_growth": intrinsic_value(implied),
         "growth_search_range": [low, high],
         "cost_of_equity": discount_rate,
         "terminal_growth": stable_growth,
