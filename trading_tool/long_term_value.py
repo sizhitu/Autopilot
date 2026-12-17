@@ -385,9 +385,12 @@ def validate_forecast_quality(records: Sequence[AnnualFinancial],
     ordered = sorted(records, key=lambda row: row.fiscal_year)
     value = _finite_number(forecast.get("value"))
     if value is None:
-        return {"status": "unavailable", "label": "暂不可解读",
-                "interpretation": forecast.get("reason") or "预测数据不足，暂不作增长判断",
-                "checks": []}
+        reason = forecast.get("reason") or "预测数据不足，暂不作增长判断"
+        blocked = forecast.get("status") == "caution"
+        return {"status": "caution" if blocked else "unavailable",
+                "label": "需核实数据口径" if blocked else "暂不可解读",
+                "interpretation": reason,
+                "checks": [reason] if blocked else []}
 
     latest_year = ordered[-1].fiscal_year if ordered else None
     by_year = {row.fiscal_year: row for row in ordered}
