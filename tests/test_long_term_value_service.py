@@ -58,3 +58,46 @@ def test_build_payload_does_not_invent_risk_return_without_price():
     }
     payload = build_long_term_value_payload(snapshot)
     assert payload["metrics"]["risk_adjusted_5y_annual_return"]["status"] == "not_configured"
+
+
+
+def test_load_financial_snapshot_caches_success_for_fifteen_minutes(monkeypatch):
+    import base64
+    import json
+
+    from trading_tool import long_term_value_service as service
+
+    service._CACHE.clear()
+    monkeypatch.setenv("DATA_REPO_TOKEN", "test-token")
+    clock = [1_000.0]
+    monkeypatch.setattr(service.time, "time", lambda: clock[0])
+    calls = []
+    payload = {"ticker": "ETN", "records": [{"fiscal_year": 2025}]}
+    encoded = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
+
+    class Response:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def read(self):
+            return json.dumps({"content": encoded}).encode("utf-8")
+
+    def fake_urlopen(request, timeout):
+        assert request.get_header("Authorization") == "Bearer test-token"
+        assert timeout == 10
+        calls.append(request.full_url)
+        return Response()
+
+    monkeypatch.setattr(service, "urlopen", fake_urlopen)
+    first = service.load_financial_snapshot("ETN")
+    clock[0] += 899
+    second = service.load_financial_snapshot("ETN")
+    assert first == second == payload
+    assert len(calls) == 1
+
+    clock[0] += 2
+    third = service.load_financial_snapshot("ETN")
+    assert third == payload
+    assert len(calls) == 2
+    service._CACHE.clear()
