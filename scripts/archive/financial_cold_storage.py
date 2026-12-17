@@ -10,7 +10,8 @@ import pandas as pd
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/"trading_tool"))
 from financial_cold_storage import AKShareProvider
-from long_term_value import CN_COMPANIES, SEC_COMPANIES, AnnualFinancial, SECProvider, build_long_term_metrics
+from long_term_value import (CN_COMPANIES, SEC_COMPANIES, AnnualFinancial,
+                             SECProvider, build_long_term_metrics, normalize_announcement_date)
 
 def _hash(row:dict[str,Any])->str:
     stable={k:row.get(k) for k in sorted(row) if k not in {"fetched_at_utc","record_hash"}}
@@ -66,6 +67,9 @@ def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str)-
     if not combined.empty:
         current=combined.sort_values("fetched_at_utc").drop_duplicates(["ticker","fiscal_year"],keep="last")
         latest={str(int(row["fiscal_year"])):{k:_clean(v) for k,v in row.to_dict().items()} for _,row in current.iterrows()}
+    # Normalize historical records too, not only newly fetched provider rows.
+    for row in latest.values():
+        row["announcement_date"] = normalize_announcement_date(row.get("announcement_date"))
     fields=AnnualFinancial.__dataclass_fields__
     latest_records=[AnnualFinancial(**{k:v for k,v in row.items() if k in fields}) for row in latest.values()]
     metrics=build_long_term_metrics(latest_records)

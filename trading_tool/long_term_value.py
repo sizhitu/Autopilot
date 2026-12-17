@@ -51,6 +51,7 @@ class FinancialDataError(RuntimeError):
 
 @dataclass(frozen=True)
 class AnnualFinancial:
+    """One fiscal-year record; monetary amounts use major currency units and shares are absolute counts."""
     ticker: str
     fiscal_year: int
     cfo: float | None
@@ -85,6 +86,23 @@ class AnnualFinancial:
         result["fcf"] = self.fcf
         result["fcf_per_share"] = self.fcf_per_share
         return result
+
+
+def normalize_announcement_date(value: Any) -> str | None:
+    """Normalize provider filing dates to ISO 8601 calendar dates."""
+    if value is None:
+        return None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    try:
+        if len(raw) == 8 and raw.isdigit():
+            parsed = date(int(raw[:4]), int(raw[4:6]), int(raw[6:8]))
+        else:
+            parsed = date.fromisoformat(raw[:10])
+    except (TypeError, ValueError):
+        return None
+    return parsed.isoformat()
 
 
 def _finite_number(value: Any) -> float | None:
@@ -500,7 +518,7 @@ def parse_sec_companyfacts(ticker: str, payload: Mapping[str, Any],
             amount_unit=(a or {}).get("unit", "unknown"),
             share_count_basis="reported_diluted_weighted_average",
             source="SEC EDGAR companyfacts",
-            announcement_date=max([x.get("filed", "") for x in (a, b, c) if x] or [""]) or None,
+            announcement_date=normalize_announcement_date(max([x.get("filed", "") for x in (a, b, c) if x] or [""])),
             cfo_tag=(a or {}).get("tag"), capex_tag=(b or {}).get("tag"),
             shares_tag=(c or {}).get("tag"),
             revenue=_finite_number(d.get("val")) if d else None,
@@ -603,22 +621,28 @@ def parse_tushare_annual_financials(ticker: str, cashflow_rows: Sequence[Mapping
     result = []
     for year in range(start_year, end_year + 1):
         cf, inc = cashflows.get(year), incomes.get(year)
-        cfo = _finite_number((cf or {}).get("n_cashflow_act"))
-        capex = _finite_number((cf or {}).get("c_pay_acq_const_fiolta"))
-        net_income = _finite_number((inc or {}).get("n_income_attr_p"))
-        revenue = _finite_number((inc or {}).get("total_revenue"))
+        # TuShare monetary statement fields are CNY 10k; normalize all amounts to CNY.
+        amount_scale = 10_000.0
+        cfo_raw = _finite_number((cf or {}).get("n_cashflow_act"))
+        capex_raw = _finite_number((cf or {}).get("c_pay_acq_const_fiolta"))
+        net_income_raw = _finite_number((inc or {}).get("n_income_attr_p"))
+        revenue_raw = _finite_number((inc or {}).get("total_revenue"))
         diluted_eps = _finite_number((inc or {}).get("diluted_eps"))
-        # TuShare statement amounts and net income are normally CNY 10k; EPS is CNY/share.
-        # The ratio is therefore in 10k shares. This remains a proxy, never a reported WAVG.
+        cfo = cfo_raw * amount_scale if cfo_raw is not None else None
+        capex = capex_raw * amount_scale if capex_raw is not None else None
+        net_income = net_income_raw * amount_scale if net_income_raw is not None else None
+        revenue = revenue_raw * amount_scale if revenue_raw is not None else None
+        # EPS is CNY/share, so the normalized net income produces actual shares.
+        # This remains a proxy, never a reported weighted-average share count.
         proxy_shares = net_income / diluted_eps if (
             net_income is not None and diluted_eps is not None and diluted_eps > 0
         ) else None
         result.append(AnnualFinancial(
             ticker=ticker, fiscal_year=year, cfo=cfo, capex=capex,
             diluted_shares=proxy_shares, currency="CNY",
-            amount_unit="CNY 10k (verify source metadata)",
+            amount_unit="CNY",
             share_count_basis="diluted_eps_derived_proxy" if proxy_shares else "unavailable",
-            source="TuShare Pro", announcement_date=(cf or {}).get("ann_date"),
+            source="TuShare Pro", announcement_date=normalize_announcement_date((cf or {}).get("ann_date")),
             cfo_tag="n_cashflow_act", capex_tag="c_pay_acq_const_fiolta",
             shares_tag="n_income_attr_p / diluted_eps (proxy)" if proxy_shares else None,
             revenue=revenue, revenue_tag="total_revenue",

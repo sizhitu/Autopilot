@@ -5,9 +5,11 @@ import inspect
 import time
 from typing import Any, Mapping, Sequence
 try:
-    from .long_term_value import AnnualFinancial, CN_COMPANIES, FinancialDataError, _finite_number
+    from .long_term_value import (AnnualFinancial, CN_COMPANIES, FinancialDataError,
+                                 _finite_number, normalize_announcement_date)
 except ImportError:  # script execution with trading_tool on PYTHONPATH
-    from long_term_value import AnnualFinancial, CN_COMPANIES, FinancialDataError, _finite_number
+    from long_term_value import (AnnualFinancial, CN_COMPANIES, FinancialDataError,
+                                  _finite_number, normalize_announcement_date)
 
 def _as_records(frame: Any) -> list[dict[str, Any]]:
     if frame is None: return []
