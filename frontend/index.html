@@ -4378,10 +4378,16 @@ function loadLongTermValue(symbol, closePrice, isStale) {
           const name = scenarioNames[item.name] || item.name || '情景';
           const probability = Number.isFinite(item.probability) ? (item.probability * 100).toFixed(0) + '%' : '-';
           const annualized = Number.isFinite(item.annualized_return) ? ((item.annualized_return >= 0 ? '+' : '') + (item.annualized_return * 100).toFixed(1) + '%') : '—';
-          return name + '：概率 ' + probability + ' · 年化回报 ' + annualized;
+          const exitMultiple = Number.isFinite(item.exit_multiple) ? item.exit_multiple.toFixed(1) + '倍退出估值' : '';
+          return name + '：概率 ' + probability + ' · 年化回报 ' + annualized + (exitMultiple ? ' · ' + exitMultiple : '');
         });
-        const multiple = Number.isFinite(risk.current_p_to_fcf) ? risk.current_p_to_fcf.toFixed(1) + ' 倍' : '暂不可计算';
-        riskBreakdown.textContent = '当前市值与自由现金流之比：' + multiple + '\n' + (rows.length ? rows.join('\n') : '暂无可用情景数据') + '\n期末估值假设：当前倍数的 75% / 100% / 125%。';
+        const qualityHint = risk.valuation_quality === 'assumption_based'
+          ? '估值依据：DCF隐含退出倍数（非历史回测）'
+          : (risk.valuation_quality === 'caution_proxy_shares' ? '数据提醒：股数含估算值，结果谨慎参考'
+            : (risk.valuation_quality === 'caution_forecast' ? '数据提醒：FCF预测存在质量警示' : ''));
+        riskBreakdown.textContent = (rows.length ? rows.join('\\n') : '暂无可用情景数据') +
+          '\\n退出估值依据：(1 + 永续增长率) ÷ (股权回报要求 - 永续增长率)' +
+          (qualityHint ? '\\n' + qualityHint : '');
         riskDetails.style.display = hasRiskValue && scenarios.length ? 'block' : 'none';
       }
       const historyText = typeof historical.value === 'number' && Number.isFinite(historical.value)
