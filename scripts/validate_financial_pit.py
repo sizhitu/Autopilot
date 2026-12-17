@@ -202,16 +202,17 @@ def build_daily_pit_valuation_series(
                 continue
             if row.fcf is None or row.diluted_shares is None or row.diluted_shares <= 0:
                 continue
-            candidates.append(row)
+            candidates.append((row, record))
         if not candidates:
             continue
-        row = max(candidates, key=lambda item: item.fiscal_year)
+        # Keep the SEC provenance attached to the exact fiscal-year row selected.
+        row, selected_record = max(candidates, key=lambda item: item[0].fiscal_year)
         if row.fcf <= 0:
             continue
         # The share count must be rolled forward from its own filing date.
         # CFO/CapEx may have been filed later; using the latest date across all
         # facts would miss splits between the share filing and the final fact.
-        share_history = (record.sec_fact_history or {}).get("diluted_shares", [])
+        share_history = (selected_record.sec_fact_history or {}).get("diluted_shares", [])
         eligible_share_facts = [
             item for item in share_history
             if item.get("filed") and str(item["filed"])[:10] <= cutoff.isoformat()

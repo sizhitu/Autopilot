@@ -164,3 +164,36 @@ def test_forward_backtest_fails_closed_when_trailing_history_is_insufficient():
     )
     assert report["sample_count"] == 0
     assert report["summary_by_horizon_and_valuation_bucket"]["1y"]["低估值（≤历史P25）"]["count"] == 0
+
+
+def test_daily_pit_keeps_selected_fiscal_year_sec_provenance_attached():
+    from trading_tool.long_term_value import AnnualFinancial
+
+    older = AnnualFinancial(
+        ticker="ETN", fiscal_year=2023, cfo=100, capex=20,
+        diluted_shares=10, currency="USD", amount_unit="USD",
+        share_count_basis="reported_diluted_weighted_average",
+        source="SEC fixture",
+        sec_fact_history={
+            "cfo": [{"filed": "2024-02-01", "accn": "old", "val": 100, "tag": "cfo", "unit": "USD"}],
+            "capex": [{"filed": "2024-02-01", "accn": "old", "val": 20, "tag": "capex", "unit": "USD"}],
+            "diluted_shares": [{"filed": "2024-02-01", "accn": "old", "val": 10, "tag": "shares", "unit": "shares"}],
+        },
+    )
+    newer = AnnualFinancial(
+        ticker="ETN", fiscal_year=2024, cfo=120, capex=30,
+        diluted_shares=11, currency="USD", amount_unit="USD",
+        share_count_basis="reported_diluted_weighted_average",
+        source="SEC fixture",
+        sec_fact_history={
+            "cfo": [{"filed": "2026-02-01", "accn": "new", "val": 120, "tag": "cfo", "unit": "USD"}],
+            "capex": [{"filed": "2026-02-01", "accn": "new", "val": 30, "tag": "capex", "unit": "USD"}],
+            "diluted_shares": [{"filed": "2026-02-01", "accn": "new", "val": 11, "tag": "shares", "unit": "shares"}],
+        },
+    )
+    prices = [{"date": "2025-02-10", "close_as_traded_estimate": 100}]
+    series = build_daily_pit_valuation_series([older, newer], prices, [])
+    assert len(series) == 1
+    assert series[0]["latest_public_fiscal_year"] == 2023
+    assert series[0]["diluted_shares_filed_date"] == "2024-02-01"
+    assert abs(series[0]["p_fcf_proxy"] - 12.5) < 1e-9
