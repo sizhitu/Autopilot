@@ -51,6 +51,7 @@ class FinancialDataError(RuntimeError):
 
 @dataclass(frozen=True)
 class AnnualFinancial:
+    """One fiscal-year record; monetary amounts use major currency units and shares are absolute counts."""
     ticker: str
     fiscal_year: int
     cfo: float | None
