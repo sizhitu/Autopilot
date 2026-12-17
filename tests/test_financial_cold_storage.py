@@ -1,0 +1,31 @@
+from datetime import date
+from trading_tool.financial_cold_storage import AKShareProvider, _report_year, _unit_multiplier
+
+class FakeAK:
+    def stock_financial_report_sina(self, stock, symbol):
+        if symbol == "现金流量表":
+            return [
+                {"报告日":"2024-12-31","单位":"元","经营活动产生的现金流量净额":"1,000,000",
+                 "购建固定资产、无形资产和其他长期资产支付的现金":"200,000","公告日期":"2025-04-01"},
+                {"报告日":"2024-09-30","单位":"元","经营活动产生的现金流量净额":"700,000"},
+            ]
+        return [{"报告日":"2024-12-31","单位":"元","营业总收入":"5,000,000",
+                 "归属于母公司所有者的净利润":"900,000","稀释每股收益":"0.9",
+                 "公告日期":"2025-04-01"}]
+
+def test_akshare_provider_annual_rows_and_proxy_shares():
+    rows=AKShareProvider(FakeAK()).fetch_annual_financials("600519.SH",1,date(2026,1,1))
+    assert len(rows)==1
+    row=rows[0]
+    assert row.fiscal_year==2024
+    assert row.fcf==800_000
+    assert row.revenue==5_000_000
+    assert row.diluted_shares==1_000_000
+    assert row.share_count_basis=="diluted_eps_derived_proxy"
+
+def test_akshare_unit_conversion():
+    assert _unit_multiplier({"单位":"万元"})==(10_000,"CNY")
+
+def test_report_year_excludes_quarterly_rows():
+    assert _report_year({"报告日":"2024-12-31"})==2024
+    assert _report_year({"报告日":"2024-09-30"}) is None
