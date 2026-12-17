@@ -29,3 +29,27 @@ def test_akshare_unit_conversion():
 def test_report_year_excludes_quarterly_rows():
     assert _report_year({"报告日":"2024-12-31"})==2024
     assert _report_year({"报告日":"2024-09-30"}) is None
+
+
+def test_akshare_provider_paces_requests_and_retries(monkeypatch):
+    import trading_tool.financial_cold_storage as module
+    sleeps = []
+    ticks = iter([0.0, 1.0, 4.0])
+    monkeypatch.setattr(module.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(module.time, "sleep", lambda seconds: sleeps.append(seconds))
+    class FakeAK:
+        def __init__(self): self.calls = 0
+        def stock_financial_report_sina(self, stock, symbol):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("temporary upstream error")
+            return []
+    provider = AKShareProvider(FakeAK(), min_interval=2, max_retries=1)
+    try:
+        provider._fetch_statement("600519", "现金流量表")
+    except RuntimeError:
+        pass
+    # Retry backoff after the first failed request; next request observes the
+    # configured minimum interval as well (the fake monotonic clock is controlled).
+    assert provider._ak.calls == 2
+    assert sleeps == [1, 1]
