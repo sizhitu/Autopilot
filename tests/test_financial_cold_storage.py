@@ -99,7 +99,7 @@ def test_akshare_provider_uses_sz_prefix_for_shenzhen_tickers():
     assert provider._ak.calls == ["sz300750", "sz300750"]
 
 
-from trading_tool.financial_cold_storage import validate_annual_record
+from trading_tool.financial_cold_storage import validate_annual_record, write_staging_snapshot
 from trading_tool.long_term_value import AnnualFinancial
 
 
@@ -147,3 +147,17 @@ def test_quality_gate_rejects_structural_or_unusable_records(overrides, expected
     result = validate_annual_record(_quality_row(**overrides), "ETN", 2016, 2025)
     assert result["status"] == "rejected"
     assert expected in result["errors"]
+
+
+def test_normalized_staging_snapshot_is_written_outside_archive(tmp_path):
+    target = tmp_path / "staging" / "ETN" / "run.json"
+    entry = {
+        "record": {"ticker": "ETN", "fiscal_year": 2025, "cfo": 100},
+        "validation": {"status": "accepted", "quality": "pass", "errors": [], "warnings": []},
+    }
+    write_staging_snapshot(target, "ETN", "2026-12-17T00:00:00+00:00", [entry])
+    import json
+    payload = json.loads(target.read_text(encoding="utf-8"))
+    assert payload["stage"] == "normalized_before_archive"
+    assert payload["records"] == [entry]
+    assert not target.with_suffix(".json.tmp").exists()
