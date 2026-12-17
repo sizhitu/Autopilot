@@ -206,3 +206,30 @@ def test_archive_script_imports_legacy_validation_helper():
     assert "validate_annual_record" in imported
     assert "validate_existing_archive_rows" in imported
     assert "write_staging_snapshot" in imported
+
+
+def test_archive_clean_handles_multi_value_numpy_arrays_recursively():
+    import importlib.util
+    import numpy as np
+    from pathlib import Path
+
+    script = Path("scripts/archive/financial_cold_storage.py")
+    spec = importlib.util.spec_from_file_location("financial_cold_storage_script", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    value = {
+        "sec_fact_history": {
+            "cfo": np.array([
+                {"filed": "2025-02-20", "val": np.int64(100)},
+                {"filed": "2026-02-20", "val": np.int64(120)},
+            ], dtype=object)
+        },
+        "empty": np.float64("nan"),
+    }
+    cleaned = module._clean(value)
+    assert cleaned["sec_fact_history"]["cfo"] == [
+        {"filed": "2025-02-20", "val": 100},
+        {"filed": "2026-02-20", "val": 120},
+    ]
+    assert cleaned["empty"] is None
