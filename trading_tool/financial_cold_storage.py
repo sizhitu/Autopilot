@@ -222,3 +222,27 @@ class AKShareProvider:
                 shares_tag="归母净利润/稀释每股收益（代理值）" if shares is not None else None,
                 revenue=revenue,revenue_tag="营业总收入/营业收入"))
         return records
+
+
+def validate_existing_archive_rows(rows: Sequence[Mapping[str, Any]],
+                                   expected_ticker: str, start_year: int,
+                                   end_year: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Split legacy archive rows into retained and quarantined records."""
+    fields = AnnualFinancial.__dataclass_fields__
+    retained: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
+    for row in rows:
+        payload = dict(row)
+        try:
+            record = AnnualFinancial(**{key: payload[key] for key in fields if key in payload})
+            check = validate_annual_record(record, expected_ticker, start_year, end_year)
+        except (TypeError, ValueError) as exc:
+            check = {"status": "rejected", "quality": "rejected",
+                     "errors": ["invalid_legacy_record_schema", str(exc)],
+                     "warnings": []}
+        if check["status"] == "rejected":
+            rejected.append({"record": payload, "validation": check,
+                             "origin": "existing_archive"})
+        else:
+            retained.append(payload)
+    return retained, rejected
