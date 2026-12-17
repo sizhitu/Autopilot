@@ -322,8 +322,10 @@ def test_build_metrics_derives_both_five_year_indicators_when_inputs_exist():
     result = build_long_term_metrics(rows, current_price=100)
     assert result["forecast_5y_fcf_per_share_cagr"]["status"] == "model_based"
     risk = result["risk_adjusted_5y_annual_return"]
-    assert risk["status"] == "not_configured"
-    assert "历史估值倍数序列" in risk["reason"]
+    assert risk["status"] == "scenario_based"
+    assert risk["model"] == "dcf_implied_exit_multiple"
+    assert risk["valuation_quality"] == "assumption_based"
+    assert len(risk["scenarios"]) == 3
 
 
 def test_risk_adjusted_fcf_return_refuses_negative_current_fcf():
@@ -629,11 +631,23 @@ def test_forecast_validation_flags_share_count_methodology_change():
 
 
 
-@pytest.mark.parametrize("price", [50.0, 100.0, 200.0])
-def test_risk_adjusted_fcf_return_fails_closed_without_independent_valuation_history(price):
+def test_risk_adjusted_fcf_return_uses_independent_dcf_exit_multiple_and_is_price_sensitive():
     from trading_tool.long_term_value import risk_adjusted_return_from_fcf
 
-    result = risk_adjusted_return_from_fcf(price, 5.0, 8.0)
-    assert result["status"] == "not_configured"
-    assert "历史估值倍数序列" in result["reason"]
-    assert "股价会在收益率公式中抵消" in result["reason"]
+    cheap = risk_adjusted_return_from_fcf(50.0, 5.0, 8.0)
+    fair = risk_adjusted_return_from_fcf(100.0, 5.0, 8.0)
+    expensive = risk_adjusted_return_from_fcf(200.0, 5.0, 8.0)
+    assert cheap["status"] == fair["status"] == expensive["status"] == "scenario_based"
+    assert cheap["risk_adjusted_annual_return"] > fair["risk_adjusted_annual_return"]
+    assert fair["risk_adjusted_annual_return"] > expensive["risk_adjusted_annual_return"]
+    assert cheap["model"] == "dcf_implied_exit_multiple"
+    assert cheap["valuation_quality"] == "assumption_based"
+    assert len(cheap["scenarios"]) == 3
+    assert cheap["scenarios"][0]["exit_multiple"] != pytest.approx(50.0 / 5.0)
+
+
+def test_risk_adjusted_fcf_return_refuses_invalid_fcf_and_forecast():
+    from trading_tool.long_term_value import risk_adjusted_return_from_fcf
+
+    assert risk_adjusted_return_from_fcf(100, -1, 8)["status"] == "not_applicable"
+    assert risk_adjusted_return_from_fcf(100, 5, None)["status"] == "not_applicable"
