@@ -23,6 +23,8 @@ def _write_json(path:Path,payload:Any)->None:
     temp.replace(path)
 
 def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str)->dict[str,Any]:
+    if not records:
+        raise RuntimeError(f"{ticker}: provider returned zero annual rows; existing snapshot preserved")
     safe=ticker.replace(".","_"); path=root/"annual"/f"{safe}.parquet"; path.parent.mkdir(parents=True,exist_ok=True)
     incoming=[]
     for rec in records:
