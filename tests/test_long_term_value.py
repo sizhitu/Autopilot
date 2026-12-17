@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -792,3 +792,59 @@ def test_multistage_fcf_rejects_invalid_growth_input():
     for growth in (None, -1.1, 1.1):
         result = risk_adjusted_return_from_multistage_fcf(100, 5, growth)
         assert result["status"] == "not_applicable"
+
+
+def test_historical_pit_series_excludes_as_of_and_future_observations():
+    from trading_tool.long_term_value import risk_adjusted_return_from_historical_pit_series
+
+    as_of = date(2026, 12, 17)
+    rows = [
+        {"date": (as_of - timedelta(days=100 - i)).isoformat(), "p_fcf_proxy": 20 + i / 10}
+        for i in range(100)
+    ]
+    rows.extend([
+        {"date": as_of.isoformat(), "p_fcf_proxy": 999},
+        {"date": (as_of + timedelta(days=1)).isoformat(), "p_fcf_proxy": 1000},
+    ])
+    result = risk_adjusted_return_from_historical_pit_series(
+        100, 10, rows, as_of.isoformat(),
+        lookback_days=120, sample_step=5, minimum_observations=10,
+    )
+    assert result["status"] == "scenario_based"
+    assert result["model"] == "rolling_pit_historical_p_fcf_percentiles"
+    assert result["as_of_date"] == as_of.isoformat()
+    assert result["historical_sample_end"] < as_of.isoformat()
+    assert result["historical_multiple_percentiles"]["p75"] < 100
+
+
+def test_historical_pit_series_refuses_short_or_invalid_history():
+    from trading_tool.long_term_value import risk_adjusted_return_from_historical_pit_series
+
+    result = risk_adjusted_return_from_historical_pit_series(
+        100, 10,
+        [{"date": "2026-12-01", "p_fcf_proxy": 20},
+         {"date": "bad-date", "p_fcf_proxy": 30},
+         {"date": "2026-12-16", "p_fcf_proxy": -5}],
+        "2026-12-17",
+        lookback_days=365, sample_step=1, minimum_observations=24,
+    )
+    assert result["status"] == "insufficient_history"
+    assert result["historical_observation_count"] == 1
+
+
+def test_historical_pit_series_deduplicates_same_day_and_filters_future_data():
+    from trading_tool.long_term_value import risk_adjusted_return_from_historical_pit_series
+
+    as_of = date(2026, 12, 17)
+    rows = []
+    for i in range(40):
+        day = as_of - timedelta(days=40 - i)
+        rows.append({"date": day.isoformat(), "p_fcf_proxy": 15 + i})
+        if i == 10:
+            rows.append({"date": day.isoformat(), "p_fcf_proxy": 25})
+    result = risk_adjusted_return_from_historical_pit_series(
+        100, 10, rows, as_of.isoformat(),
+        lookback_days=60, sample_step=1, minimum_observations=24,
+    )
+    assert result["status"] == "scenario_based"
+    assert result["historical_observation_count"] == 40
