@@ -466,6 +466,46 @@ def validate_forecast_quality(records: Sequence[AnnualFinancial],
             cautions.append("每股数据使用估算股数，结果可能偏差")
             checks.append("估算股数年份：" + ", ".join(map(str, relevant_proxy)))
 
+    # A change in share-count methodology is a comparability break even when
+    # the numerical share count happens to move by less than the jump threshold.
+    comparable_rows = [by_year[year] for year in required_years if year in by_year]
+    basis_changes = [
+        (previous.fiscal_year, current.fiscal_year,
+         previous.share_count_basis, current.share_count_basis)
+        for previous, current in zip(comparable_rows, comparable_rows[1:])
+        if current.fiscal_year == previous.fiscal_year + 1
+        and previous.share_count_basis != current.share_count_basis
+    ]
+    if basis_changes:
+        cautions.append("稀释股数来源发生变化，年度每股数据可能不可直接比较")
+        checks.append("股数来源变化：" + "；".join(
+            f"{first}-{second} 年 {old} → {new}"
+            for first, second, old, new in basis_changes
+        ))
+
+    # Inspect cash-conversion stability without changing the forecast formula.
+    margin_rows = [
+        by_year[year] for year in required_years
+        if year in by_year and by_year[year].fcf is not None
+        and by_year[year].revenue is not None and by_year[year].revenue > 0
+    ]
+    if len(margin_rows) >= 3:
+        margins = [row.fcf / row.revenue for row in margin_rows]
+        margin_min, margin_max = min(margins), max(margins)
+        margin_median = median(margins)
+        recent_median = median(margins[-3:])
+        if margin_min <= 0:
+            cautions.append("历史窗口存在非正 FCF 利润率，现金流表现有波动")
+            checks.append(f"FCF/收入范围：{margin_min:.1%} 至 {margin_max:.1%}")
+        if margin_max - margin_min >= 0.20:
+            cautions.append("FCF 利润率波动较大，历史中位数未必代表可持续水平")
+            checks.append(f"FCF/收入区间：{margin_min:.1%} 至 {margin_max:.1%}")
+        if abs(recent_median - margin_median) >= 0.10:
+            cautions.append("最近三年 FCF 利润率与五年中位数差异较大")
+            checks.append(
+                f"FCF/收入中位数：五年 {margin_median:.1%}；最近三年 {recent_median:.1%}"
+            )
+
     # A large gap between the five-year and recent three-year revenue trends
     # signals that the long window may be dominated by an earlier growth phase.
     if latest_year is not None:
