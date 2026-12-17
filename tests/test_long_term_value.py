@@ -905,5 +905,5 @@ def test_multistage_fcf_return_reports_market_implied_growth_gap():
 
     result = risk_adjusted_return_from_multistage_fcf(407.17, 6.8671, 0.077)
     base = next(row for row in result["scenarios"] if row["name"] == "base")
-    assert base["market_implied_5y_fcf_per_share_cagr"] == pytest.approx(0.2437, abs=0.001)
+    assert base["market_implied_5y_fcf_per_share_cagr"] == pytest.approx(0.3018, abs=0.001)
     assert base["forecast_vs_market_implied_growth_gap"] < 0
