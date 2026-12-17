@@ -13,7 +13,7 @@ import argparse
 import json
 import math
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -72,6 +72,11 @@ def first_fully_disclosed_record(record: AnnualFinancial) -> tuple[date, AnnualF
     return None
 
 
+def restore_split_adjusted_close(close: float, bar_timestamp: int, splits: list[dict[str, Any]]) -> tuple[float, float]:
+    factor = math.prod(float(item['ratio']) for item in splits if int(item['timestamp']) > int(bar_timestamp))
+    return float(close) * factor, factor
+
+
 def fetch_yahoo_daily(symbol: str, session: requests.Session | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Fetch max daily history and split events; return split-restored as-traded closes."""
     client = session or requests.Session()
@@ -118,13 +123,12 @@ def fetch_yahoo_daily(symbol: str, session: requests.Session | None = None) -> t
                 # Yahoo's historical close is split-adjusted. Restore the price
                 # unit that actually traded on this date for pairing with shares
                 # reported on the same historical share basis.
-                factor = math.prod(item["ratio"] for item in splits
-                                   if item["timestamp"] > int(stamp))
+                close_as_traded, factor = restore_split_adjusted_close(float(close), int(stamp), splits)
                 rows.append({
                     "date": local_date.isoformat(),
                     "close_split_adjusted": float(close),
                     "split_restore_factor": factor,
-                    "close_as_traded_estimate": float(close) * factor,
+                    "close_as_traded_estimate": close_as_traded,
                 })
             rows.sort(key=lambda item: item["date"])
             if not rows:
@@ -226,7 +230,7 @@ def main() -> int:
     args = parser.parse_args()
     report = {
         "method": "strict_pit_historical_p_fcf_diagnostic",
-        "generated_at_utc": datetime.now().astimezone().isoformat(),
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "symbols": {},
         "errors": {},
     }
