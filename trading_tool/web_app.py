@@ -1907,6 +1907,43 @@ async def get_daily(symbol: str, limit: int = Query(0, description="0=全部，>
 
 
 # ================================================================
+#  长期价值指标 API（只读财务冷备，不进入行情请求链路）
+# ================================================================
+@app.get("/api/long-term-value/{symbol}")
+async def get_long_term_value(
+    symbol: str,
+    price: Optional[float] = Query(None, gt=0, description="行情接口返回的最新收盘价"),
+    request: Request = None,
+    authorization: Optional[str] = Header(None),
+):
+    """从独立财务冷备读取年度记录；价格由前端复用已有行情结果传入。"""
+    from long_term_value_service import (
+        build_long_term_value_payload,
+        load_financial_snapshot,
+        normalize_financial_ticker,
+    )
+
+    ticker = normalize_financial_ticker(symbol)
+    if not ticker:
+        raise HTTPException(status_code=400, detail="暂不支持该标的的长期财务分析")
+    if not _is_free_preview_symbol(symbol):
+        _require_pro(authorization)
+    _rate_check(authorization, request, "long_term_value", 30, 60)
+
+    try:
+        snapshot = await asyncio.to_thread(load_financial_snapshot, ticker)
+        payload = build_long_term_value_payload(snapshot, current_price=price)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    return _to_jsonable({"success": True, **payload})
+
+
+# ================================================================
 #  自选看板 API（按用户）
 # ================================================================
 
