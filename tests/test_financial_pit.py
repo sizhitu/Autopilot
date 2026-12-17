@@ -105,19 +105,62 @@ def test_daily_pit_series_uses_latest_public_facts_and_rolls_shares_through_spli
         share_count_basis="reported_diluted_weighted_average",
         source="SEC fixture",
         sec_fact_history={
-            "cfo": [{"filed": "2025-02-05", "accn": "1", "val": 100, "tag": "cfo", "unit": "USD"}],
-            "capex": [{"filed": "2025-02-05", "accn": "1", "val": 20, "tag": "capex", "unit": "USD"}],
+            "cfo": [{"filed": "2025-02-06", "accn": "2", "val": 100, "tag": "cfo", "unit": "USD"}],
+            "capex": [{"filed": "2025-02-06", "accn": "2", "val": 20, "tag": "capex", "unit": "USD"}],
             "diluted_shares": [{"filed": "2025-02-05", "accn": "1", "val": 10, "tag": "shares", "unit": "shares"}],
         },
     )
     prices = [
-        {"date": "2025-02-06", "close_as_traded_estimate": 100},
-        {"date": "2025-02-07", "close_as_traded_estimate": 40},
+        {"date": "2025-02-07", "close_as_traded_estimate": 100 / 3},
+        {"date": "2025-02-10", "close_as_traded_estimate": 40},
     ]
     splits = [{"date": "2025-02-07", "ratio": 3.0, "timestamp": 1}]
     series = build_daily_pit_valuation_series([record], prices, splits)
     assert len(series) == 2
-    assert series[0]["p_fcf_proxy"] == 12.5
-    assert series[0]["diluted_shares_in_session_units"] == 10
+    assert abs(series[0]["p_fcf_proxy"] - 12.5) < 1e-9
+    assert series[0]["diluted_shares_in_session_units"] == 30
     assert series[1]["diluted_shares_in_session_units"] == 30
-    assert series[1]["p_fcf_proxy"] == 15.0
+    assert series[1]["diluted_shares_filed_date"] == "2025-02-05"
+    assert abs(series[1]["p_fcf_proxy"] - 15.0) < 1e-9
+
+
+def test_forward_backtest_uses_trailing_history_only_and_adjusted_close_returns():
+    from scripts.validate_financial_pit import build_forward_return_backtest
+
+    prices = []
+    valuations = []
+    # 800 trading sessions; quarterly samples; enough trailing history.
+    for i in range(800):
+        day = f"2020-{(i // 28) % 12 + 1:02d}-{(i % 28) + 1:02d}"
+        # Avoid requiring real calendar continuity in this pure index-based fixture.
+        prices.append({"date": day, "adjusted_close_total_return": 100.0 + i})
+        if i < 300:
+            multiple = 20.0
+        elif i < 550:
+            multiple = 25.0
+        else:
+            multiple = 30.0
+        valuations.append({"date": day, "p_fcf_proxy": multiple})
+
+    report = build_forward_return_backtest(
+        valuations, prices, horizons={"1y": 20}, sample_step=10, lookback=252
+    )
+    assert report["return_basis"].startswith("Yahoo adjusted close")
+    assert report["sample_count"] > 0
+    assert report["overlapping_samples"] is True
+    assert all("max_drawdown" in row and "total_return" in row for row in report["samples"])
+    assert all(group["count"] >= 0 for group in
+               report["summary_by_horizon_and_valuation_bucket"]["1y"].values())
+
+
+def test_forward_backtest_fails_closed_when_trailing_history_is_insufficient():
+    from scripts.validate_financial_pit import build_forward_return_backtest
+
+    prices = [{"date": f"2025-01-{i:02d}", "adjusted_close_total_return": 100 + i}
+              for i in range(1, 20)]
+    valuations = [{"date": row["date"], "p_fcf_proxy": 20.0} for row in prices]
+    report = build_forward_return_backtest(
+        valuations, prices, horizons={"1y": 2}, sample_step=1, lookback=252
+    )
+    assert report["sample_count"] == 0
+    assert report["summary_by_horizon_and_valuation_bucket"]["1y"]["低估值（≤历史P25）"]["count"] == 0
