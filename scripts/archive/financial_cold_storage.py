@@ -23,18 +23,34 @@ def _write_json(path:Path,payload:Any)->None:
     temp.replace(path)
 
 def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str)->dict[str,Any]:
-    if not records:
-        raise RuntimeError(f"{ticker}: provider returned zero annual rows; existing snapshot preserved")
+    if not records or not any(any(getattr(r,k) is not None for k in ("cfo","capex","revenue","diluted_shares")) for r in records):
+        raise RuntimeError(f"{ticker}: no usable financial facts; existing snapshot preserved")
     safe=ticker.replace(".","_"); path=root/"annual"/f"{safe}.parquet"; path.parent.mkdir(parents=True,exist_ok=True)
+    old=pd.read_parquet(path) if path.exists() else pd.DataFrame()
+    def completeness(row:dict[str,Any])->int:
+        return sum(row.get(k) is not None and not pd.isna(row.get(k))
+                   for k in ("cfo","capex","revenue","diluted_shares"))
+    old_best={}
+    if not old.empty:
+        current=old.sort_values("fetched_at_utc").drop_duplicates(["ticker","fiscal_year"],keep="last")
+        old_best={int(row["fiscal_year"]):row.to_dict() for _,row in current.iterrows()}
     incoming=[]
     for rec in records:
-        row=rec.to_dict(); row["fetched_at_utc"]=fetched_at; row["record_hash"]=_hash(row); incoming.append(row)
-    new=pd.DataFrame(incoming); old=pd.read_parquet(path) if path.exists() else pd.DataFrame()
+        row=rec.to_dict()
+        previous=old_best.get(rec.fiscal_year)
+        # Do not replace a fuller saved annual record with a newly returned partial row.
+        if previous and completeness(row)<completeness(previous):
+            continue
+        row["fetched_at_utc"]=fetched_at
+        row["record_hash"]=_hash(row)
+        incoming.append(row)
+    new=pd.DataFrame(incoming)
     if not old.empty:
         known=set(old["record_hash"].dropna().astype(str)) if "record_hash" in old else set()
-        new=new[~new["record_hash"].astype(str).isin(known)]
+        if not new.empty: new=new[~new["record_hash"].astype(str).isin(known)]
         combined=pd.concat([old,new],ignore_index=True)
-    else: combined=new
+    else:
+        combined=new
     if not combined.empty:
         combined=combined.drop_duplicates(subset=["ticker","fiscal_year","record_hash"],keep="last")
         combined=combined.sort_values(["fiscal_year","fetched_at_utc"])
@@ -43,8 +59,10 @@ def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str)-
     if not combined.empty:
         current=combined.sort_values("fetched_at_utc").drop_duplicates(["ticker","fiscal_year"],keep="last")
         latest={str(int(row["fiscal_year"])):row.to_dict() for _,row in current.iterrows()}
-    metrics=build_long_term_metrics(records)
-    snapshot={"ticker":ticker,"fetched_at_utc":fetched_at,"record_count":len(records),
+    fields=AnnualFinancial.__dataclass_fields__
+    latest_records=[AnnualFinancial(**{k:v for k,v in row.items() if k in fields}) for row in latest.values()]
+    metrics=build_long_term_metrics(latest_records)
+    snapshot={"ticker":ticker,"fetched_at_utc":fetched_at,"record_count":len(latest_records),
       "history_years_available":metrics["history_years_available"],"data_quality":metrics["data_quality"],
       "latest_fiscal_year":metrics["latest_fiscal_year"],"metrics":metrics,"records":list(latest.values())}
     _write_json(root/"latest"/f"{safe}.json",snapshot)
