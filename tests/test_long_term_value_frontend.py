@@ -9,6 +9,8 @@ def test_long_term_value_panel_is_loaded_outside_quote_request_path():
     assert 'id="ltvRiskDetails"' in html
     assert 'id="ltvRiskBreakdown"' in html
     assert "近两年现金流：" in html
+    assert 'id="ltvDataQuality"' not in html
+    assert "字段完整度：" not in html
     assert "历史5年每股 FCF CAGR：" in html
     assert "loadLongTermValue(symbol, json.meta && json.meta.last_close, !!json.stale);" in html
     assert "api('/api/long-term-value/'" in html
