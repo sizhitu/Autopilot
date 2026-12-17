@@ -30,9 +30,9 @@ jobs:
 
       - name: Validate secrets
         env:
-          DATA_REPO_TOKEN: \${{ secrets.DATA_REPO_TOKEN }}
-          SEC_USER_AGENT: \${{ secrets.SEC_USER_AGENT }}
-          SYMBOLS: \${{ inputs.symbols || 'all' }}
+          DATA_REPO_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          SYMBOLS: ${{ inputs.symbols || 'all' }}
         run: |
           if [ -z "$DATA_REPO_TOKEN" ]; then
             echo "::error::Missing DATA_REPO_TOKEN with write access to sizhitu/Autopilot-data."
@@ -47,7 +47,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: sizhitu/Autopilot-data
-          token: \${{ secrets.DATA_REPO_TOKEN }}
+          token: ${{ secrets.DATA_REPO_TOKEN }}
           path: data-repo
 
       - name: Set up Python
@@ -65,8 +65,8 @@ jobs:
       - name: Fetch and archive annual financials
         working-directory: app
         env:
-          SEC_USER_AGENT: \${{ secrets.SEC_USER_AGENT }}
-          SYMBOLS: \${{ inputs.symbols || 'all' }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          SYMBOLS: ${{ inputs.symbols || 'all' }}
         run: |
           PYTHONPATH=trading_tool python scripts/archive/financial_cold_storage.py \
             --out ../data-repo/data/financial --years 10 --symbols "$SYMBOLS"
