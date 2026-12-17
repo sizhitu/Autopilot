@@ -1545,16 +1545,20 @@ body.landing-locked #freeBanner { display: none !important; }
         <div style="margin-top:5px;font-size:11px;color:var(--text-dim);">
           <span id="ltvFcfTrend">近两年现金流：-</span>
         </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px;padding:7px 0 2px;">
-          <span style="font-size:12px;">未来5年每股 FCF CAGR</span>
-          <b id="ltvForecastValue" class="ltv-metric-value ltv-neutral" style="font-size:22px;">-</b>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:8px;">
+          <div style="min-width:0;">
+            <div style="font-size:12px;">未来5年每股 FCF CAGR</div>
+            <b id="ltvForecastValue" class="ltv-metric-value ltv-neutral" style="display:block;font-size:22px;margin-top:3px;">-</b>
+          </div>
+          <div style="min-width:0;">
+            <div style="font-size:12px;">风险调整后年化回报</div>
+            <b id="ltvRiskValue" class="ltv-metric-value ltv-neutral" style="display:block;font-size:22px;margin-top:3px;">-</b>
+          </div>
         </div>
-        <div id="ltvForecastHint" style="font-size:11px;line-height:1.5;color:var(--text-dim);"></div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px;padding:7px 0 2px;">
-          <span style="font-size:12px;">风险调整后年化回报</span>
-          <b id="ltvRiskValue" class="ltv-metric-value ltv-neutral" style="font-size:22px;">-</b>
+        <div style="margin-top:8px;font-size:11px;line-height:1.5;">
+          <div id="ltvForecastHint" style="color:var(--text-dim);"></div>
+          <div id="ltvRiskHint" style="margin-top:3px;color:var(--text-dim);"></div>
         </div>
-        <div id="ltvRiskHint" style="font-size:11px;line-height:1.5;color:var(--text-dim);"></div>
         <details id="ltvRiskDetails" style="margin-top:7px;border-top:1px solid var(--border);padding-top:6px;">
           <summary style="cursor:pointer;color:var(--text-dim);font-size:11px;">估值情景</summary>
           <div id="ltvRiskBreakdown" style="margin-top:6px;font-size:11px;line-height:1.55;color:var(--text-dim);white-space:pre-line;"></div>
