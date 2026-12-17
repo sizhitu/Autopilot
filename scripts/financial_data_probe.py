@@ -139,7 +139,12 @@ def probe_cn(ts_code: str, name: str, token: str, start_year: int, end_year: int
             if not start_year <= year <= end_year:
                 continue
             prev = out.get(year)
-            if prev is None or str(row.get("ann_date") or "") > str(prev.get("ann_date") or ""):
+            # Prefer the provider-marked latest revision when update_flag is supplied.
+            is_latest = str(row.get("update_flag") or "") == "1"
+            prev_is_latest = str((prev or {}).get("update_flag") or "") == "1"
+            if (prev is None or (is_latest and not prev_is_latest)
+                    or (is_latest == prev_is_latest
+                        and str(row.get("ann_date") or "") > str(prev.get("ann_date") or ""))):
                 out[year] = row
         return out
 
@@ -167,7 +172,9 @@ def probe_cn(ts_code: str, name: str, token: str, start_year: int, end_year: int
             "cfo_filed": a.get("ann_date") if a else None,
             "capex_filed": a.get("ann_date") if a else None,
             "shares_filed": b.get("ann_date") if b else None,
-            "currency_unit": "CNY (TuShare reported unit)",
+            "financial_statement_amount_unit": "TuShare statement amounts (commonly CNY 10k; verify returned API documentation)",
+            "diluted_share_proxy_unit": "10k shares if net income is CNY 10k and diluted_eps is CNY/share",
+            "fcf_per_share_proxy_unit": "CNY/share (derived proxy)",
             "status": "ok_with_share_proxy" if a and b and cfo not in (None, "") and capex not in (None, "") and shares_proxy else "missing_fields",
         })
     return rows
