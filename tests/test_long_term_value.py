@@ -736,3 +736,59 @@ def test_historical_multiple_return_filters_invalid_values_and_is_price_sensitiv
     )
     assert cheap["historical_observation_count"] == 5
     assert cheap["risk_adjusted_annual_return"] > expensive["risk_adjusted_annual_return"]
+
+
+def test_multistage_fcf_return_uses_explicit_growth_fade_not_fixed_exit_multiple():
+    from trading_tool.long_term_value import risk_adjusted_return_from_multistage_fcf
+
+    result = risk_adjusted_return_from_multistage_fcf(
+        current_price=100,
+        current_fcf_per_share=5,
+        forecast_5y_growth=0.10,
+        scenarios=[{
+            "name": "base", "probability": 1.0, "fcf_factor": 1.0,
+            "cost_of_equity": 0.10, "terminal_growth": 0.025,
+        }],
+    )
+    assert result["status"] == "scenario_based"
+    assert result["model"] == "multi_stage_fcf_fade_dcf"
+    assert result["market_exit_multiple_used"] is False
+    assert result["scenarios"][0]["terminal_fcf_per_share"] == pytest.approx(5 * 1.1 ** 5)
+    assert result["scenarios"][0]["exit_multiple"] > 0
+    assert result["valuation_quality"] == "fundamental_assumption_based"
+
+
+def test_multistage_fcf_value_increases_with_lower_discount_rate():
+    from trading_tool.long_term_value import risk_adjusted_return_from_multistage_fcf
+
+    def estimate(rate):
+        return risk_adjusted_return_from_multistage_fcf(
+            100, 5, 0.08,
+            scenarios=[{
+                "name": "base", "probability": 1.0, "fcf_factor": 1.0,
+                "cost_of_equity": rate, "terminal_growth": 0.025,
+            }],
+        )["scenarios"][0]["terminal_price"]
+
+    assert estimate(0.09) > estimate(0.11)
+
+
+def test_multistage_fcf_rejects_invalid_discount_and_terminal_growth():
+    from trading_tool.long_term_value import risk_adjusted_return_from_multistage_fcf
+
+    result = risk_adjusted_return_from_multistage_fcf(
+        100, 5, 0.08,
+        scenarios=[{
+            "name": "invalid", "probability": 1.0, "fcf_factor": 1.0,
+            "cost_of_equity": 0.025, "terminal_growth": 0.03,
+        }],
+    )
+    assert result["status"] == "not_applicable"
+
+
+def test_multistage_fcf_rejects_invalid_growth_input():
+    from trading_tool.long_term_value import risk_adjusted_return_from_multistage_fcf
+
+    for growth in (None, -1.1, 1.1):
+        result = risk_adjusted_return_from_multistage_fcf(100, 5, growth)
+        assert result["status"] == "not_applicable"
