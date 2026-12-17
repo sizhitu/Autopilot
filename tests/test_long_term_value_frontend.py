@@ -21,9 +21,9 @@ def test_long_term_value_panel_is_loaded_outside_quote_request_path():
 
 def test_risk_breakdown_is_compact_and_shows_scenarios():
     html = Path("frontend/index.html").read_text(encoding="utf-8")
-    assert "current_p_to_fcf" in html
     assert "annualized_return" in html
-    assert "期末估值假设：当前倍数的 75% / 100% / 125%" in html
+    assert "退出估值依据：(1 + 永续增长率) ÷ (股权回报要求 - 永续增长率)" in html
+    assert "DCF隐含退出倍数（非历史回测）" in html
     assert "0.5 × 下行偏差" not in html
     assert "该惩罚系数为简化启发式" not in html
     assert "风险调整方式：" not in html
