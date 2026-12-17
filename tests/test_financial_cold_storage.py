@@ -189,3 +189,20 @@ def test_legacy_archive_cleanup_rejects_wrong_ticker_and_keeps_other_valid_rows(
     assert len(retained) == 1
     assert len(rejected) == 1
     assert "ticker_mismatch" in rejected[0]["validation"]["errors"]
+
+
+def test_archive_script_imports_legacy_validation_helper():
+    import ast
+    from pathlib import Path
+
+    source = Path("scripts/archive/financial_cold_storage.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    imported = {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "financial_cold_storage"
+        for alias in node.names
+    }
+    assert "validate_annual_record" in imported
+    assert "validate_existing_archive_rows" in imported
+    assert "write_staging_snapshot" in imported
