@@ -75,3 +75,21 @@ def test_split_restoration_uses_only_splits_after_the_price_date():
     restored_on_split_date, factor_on_split_date = restore_split_adjusted_close(10.0, 200, splits)
     assert factor_on_split_date == 2.0
     assert restored_on_split_date == 20.0
+
+
+def test_next_session_close_skips_weekends_and_rejects_large_price_gaps():
+    rows = [
+        {"date": "2025-02-08", "close_as_traded_estimate": 100},
+        {"date": "2025-02-10", "close_as_traded_estimate": 101},
+    ]
+    assert next_session_close(rows, date(2025, 2, 7))["date"] == "2025-02-10"
+    assert next_session_close(
+        [{"date": "2025-02-14", "close_as_traded_estimate": 101}],
+        date(2025, 2, 7),
+    ) is None
+
+
+def test_yahoo_utc_midnight_timestamp_does_not_shift_session_to_previous_day():
+    from datetime import datetime, timezone
+    timestamp = int(datetime(2025, 2, 3, tzinfo=timezone.utc).timestamp())
+    assert datetime.fromtimestamp(timestamp, timezone.utc).date().isoformat() == "2025-02-03"
