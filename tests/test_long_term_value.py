@@ -602,7 +602,7 @@ def test_history_forecast_refuses_share_count_basis_change():
 def test_forecast_validation_flags_fcf_margin_instability():
     from trading_tool.long_term_value import validate_forecast_quality
 
-    rows = _forecast_window_with_margins([0.25, 0.22, -0.02, 0.24, 0.10, 0.08])
+    rows = _forecast_window_with_margins([0.30, 0.28, 0.25, 0.08, 0.05, 0.03])
     result = validate_forecast_quality(
         rows, {"value": 0.08, "status": "model_based"}
     )
