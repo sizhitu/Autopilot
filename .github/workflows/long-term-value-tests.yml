@@ -3,6 +3,7 @@ name: Long-term value tests
 on:
   push:
     branches:
+      - main
       - feat/long-term-investment-value
       - feat/financial-cold-storage
   pull_request:
