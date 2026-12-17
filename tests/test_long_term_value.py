@@ -329,3 +329,27 @@ def test_tushare_provider_success_fetches_both_statements_and_parses_annual_reco
     assert rows[0].fiscal_year == 2025
     assert rows[0].fcf_per_share == pytest.approx(4)
     assert rows[0].revenue == 2000
+
+
+def test_sec_provider_retries_rate_limit_with_backoff(monkeypatch):
+    from trading_tool import long_term_value as module
+    sleeps = []
+    monkeypatch.setattr(module.time, "sleep", lambda seconds: sleeps.append(seconds))
+    class Response:
+        def __init__(self, status): self.status_code = status; self.headers = {}
+        def raise_for_status(self):
+            if self.status_code == 429:
+                raise module.requests.HTTPError("rate limited")
+        def json(self): return {"facts": {"us-gaap": {}}}
+    class Session:
+        def __init__(self): self.calls = 0
+        def get(self, *args, **kwargs):
+            self.calls += 1
+            return Response(429 if self.calls == 1 else 200)
+    session = Session()
+    provider = SECProvider("Autopilot contact@example.com", session=session,
+                           min_interval=0, max_retries=2)
+    rows = provider.fetch_annual_financials("ETN", years=1, as_of=date(2026, 6, 1))
+    assert len(rows) == 1
+    assert session.calls == 2
+    assert sleeps == [1]
