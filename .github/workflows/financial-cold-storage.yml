@@ -18,6 +18,11 @@ on:
 permissions:
   contents: read
 
+# Prevent a scheduled run and a manual run from hitting providers concurrently.
+concurrency:
+  group: financial-cold-storage
+  cancel-in-progress: false
+
 jobs:
   archive:
     runs-on: ubuntu-latest
