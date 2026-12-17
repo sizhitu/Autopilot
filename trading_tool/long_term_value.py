@@ -1,0 +1,407 @@
+"""Long-horizon FCF and scenario-return primitives.
+
+This module is intentionally isolated from /api/quote. Provider access is opt-in;
+all calculations are pure functions and can be tested without network access.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from datetime import date
+from math import isfinite
+from typing import Any, Iterable, Mapping, Sequence
+
+import requests
+
+
+SEC_COMPANIES: dict[str, tuple[str, str]] = {
+    "ETN": ("Eaton plc", "0001551182"),
+    "ISRG": ("Intuitive Surgical, Inc.", "0001035267"),
+    "ASTS": ("AST SpaceMobile, Inc.", "0001780312"),
+}
+CN_COMPANIES: dict[str, str] = {
+    "600519.SH": "贵州茅台",
+    "300750.SZ": "宁德时代",
+    "002415.SZ": "海康威视",
+}
+
+SEC_COMPANYFACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
+TUSHARE_URL = "https://api.tushare.pro"
+
+CFO_TAGS = (
+    "NetCashProvidedByUsedInOperatingActivities",
+    "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
+)
+CAPEX_TAGS = (
+    "PaymentsToAcquirePropertyPlantAndEquipment",
+    "PaymentsToAcquireProductiveAssets",
+)
+DILUTED_SHARES_TAGS = ("WeightedAverageNumberOfDilutedSharesOutstanding",)
+
+
+class FinancialDataError(RuntimeError):
+    """Raised when a provider response is invalid or unavailable."""
+
+
+@dataclass(frozen=True)
+class AnnualFinancial:
+    ticker: str
+    fiscal_year: int
+    cfo: float | None
+    capex: float | None
+    diluted_shares: float | None
+    currency: str
+    amount_unit: str
+    share_count_basis: str
+    source: str
+    announcement_date: str | None = None
+    cfo_tag: str | None = None
+    capex_tag: str | None = None
+    shares_tag: str | None = None
+
+    @property
+    def fcf(self) -> float | None:
+        if self.cfo is None or self.capex is None:
+            return None
+        return self.cfo - abs(self.capex)
+
+    @property
+    def fcf_per_share(self) -> float | None:
+        fcf = self.fcf
+        if fcf is None or self.diluted_shares is None or self.diluted_shares <= 0:
+            return None
+        return fcf / self.diluted_shares
+
+    def to_dict(self) -> dict[str, Any]:
+        result = asdict(self)
+        result["fcf"] = self.fcf
+        result["fcf_per_share"] = self.fcf_per_share
+        return result
+
+
+def _finite_number(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if isfinite(number) else None
+
+
+def compute_cagr(start_value: float | None, end_value: float | None,
+                 years: int = 5) -> dict[str, Any]:
+    """CAGR is undefined for non-positive endpoints; never disguise a turnaround."""
+    start, end = _finite_number(start_value), _finite_number(end_value)
+    if years <= 0:
+        raise ValueError("years must be positive")
+    if start is None or end is None:
+        return {"value": None, "status": "missing_data", "reason": "起点或终点数据缺失"}
+    if start <= 0 or end <= 0:
+        return {"value": None, "status": "not_applicable",
+                "reason": "FCF 每股起点和终点必须均为正数；负值转正不计算 CAGR"}
+    return {"value": (end / start) ** (1.0 / years) - 1.0,
+            "status": "ok", "reason": None}
+
+
+def historical_fcf_per_share_cagr(records: Sequence[AnnualFinancial],
+                                   years: int = 5) -> dict[str, Any]:
+    """Compare the latest year with the year exactly N fiscal years earlier."""
+    valid = {r.fiscal_year: r.fcf_per_share for r in records}
+    if not valid:
+        return {"value": None, "status": "missing_data", "reason": "没有可用年度数据"}
+    latest_year = max(valid)
+    start_year = latest_year - years
+    if start_year not in valid or latest_year not in valid:
+        return {"value": None, "status": "missing_data",
+                "reason": f"缺少 {start_year} 或 {latest_year} 财年数据"}
+    return compute_cagr(valid[start_year], valid[latest_year], years)
+
+
+def forecast_fcf_per_share_cagr(base_fcf_per_share: float | None,
+                                 annual_fcf_growth: float,
+                                 annual_share_dilution: float = 0.0,
+                                 years: int = 5) -> dict[str, Any]:
+    """Transparent assumption-driven projection; not an opaque auto-forecast.
+
+    Growth and dilution are annual compound rates expressed as decimals.
+    The caller must supply an explicit, reviewed growth assumption.
+    """
+    base = _finite_number(base_fcf_per_share)
+    growth = _finite_number(annual_fcf_growth)
+    dilution = _finite_number(annual_share_dilution)
+    if years <= 0:
+        raise ValueError("years must be positive")
+    if base is None or growth is None or dilution is None:
+        return {"value": None, "terminal_fcf_per_share": None,
+                "status": "missing_data", "reason": "缺少基础 FCF 或增长/稀释假设"}
+    if base <= 0:
+        return {"value": None, "terminal_fcf_per_share": None,
+                "status": "not_applicable", "reason": "当前每股 FCF 非正，不适合用 CAGR 外推"}
+    if growth <= -1 or dilution <= -1:
+        raise ValueError("annual growth and dilution must be greater than -100%")
+    terminal = base * ((1 + growth) / (1 + dilution)) ** years
+    return {"value": (terminal / base) ** (1 / years) - 1,
+            "terminal_fcf_per_share": terminal, "status": "assumption_based",
+            "reason": "基于显式输入的 FCF 增长和股数稀释假设，不代表自动预测"}
+
+
+def risk_adjusted_annual_return(current_price: float, scenarios: Sequence[Mapping[str, Any]],
+                                years: int = 5, downside_penalty: float = 0.5) -> dict[str, Any]:
+    """Probability-weighted annualized scenario return minus downside-deviation penalty.
+
+    Each scenario: {name, probability, terminal_price, dividends_per_share}.
+    The penalty is an explicit heuristic, not a regulatory or academic risk metric.
+    """
+    price = _finite_number(current_price)
+    if price is None or price <= 0:
+        raise ValueError("current_price must be positive")
+    if years <= 0 or downside_penalty < 0:
+        raise ValueError("years must be positive and downside_penalty non-negative")
+    if not scenarios:
+        raise ValueError("at least one scenario is required")
+
+    parsed: list[tuple[str, float, float]] = []
+    for scenario in scenarios:
+        probability = _finite_number(scenario.get("probability"))
+        terminal = _finite_number(scenario.get("terminal_price"))
+        dividends = _finite_number(scenario.get("dividends_per_share", 0.0))
+        if probability is None or probability < 0 or terminal is None or terminal < 0 or dividends is None:
+            raise ValueError("scenario probabilities, terminal prices and dividends must be valid")
+        if dividends < 0:
+            raise ValueError("dividends_per_share cannot be negative")
+        annualized = ((terminal + dividends) / price) ** (1 / years) - 1 if terminal + dividends > 0 else -1.0
+        parsed.append((str(scenario.get("name", "scenario")), probability, annualized))
+
+    probability_sum = sum(item[1] for item in parsed)
+    if abs(probability_sum - 1.0) > 1e-6:
+        raise ValueError("scenario probabilities must sum to 1")
+    expected = sum(prob * annualized for _, prob, annualized in parsed)
+    downside_variance = sum(prob * min(annualized - expected, 0.0) ** 2
+                            for _, prob, annualized in parsed)
+    downside_deviation = downside_variance ** 0.5
+    adjusted = expected - downside_penalty * downside_deviation
+    return {
+        "expected_annual_return": expected,
+        "downside_deviation": downside_deviation,
+        "risk_adjusted_annual_return": adjusted,
+        "status": "scenario_based",
+        "downside_penalty": downside_penalty,
+        "scenarios": [{"name": name, "probability": probability,
+                       "annualized_return": annualized}
+                      for name, probability, annualized in parsed],
+        "reason": "概率加权情景年化回报减去显式下行波动惩罚；属于启发式指标",
+    }
+
+
+def build_long_term_metrics(records: Sequence[AnnualFinancial], *,
+                            annual_fcf_growth: float | None = None,
+                            annual_share_dilution: float = 0.0,
+                            current_price: float | None = None,
+                            scenarios: Sequence[Mapping[str, Any]] | None = None) -> dict[str, Any]:
+    ordered = sorted(records, key=lambda row: row.fiscal_year)
+    latest = ordered[-1] if ordered else None
+    historical = historical_fcf_per_share_cagr(ordered, years=5)
+    forecast: dict[str, Any] = {
+        "value": None, "terminal_fcf_per_share": None,
+        "status": "not_configured", "reason": "尚未提供可审计的未来 FCF 增长假设",
+    }
+    if latest and annual_fcf_growth is not None:
+        forecast = forecast_fcf_per_share_cagr(
+            latest.fcf_per_share, annual_fcf_growth, annual_share_dilution, 5
+        )
+    risk: dict[str, Any] = {"status": "not_configured", "reason": "尚未提供估值情景"}
+    if current_price is not None and scenarios is not None:
+        risk = risk_adjusted_annual_return(current_price, scenarios, years=5)
+    return {
+        "ticker": latest.ticker if latest else None,
+        "latest_fiscal_year": latest.fiscal_year if latest else None,
+        "latest_fcf_per_share": latest.fcf_per_share if latest else None,
+        "historical_5y_fcf_per_share_cagr": historical,
+        "forecast_5y_fcf_per_share_cagr": forecast,
+        "risk_adjusted_5y_annual_return": risk,
+        "history_years_available": len(ordered),
+        "data_quality": "proxy_share_count" if any(
+            r.share_count_basis != "reported_diluted_weighted_average" for r in ordered
+        ) else ("verified_fields" if ordered else "no_data"),
+    }
+
+
+def _annual_sec_fact(facts: Mapping[str, Any], tags: Iterable[str],
+                     start_year: int, end_year: int) -> dict[int, dict[str, Any]]:
+    namespaces = facts.get("facts", {})
+    for taxonomy in ("us-gaap", "ifrs-full"):
+        taxonomy_facts = namespaces.get(taxonomy, {})
+        for tag in tags:
+            item = taxonomy_facts.get(tag)
+            if not item:
+                continue
+            found: dict[int, dict[str, Any]] = {}
+            for unit, observations in item.get("units", {}).items():
+                for observation in observations:
+                    end = observation.get("end")
+                    start = observation.get("start")
+                    if not end or not start:
+                        continue
+                    if observation.get("form") not in {"10-K", "20-F", "40-F"}:
+                        continue
+                    try:
+                        duration = (date.fromisoformat(end) - date.fromisoformat(start)).days
+                        year = int(end[:4])
+                    except (TypeError, ValueError):
+                        continue
+                    if not 330 <= duration <= 400 or not start_year <= year <= end_year:
+                        continue
+                    row = {**observation, "unit": unit, "tag": tag}
+                    previous = found.get(year)
+                    if previous is None or str(row.get("filed", "")) > str(previous.get("filed", "")):
+                        found[year] = row
+            if found:
+                return found
+    return {}
+
+
+def parse_sec_companyfacts(ticker: str, payload: Mapping[str, Any],
+                           start_year: int, end_year: int) -> list[AnnualFinancial]:
+    cfo = _annual_sec_fact(payload, CFO_TAGS, start_year, end_year)
+    capex = _annual_sec_fact(payload, CAPEX_TAGS, start_year, end_year)
+    shares = _annual_sec_fact(payload, DILUTED_SHARES_TAGS, start_year, end_year)
+    rows = []
+    for year in range(start_year, end_year + 1):
+        a, b, c = cfo.get(year), capex.get(year), shares.get(year)
+        rows.append(AnnualFinancial(
+            ticker=ticker, fiscal_year=year,
+            cfo=_finite_number(a.get("val")) if a else None,
+            capex=_finite_number(b.get("val")) if b else None,
+            diluted_shares=_finite_number(c.get("val")) if c else None,
+            currency=(a or {}).get("unit", "unknown"),
+            amount_unit=(a or {}).get("unit", "unknown"),
+            share_count_basis="reported_diluted_weighted_average",
+            source="SEC EDGAR companyfacts",
+            announcement_date=max([x.get("filed", "") for x in (a, b, c) if x] or [""]) or None,
+            cfo_tag=(a or {}).get("tag"), capex_tag=(b or {}).get("tag"),
+            shares_tag=(c or {}).get("tag"),
+        ))
+    return rows
+
+
+class SECProvider:
+    def __init__(self, user_agent: str, timeout: float = 20.0,
+                 session: requests.Session | None = None):
+        if not user_agent or "@" not in user_agent:
+            raise ValueError("SEC_USER_AGENT must include an identifiable app and contact email")
+        self.user_agent = user_agent
+        self.timeout = timeout
+        self.session = session or requests.Session()
+
+    def fetch_annual_financials(self, ticker: str, years: int = 10,
+                                as_of: date | None = None) -> list[AnnualFinancial]:
+        if ticker not in SEC_COMPANIES:
+            raise ValueError(f"Unsupported SEC sample ticker: {ticker}")
+        if years <= 0:
+            raise ValueError("years must be positive")
+        end_year = (as_of or date.today()).year - 1
+        start_year = end_year - years + 1
+        _, cik = SEC_COMPANIES[ticker]
+        response = self.session.get(
+            SEC_COMPANYFACTS_URL.format(cik=cik.zfill(10)),
+            headers={"User-Agent": self.user_agent, "Accept-Encoding": "gzip, deflate"},
+            timeout=self.timeout,
+        )
+        response.raise_for_status()
+        return parse_sec_companyfacts(ticker, response.json(), start_year, end_year)
+
+
+def _latest_tushare_annual(rows: Sequence[Mapping[str, Any]],
+                           start_year: int, end_year: int) -> dict[int, dict[str, Any]]:
+    latest: dict[int, dict[str, Any]] = {}
+    for raw in rows:
+        row = dict(raw)
+        end_date = str(row.get("end_date") or "")
+        if not end_date.endswith("1231"):
+            continue
+        try:
+            year = int(end_date[:4])
+        except ValueError:
+            continue
+        if not start_year <= year <= end_year:
+            continue
+        previous = latest.get(year)
+        is_latest = str(row.get("update_flag") or "") == "1"
+        previous_is_latest = str((previous or {}).get("update_flag") or "") == "1"
+        if (previous is None or (is_latest and not previous_is_latest)
+                or (is_latest == previous_is_latest
+                    and str(row.get("ann_date") or "") > str(previous.get("ann_date") or ""))):
+            latest[year] = row
+    return latest
+
+
+def parse_tushare_annual_financials(ticker: str, cashflow_rows: Sequence[Mapping[str, Any]],
+                                    income_rows: Sequence[Mapping[str, Any]],
+                                    start_year: int, end_year: int) -> list[AnnualFinancial]:
+    if ticker not in CN_COMPANIES:
+        raise ValueError(f"Unsupported A-share sample ticker: {ticker}")
+    cashflows = _latest_tushare_annual(cashflow_rows, start_year, end_year)
+    incomes = _latest_tushare_annual(income_rows, start_year, end_year)
+    result = []
+    for year in range(start_year, end_year + 1):
+        cf, inc = cashflows.get(year), incomes.get(year)
+        cfo = _finite_number((cf or {}).get("n_cashflow_act"))
+        capex = _finite_number((cf or {}).get("c_pay_acq_const_fiolta"))
+        net_income = _finite_number((inc or {}).get("n_income_attr_p"))
+        diluted_eps = _finite_number((inc or {}).get("diluted_eps"))
+        # TuShare statement amounts and net income are normally CNY 10k; EPS is CNY/share.
+        # The ratio is therefore in 10k shares. This remains a proxy, never a reported WAVG.
+        proxy_shares = net_income / diluted_eps if (
+            net_income is not None and diluted_eps is not None and diluted_eps > 0
+        ) else None
+        result.append(AnnualFinancial(
+            ticker=ticker, fiscal_year=year, cfo=cfo, capex=capex,
+            diluted_shares=proxy_shares, currency="CNY",
+            amount_unit="CNY 10k (verify source metadata)",
+            share_count_basis="diluted_eps_derived_proxy" if proxy_shares else "unavailable",
+            source="TuShare Pro", announcement_date=(cf or {}).get("ann_date"),
+            cfo_tag="n_cashflow_act", capex_tag="c_pay_acq_const_fiolta",
+            shares_tag="n_income_attr_p / diluted_eps (proxy)" if proxy_shares else None,
+        ))
+    return result
+
+
+class TuShareProvider:
+    def __init__(self, token: str, timeout: float = 25.0,
+                 session: requests.Session | None = None):
+        if not token:
+            raise ValueError("TUSHARE_TOKEN is required")
+        self.token = token
+        self.timeout = timeout
+        self.session = session or requests.Session()
+
+    def _call(self, api_name: str, params: Mapping[str, Any], fields: str) -> list[dict[str, Any]]:
+        response = self.session.post(TUSHARE_URL, json={
+            "api_name": api_name, "token": self.token,
+            "params": dict(params), "fields": fields,
+        }, timeout=self.timeout)
+        response.raise_for_status()
+        body = response.json()
+        if body.get("code") != 0:
+            raise FinancialDataError(f"TuShare {api_name}: {body.get('msg', 'unknown error')}")
+        data = body.get("data") or {}
+        return [dict(zip(data.get("fields", []), row)) for row in data.get("items", [])]
+
+    def fetch_annual_financials(self, ticker: str, years: int = 10,
+                                as_of: date | None = None) -> list[AnnualFinancial]:
+        if ticker not in CN_COMPANIES:
+            raise ValueError(f"Unsupported A-share sample ticker: {ticker}")
+        if years <= 0:
+            raise ValueError("years must be positive")
+        end_year = (as_of or date.today()).year - 1
+        start_year = end_year - years + 1
+        params = {
+            "ts_code": ticker, "start_date": f"{start_year}0101",
+            "end_date": (as_of or date.today()).strftime("%Y%m%d"),
+            "report_type": "1", "comp_type": "1",
+        }
+        cashflow_fields = "ts_code,ann_date,end_date,report_type,comp_type,n_cashflow_act,c_pay_acq_const_fiolta,update_flag"
+        income_fields = "ts_code,ann_date,end_date,report_type,comp_type,n_income_attr_p,diluted_eps,update_flag"
+        cashflows = self._call("cashflow", params, cashflow_fields)
+        incomes = self._call("income", params, income_fields)
+        return parse_tushare_annual_financials(ticker, cashflows, incomes, start_year, end_year)
