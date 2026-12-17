@@ -1,17 +1,14 @@
-# 历史 FCF 数据源探针（第一阶段）
+# 长期投资价值模块：数据探针与模型验证
 
-本探针只验证财报字段，不接入 `/api/quote`，不改前端、不触发部署，也不生成未来预测。
+本模块是独立财务分析层，当前不接入 `/api/quote`，不修改前端，也不会增加行情请求耗时。数据抓取只在手动运行探针时发生。
 
-## 样本与期间
+## 样本
 
 - 美股：ETN、ISRG、ASTS（SEC EDGAR companyfacts）
 - A 股：600519.SH 贵州茅台、300750.SZ 宁德时代、002415.SZ 海康威视（TuShare Pro）
-- 自动取最近 10 个完整财年；当前年度未结束，不纳入年度比较。
-- 重点分析最近 5 个完整财年，前 5 年用于观察周期性和异常波动。
+- 默认抓取最近 10 个完整财年；核心预测窗口为最近 5 年。
 
 ## 运行
-
-项目依赖已包含 `requests`，无需新增运行依赖。
 
 ```bash
 export SEC_USER_AGENT="Autopilot your-contact-email@example.com"
@@ -19,35 +16,64 @@ export TUSHARE_TOKEN="你的 TuShare Pro Token"
 python scripts/financial_data_probe.py
 ```
 
-SEC 要求请求带可识别的 User-Agent 和联系邮箱；不要把邮箱或 TuShare Token 提交到 Git。只跑美股时可以不设置 TuShare Token，但必须设置 SEC_USER_AGENT。
+- SEC 请求必须设置可识别的 User-Agent 和联系邮箱。
+- A 股请求需要有效 TuShare Pro Token 和相应接口权限。
+- 只跑美股可以不设置 TuShare Token；不设置 SEC_USER_AGENT 则跳过美股。
+- Token、联系邮箱不要写入代码或提交 Git。
+- 结果写入本地 `financial_probe_output/`，不会自动上传。
 
-结果写入本地 `financial_probe_output/financial_probe.json` 和 `financial_probe_output/financial_probe.csv`，该目录不应提交到仓库。
-
-## 当前口径与限制
+## 已实现的数据口径
 
 ### 美股
 - CFO：优先读取 US-GAAP `NetCashProvidedByUsedInOperatingActivities`。
-- CapEx：优先读取 `PaymentsToAcquirePropertyPlantAndEquipment`，缺失时尝试 `PaymentsToAcquireProductiveAssets`。
-- 稀释股数：读取 `WeightedAverageNumberOfDilutedSharesOutstanding`。
-- 只取 10-K/20-F/40-F 的约 330–400 天年度期间，按财年结束年份归档；同一财年优先取 filed 日期最新的事实。
-- XBRL 自定义标签、公司特殊披露、CapEx 多标签组合尚未自动映射；缺失时保留空值，不推断补齐。
+- CapEx：优先读取 `PaymentsToAcquirePropertyPlantAndEquipment`，缺失时回退 `PaymentsToAcquireProductiveAssets`。
+- 稀释股数：`WeightedAverageNumberOfDilutedSharesOutstanding`。
+- 收入：优先读取 `RevenueFromContractWithCustomerExcludingAssessedTax`，并以 `Revenues`、`SalesRevenueNet` 回填缺失财年。
+- 仅接受 10-K/20-F/40-F 约 330–400 天年度事实；同一财年优先 filed 日期较新的披露。
+- XBRL 自定义标签、不同币种单位、复杂 CapEx 组成仍需样本核验；没有匹配字段时保留 null，不猜值。
 
 ### A 股
 - CFO：TuShare `cashflow.n_cashflow_act`。
 - CapEx：TuShare `cashflow.c_pay_acq_const_fiolta`。
-- 年报：仅取 12 月 31 日报告期；按公告日期选择较新记录。
-- 当前探针通过 `income.n_income_attr_p / income.diluted_eps` 推导稀释股数代理值，明确标注为 proxy，**不能冒充原始披露的稀释加权平均股数**。正式产品上线前必须补充可靠的稀释股数口径或决定采用经验证的每股 FCF 数据源。
-- A 股现金流字段为年初至报告期累计值；本探针只取年报，避免把前三季度累计值误当单季数据。
-- TuShare 的报表修订记录、合并报表口径和单位需要结合返回样本人工核验；若接口返回多版本，当前脚本优先公告日期较新的记录，但尚未完成所有 report_type/update_flag 组合的审计。
+- 收入：TuShare `income.total_revenue`。
+- 稀释股数当前以 `income.n_income_attr_p / income.diluted_eps` 推导，明确标注 `diluted_eps_derived_proxy`。它是股数代理值，不是正式披露的稀释加权平均股数；A 股结果必须显示代理口径，不得与美股已披露股数口径混淆。
+- 只取 12 月 31 日年报，避免将前三季度累计现金流误作单季值；优先选择 TuShare 标记的最新修订记录，再比较公告日期。
+- TuShare 报表金额通常以万元计，运行后仍需核对实际返回字段单位、合并口径和权限。
 
-## 验收标准
+## 计算逻辑
 
-每只股票逐年检查：
-1. CFO、CapEx、股数是否有值，是否为合并报表及正确币种/单位。
-2. FCF = CFO - CapEx（CapEx 按现金流出绝对值处理）。
-3. 每股 FCF 只有在分母为可靠稀释股数时才作为正式值；A 股 proxy 单独展示，不与美股直接比较。
-4. 负 FCF、零值或接近零时，不计算 CAGR。
-5. 同一报告期有重述时，保留公告日期/来源信息并人工确认最新版本。
-6. ASTS 若字段缺失或 FCF 为负，应显示数据不足/不适用，不用估算值伪造 CAGR。
+1. `FCF = CFO - abs(CapEx)`。任何输入字段缺失时 FCF 为 null，不补零。
+2. `FCF/share = FCF / diluted_shares`。股数缺失或非正数时不计算。
+3. 历史五年 CAGR：比较相隔五个财年的每股 FCF；起点或终点非正时返回不适用，不把负转正包装成 CAGR。
+4. 未来五年基准预测：
+   - 最近五年收入 CAGR；
+   - 最近五个有效年度 FCF/收入利润率中位数（至少三年有效）；
+   - 最近五年稀释股数 CAGR；
+   - 以收入增长、FCF 利润率和股数变化推算期末每股 FCF。
+   - 这是透明的历史外推基准，不是公司指引或分析师一致预期。ASTS 等负 FCF 公司不强行外推。
+5. 风险调整后年化回报：
+   - 当前股价 / 当前每股 FCF 得到当前 P/FCF；
+   - 期末估值倍数分别采用当前 P/FCF 的 0.75x、1.00x、1.25x；
+   - 悲观/基准/乐观概率分别 25%/50%/25%；
+   - 计算概率加权情景年化回报，再减去 0.5 倍下行偏差。
+   - 默认不计未来股息；可传入五年每股累计股息。所有概率、倍数和惩罚系数均为显式启发式假设，不应误称客观预测或统计风险模型。
 
-只有在六只样本通过字段完整性、单位、财报期间和重述核验后，才进入统一标准层与预测模型开发。银行等金融企业不在本轮样本内。
+## 测试
+
+本地运行：
+
+```bash
+python -m pip install pytest requests
+python -m pytest -q tests/test_long_term_value.py
+```
+
+GitHub Actions 会在该功能分支 push 和相关 PR 变更时自动运行同一组测试。测试全部使用本地 fixture/mock，不访问 SEC 或 TuShare，不需要密钥。
+
+## 上线前必须人工核验
+
+- SEC XBRL 字段映射、财年期间、单位及重述记录；
+- A 股合并报表、TuShare 更新标志、金额单位和股数代理口径；
+- 真实样本中收入、CFO、CapEx、FCF 和股数是否齐全；
+- 预测输出是否对周期性/一次性异常过度敏感。
+
+银行、保险、券商不适用普通企业 FCF 模型。当前模块不接入线上行情接口，不自动部署，不构成完整的投资决策系统。
