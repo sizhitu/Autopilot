@@ -313,6 +313,24 @@ def build_long_term_metrics(records: Sequence[AnnualFinancial], *,
             current_price, latest.fcf_per_share,
             forecast.get("terminal_fcf_per_share"), years=5,
         )
+    required_fields = ("cfo", "capex", "diluted_shares", "revenue")
+    has_incomplete_history = any(
+        any(getattr(row, field) is None for field in required_fields)
+        for row in ordered
+    )
+    has_proxy_shares = any(
+        row.share_count_basis == "diluted_eps_derived_proxy" for row in ordered
+    )
+    if not ordered:
+        data_quality = "no_data"
+    elif has_incomplete_history and has_proxy_shares:
+        data_quality = "partial_history_proxy_share_count"
+    elif has_incomplete_history:
+        data_quality = "partial_history"
+    elif has_proxy_shares:
+        data_quality = "proxy_share_count"
+    else:
+        data_quality = "verified_fields"
     return {
         "ticker": latest.ticker if latest else None,
         "latest_fiscal_year": latest.fiscal_year if latest else None,
@@ -321,9 +339,7 @@ def build_long_term_metrics(records: Sequence[AnnualFinancial], *,
         "forecast_5y_fcf_per_share_cagr": forecast,
         "risk_adjusted_5y_annual_return": risk,
         "history_years_available": len(ordered),
-        "data_quality": "proxy_share_count" if any(
-            r.share_count_basis != "reported_diluted_weighted_average" for r in ordered
-        ) else ("verified_fields" if ordered else "no_data"),
+        "data_quality": data_quality,
     }
 
 
