@@ -76,3 +76,23 @@ def test_frontend_is_reachable_and_points_to_expected_api():
     assert "autopilot-598c.onrender.com" in html, "前端页面未发现预期 Render API 地址"
     assert "probeBackendAlive" in html, "前端缺少后端健康探测函数"
     assert "getBackend" in html, "前端缺少后端地址选择函数"
+    assert 'id="longTermValueCard"' in html, "线上前端未包含长期价值卡片"
+    assert "loadLongTermValue" in html, "线上前端未包含长期价值数据加载函数"
+    assert "/api/long-term-value/" in html, "线上前端未连接长期价值 API"
+
+
+
+def test_long_term_value_api_route_is_live():
+    # Unsupported symbol is rejected before Pro gating or archive access.
+    # This verifies the deployed route exists without requiring a user token
+    # or triggering a private archive read.
+    response = requests.get(
+        f"{API}/api/long-term-value/%5EGSPC",
+        timeout=30,
+    )
+    assert response.status_code == 400, (
+        f"long-term-value route expected HTTP 400 for unsupported symbol; "
+        f"got {response.status_code}: {response.text[:500]}"
+    )
+    body = response.json()
+    assert "暂不支持" in str(body.get("detail", ""))
