@@ -117,11 +117,11 @@ def test_daily_pit_series_uses_latest_public_facts_and_rolls_shares_through_spli
     splits = [{"date": "2025-02-07", "ratio": 3.0, "timestamp": 1}]
     series = build_daily_pit_valuation_series([record], prices, splits)
     assert len(series) == 2
-    assert series[0]["p_fcf_proxy"] == 12.5
+    assert abs(series[0]["p_fcf_proxy"] - 12.5) < 1e-9
     assert series[0]["diluted_shares_in_session_units"] == 30
     assert series[1]["diluted_shares_in_session_units"] == 30
     assert series[1]["diluted_shares_filed_date"] == "2025-02-05"
-    assert series[1]["p_fcf_proxy"] == 15.0
+    assert abs(series[1]["p_fcf_proxy"] - 15.0) < 1e-9
 
 
 def test_forward_backtest_uses_trailing_history_only_and_adjusted_close_returns():
