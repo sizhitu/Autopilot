@@ -1543,7 +1543,7 @@ body.landing-locked #freeBanner { display: none !important; }
       <div id="ltvBody" style="display:none;">
         <div class="signal-grid" style="margin-top:2px;">
           <div style="padding:8px 7px;">
-            <span>未来5年每股自由现金流复合年增长率</span>
+            <span>未来5年每股 FCF CAGR</span>
             <b id="ltvForecastValue" class="ltv-metric-value ltv-neutral" style="font-size:22px;">-</b>
           </div>
           <div style="padding:8px 7px;">
@@ -4325,9 +4325,23 @@ function loadLongTermValue(symbol, closePrice, isStale) {
       document.getElementById('ltvFcfTrend').textContent = '近两年现金流：' + (trend.label || '数据不足');
       const forecastHint = document.getElementById('ltvForecastHint');
       if (forecastHint) {
-        forecastHint.textContent = (validation.label || '预测解读') + '：' +
-          (validation.interpretation || forecast.reason || '基于历史数据推算，需结合经营情况判断。');
-        forecastHint.style.color = validation.status === 'caution' ? 'var(--orange)' : 'var(--text-dim)';
+        const growth = Number(forecast.value);
+        let interpretation = '无法计算：不做增长判断，不能当成零增长';
+        if (forecast.status !== 'not_applicable' && forecast.status !== 'missing_data' &&
+            forecast.value !== null && Number.isFinite(growth)) {
+          if (growth >= 0.15) interpretation = '高增长潜力，重点检查增长质量和估值';
+          else if (growth >= 0.08) interpretation = '较好的长期现金流增长预期';
+          else if (growth >= 0) interpretation = '温和增长，重点看买入价格';
+          else interpretation = '现金流收缩预期，需要调查原因';
+        }
+        const checks = Array.isArray(validation.checks) ? validation.checks : [];
+        const hasProxyShares = checks.some(item => String(item).includes('估算股数'));
+        const hasMissingData = checks.some(item => String(item).includes('缺失') || String(item).includes('不完整'));
+        const caveat = hasProxyShares ? '（含估算股数，谨慎参考）' :
+          hasMissingData ? '（历史数据不完整，谨慎参考）' : '';
+        forecastHint.textContent = '预测结果解读：' + interpretation + caveat;
+        forecastHint.style.color = (hasProxyShares || hasMissingData || growth < 0)
+          ? 'var(--orange)' : 'var(--text-dim)';
       }
       const riskDetails = document.getElementById('ltvRiskDetails');
       const riskBreakdown = document.getElementById('ltvRiskBreakdown');
