@@ -296,8 +296,9 @@ def risk_adjusted_annual_return(current_price: float, scenarios: Sequence[Mappin
     price = _finite_number(current_price)
     if price is None or price <= 0:
         raise ValueError("current_price must be positive")
-    if years <= 0 or downside_penalty < 0:
-        raise ValueError("years must be positive and downside_penalty non-negative")
+    penalty = _finite_number(downside_penalty)
+    if years <= 0 or penalty is None or penalty < 0:
+        raise ValueError("years must be positive and downside_penalty finite and non-negative")
     if not scenarios:
         raise ValueError("at least one scenario is required")
 
@@ -320,13 +321,13 @@ def risk_adjusted_annual_return(current_price: float, scenarios: Sequence[Mappin
     downside_variance = sum(prob * min(annualized - expected, 0.0) ** 2
                             for _, prob, annualized in parsed)
     downside_deviation = downside_variance ** 0.5
-    adjusted = expected - downside_penalty * downside_deviation
+    adjusted = expected - penalty * downside_deviation
     return {
         "expected_annual_return": expected,
         "downside_deviation": downside_deviation,
         "risk_adjusted_annual_return": adjusted,
         "status": "scenario_based",
-        "downside_penalty": downside_penalty,
+        "downside_penalty": penalty,
         "scenarios": [{"name": name, "probability": probability,
                        "annualized_return": annualized}
                       for name, probability, annualized in parsed],
