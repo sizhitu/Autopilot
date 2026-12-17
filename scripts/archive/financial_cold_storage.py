@@ -19,11 +19,44 @@ def _hash(row:dict[str,Any])->str:
     return hashlib.sha256(json.dumps(stable,ensure_ascii=False,sort_keys=True,default=str).encode()).hexdigest()
 
 def _clean(value:Any)->Any:
+    """Convert pandas/NumPy/Arrow values to JSON-safe Python scalars.
+
+    Nested SEC filing history may be represented as multi-element NumPy arrays
+    after a Parquet round-trip. ndarray.item() only accepts a single element;
+    normalize containers through tolist() before handling scalar wrappers.
+    """
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        return {str(key): _clean(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_clean(item) for item in value]
+    tolist = getattr(value, "tolist", None)
+    if callable(tolist) and not isinstance(value, (str, bytes)):
+        try:
+            converted = tolist()
+        except (TypeError, ValueError):
+            converted = value
+        if converted is not value:
+            return _clean(converted)
     try:
-        if pd.isna(value): return None
-    except (TypeError,ValueError):
+        missing = pd.isna(value)
+        if isinstance(missing, (bool,)) and missing:
+            return None
+        # NumPy bool_ is not always a builtin bool; accept scalar truth values only.
+        if getattr(missing, "ndim", None) == 0 and bool(missing):
+            return None
+    except (TypeError, ValueError):
         pass
-    return value.item() if hasattr(value,"item") else value
+    item = getattr(value, "item", None)
+    if callable(item):
+        try:
+            scalar = item()
+        except (TypeError, ValueError):
+            return value
+        if scalar is not value:
+            return _clean(scalar)
+    return value
 
 def _write_json(path:Path,payload:Any)->None:
     path.parent.mkdir(parents=True,exist_ok=True)
