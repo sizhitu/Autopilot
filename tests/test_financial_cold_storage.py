@@ -161,3 +161,31 @@ def test_normalized_staging_snapshot_is_written_outside_archive(tmp_path):
     assert payload["stage"] == "normalized_before_archive"
     assert payload["records"] == [entry]
     assert not target.with_suffix(".json.tmp").exists()
+
+
+from trading_tool.financial_cold_storage import validate_existing_archive_rows
+
+
+def test_legacy_archive_cleanup_quarantines_empty_rows_but_keeps_negative_fcf():
+    valid = _quality_row(cfo=-100.0, capex=20.0).to_dict()
+    invalid = _quality_row(cfo=None, capex=None, diluted_shares=None,
+                           revenue=None, currency=None, amount_unit=None).to_dict()
+    retained, rejected = validate_existing_archive_rows(
+        [valid, invalid], "ETN", 2016, 2025
+    )
+    assert len(retained) == 1
+    assert retained[0]["cfo"] == -100.0
+    assert len(rejected) == 1
+    assert rejected[0]["origin"] == "existing_archive"
+    assert "no_usable_financial_facts" in rejected[0]["validation"]["errors"]
+
+
+def test_legacy_archive_cleanup_rejects_wrong_ticker_and_keeps_other_valid_rows():
+    valid = _quality_row().to_dict()
+    wrong = _quality_row(ticker="ASTS").to_dict()
+    retained, rejected = validate_existing_archive_rows(
+        [valid, wrong], "ETN", 2016, 2025
+    )
+    assert len(retained) == 1
+    assert len(rejected) == 1
+    assert "ticker_mismatch" in rejected[0]["validation"]["errors"]
