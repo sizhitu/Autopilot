@@ -1538,16 +1538,28 @@ body.landing-locked #freeBanner { display: none !important; }
       <div id="ltvLoading" style="color:var(--text-dim);font-size:12px;padding:8px 0;">正在读取财务冷备…</div>
       <div id="ltvBody" style="display:none;">
         <div class="signal-grid" style="margin-top:4px;">
-          <div><span>未来五年每股 FCF CAGR</span><b id="ltvForecastValue">-</b></div>
-          <div><span>风险调整后年化回报</span><b id="ltvRiskValue">-</b></div>
+          <div style="padding:10px 8px;">
+            <span>未来5年每股自由现金流 CAGR</span>
+            <b id="ltvForecastValue" style="font-size:21px;">-</b>
+            <small style="display:block;color:var(--text-dim);font-size:10px;margin-top:3px;">基准情景 · 预测值</small>
+          </div>
+          <div style="padding:10px 8px;">
+            <span>风险调整后年化回报</span>
+            <b id="ltvRiskValue" style="font-size:21px;">-</b>
+            <small style="display:block;color:var(--text-dim);font-size:10px;margin-top:3px;">当前价格 · 情景估算</small>
+          </div>
         </div>
-        <div style="display:flex;justify-content:space-between;gap:8px;margin-top:8px;font-size:11px;color:var(--text-dim);">
-          <span id="ltvFcfTrend">现金流趋势：-</span>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:9px;font-size:11px;color:var(--text-dim);">
+          <span id="ltvFcfTrend">近两年现金流：-</span>
           <span id="ltvDataQuality">数据质量：-</span>
         </div>
-        <div id="ltvHistoryHint" style="margin-top:6px;font-size:11px;color:var(--text-dim);"></div>
-        <div id="ltvReason" style="margin-top:6px;font-size:11px;color:var(--text-dim);line-height:1.5;"></div>
-        <div id="ltvMeta" style="margin-top:6px;font-size:10px;color:var(--text-dim);"></div>
+        <div id="ltvHistoryHint" style="margin-top:7px;font-size:11px;color:var(--text-dim);"></div>
+        <details id="ltvRiskDetails" style="margin-top:9px;border-top:1px solid var(--border);padding-top:8px;">
+          <summary style="cursor:pointer;color:var(--text-dim);font-size:11px;">查看估值情景与计算口径</summary>
+          <div id="ltvRiskBreakdown" style="margin-top:8px;font-size:11px;line-height:1.7;color:var(--text-dim);white-space:pre-line;"></div>
+        </details>
+        <div id="ltvReason" style="margin-top:7px;font-size:11px;color:var(--text-dim);line-height:1.55;"></div>
+        <div id="ltvMeta" style="margin-top:7px;font-size:10px;color:var(--text-dim);"></div>
       </div>
     </div>
 
@@ -4297,7 +4309,22 @@ function loadLongTermValue(symbol, closePrice, isStale) {
       };
       document.getElementById('ltvForecastValue').textContent = _ltvMetricValue(forecast);
       document.getElementById('ltvRiskValue').textContent = _ltvMetricValue(risk, 'risk_adjusted_annual_return');
-      document.getElementById('ltvFcfTrend').textContent = '现金流趋势：' + (trend.label || '数据不足');
+      document.getElementById('ltvFcfTrend').textContent = '近两年现金流：' + (trend.label || '数据不足');
+      const riskDetails = document.getElementById('ltvRiskDetails');
+      const riskBreakdown = document.getElementById('ltvRiskBreakdown');
+      if (riskDetails && riskBreakdown) {
+        const scenarios = Array.isArray(risk.scenarios) ? risk.scenarios : [];
+        const scenarioNames = {bear: '偏弱情景', base: '基准情景', bull: '乐观情景'};
+        const rows = scenarios.map(function (item) {
+          const name = scenarioNames[item.name] || item.name || '情景';
+          const probability = Number.isFinite(item.probability) ? (item.probability * 100).toFixed(0) + '%' : '-';
+          const annualized = Number.isFinite(item.annualized_return) ? ((item.annualized_return >= 0 ? '+' : '') + (item.annualized_return * 100).toFixed(1) + '%') : '—';
+          return name + '：概率 ' + probability + ' · 年化回报 ' + annualized;
+        });
+        const multiple = Number.isFinite(risk.current_p_to_fcf) ? risk.current_p_to_fcf.toFixed(1) + ' 倍' : '暂不可计算';
+        riskBreakdown.textContent = '当前 P/FCF：' + multiple + '；期末估值倍数：当前锚的 75% / 100% / 125%；\n' + (rows.length ? rows.join('；') : '暂无可用情景数据') + '。\n风险调整方式：概率加权情景年化回报减去 0.5 × 下行偏差；股息默认不计。该惩罚系数为简化启发式，并非标准化风险统计指标。';
+        riskDetails.style.display = (risk.status === 'not_configured' || risk.status === 'not_applicable') ? 'none' : 'block';
+      }
       document.getElementById('ltvDataQuality').textContent = '数据质量：' + (qualityLabels[data.data_quality] || data.data_quality || '未知');
       const historyText = typeof historical.value === 'number' && Number.isFinite(historical.value)
         ? ('过去五年历史每股 FCF CAGR：' + (historical.value * 100).toFixed(1) + '%')
