@@ -70,7 +70,12 @@ def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str,
             previous.get(field) is not None and row.get(field) is None
             for field in protected_fields
         )
-        if previous and (completeness(row)<completeness(previous) or loses_existing_facts):
+        old_basis=str(previous.get("share_count_basis") or "") if previous else ""
+        new_basis=str(row.get("share_count_basis") or "")
+        basis_downgrade=(old_basis == "reported_diluted_weighted_average"
+                         and new_basis != old_basis)
+        if previous and (completeness(row)<completeness(previous)
+                         or loses_existing_facts or basis_downgrade):
             continue
         row["fetched_at_utc"]=fetched_at
         row["record_hash"]=_hash(row)
