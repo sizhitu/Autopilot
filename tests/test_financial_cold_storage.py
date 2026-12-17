@@ -14,7 +14,7 @@ class FakeAK:
                  "公告日期":"2025-04-01"}]
 
 def test_akshare_provider_annual_rows_and_proxy_shares():
-    rows=AKShareProvider(FakeAK()).fetch_annual_financials("600519.SH",1,date(2026,1,1))
+    rows=AKShareProvider(FakeAK()).fetch_annual_financials("600519.SH",1,date(2025,1,1))
     assert len(rows)==1
     row=rows[0]
     assert row.fiscal_year==2024
