@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from datetime import date
 from math import isfinite
 from statistics import median
+import time
 from typing import Any, Iterable, Mapping, Sequence
 
 import requests
@@ -390,13 +391,51 @@ def parse_sec_companyfacts(ticker: str, payload: Mapping[str, Any],
 
 
 class SECProvider:
+    """SEC client with conservative pacing and bounded retry/backoff."""
+
     def __init__(self, user_agent: str, timeout: float = 20.0,
-                 session: requests.Session | None = None):
+                 session: requests.Session | None = None,
+                 min_interval: float = 1.1, max_retries: int = 4):
         if not user_agent or "@" not in user_agent:
             raise ValueError("SEC_USER_AGENT must include an identifiable app and contact email")
+        if min_interval < 0 or max_retries < 0:
+            raise ValueError("min_interval and max_retries must be non-negative")
         self.user_agent = user_agent
         self.timeout = timeout
         self.session = session or requests.Session()
+        self.min_interval = min_interval
+        self.max_retries = max_retries
+        self._last_request_at: float | None = None
+
+    def _get_companyfacts(self, cik: str) -> Mapping[str, Any]:
+        url = SEC_COMPANYFACTS_URL.format(cik=cik.zfill(10))
+        headers = {"User-Agent": self.user_agent, "Accept-Encoding": "gzip, deflate"}
+        for attempt in range(self.max_retries + 1):
+            if self._last_request_at is not None:
+                wait = self.min_interval - (time.monotonic() - self._last_request_at)
+                if wait > 0:
+                    time.sleep(wait)
+            self._last_request_at = time.monotonic()
+            try:
+                response = self.session.get(url, headers=headers, timeout=self.timeout)
+                status = getattr(response, "status_code", 200)
+                if status == 429 or status in {500, 502, 503, 504}:
+                    if attempt >= self.max_retries:
+                        response.raise_for_status()
+                    retry_after = getattr(response, "headers", {}).get("Retry-After")
+                    try:
+                        delay = max(0.0, float(retry_after)) if retry_after else 2 ** attempt
+                    except (TypeError, ValueError):
+                        delay = 2 ** attempt
+                    time.sleep(min(delay, 60.0))
+                    continue
+                response.raise_for_status()
+                return response.json()
+            except (requests.Timeout, requests.ConnectionError):
+                if attempt >= self.max_retries:
+                    raise
+                time.sleep(min(2 ** attempt, 60.0))
+        raise FinancialDataError("SEC request exhausted retries")
 
     def fetch_annual_financials(self, ticker: str, years: int = 10,
                                 as_of: date | None = None) -> list[AnnualFinancial]:
@@ -407,13 +446,8 @@ class SECProvider:
         end_year = (as_of or date.today()).year - 1
         start_year = end_year - years + 1
         _, cik = SEC_COMPANIES[ticker]
-        response = self.session.get(
-            SEC_COMPANYFACTS_URL.format(cik=cik.zfill(10)),
-            headers={"User-Agent": self.user_agent, "Accept-Encoding": "gzip, deflate"},
-            timeout=self.timeout,
-        )
-        response.raise_for_status()
-        return parse_sec_companyfacts(ticker, response.json(), start_year, end_year)
+        payload = self._get_companyfacts(cik)
+        return parse_sec_companyfacts(ticker, payload, start_year, end_year)
 
 
 def _latest_tushare_annual(rows: Sequence[Mapping[str, Any]],
