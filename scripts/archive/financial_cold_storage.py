@@ -16,6 +16,13 @@ def _hash(row:dict[str,Any])->str:
     stable={k:row.get(k) for k in sorted(row) if k not in {"fetched_at_utc","record_hash"}}
     return hashlib.sha256(json.dumps(stable,ensure_ascii=False,sort_keys=True,default=str).encode()).hexdigest()
 
+def _clean(value:Any)->Any:
+    try:
+        if pd.isna(value): return None
+    except (TypeError,ValueError):
+        pass
+    return value.item() if hasattr(value,"item") else value
+
 def _write_json(path:Path,payload:Any)->None:
     path.parent.mkdir(parents=True,exist_ok=True)
     temp=path.with_suffix(path.suffix+".tmp")
@@ -58,7 +65,7 @@ def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str)-
     latest={}
     if not combined.empty:
         current=combined.sort_values("fetched_at_utc").drop_duplicates(["ticker","fiscal_year"],keep="last")
-        latest={str(int(row["fiscal_year"])):row.to_dict() for _,row in current.iterrows()}
+        latest={str(int(row["fiscal_year"])):{k:_clean(v) for k,v in row.to_dict().items()} for _,row in current.iterrows()}
     fields=AnnualFinancial.__dataclass_fields__
     latest_records=[AnnualFinancial(**{k:v for k,v in row.items() if k in fields}) for row in latest.values()]
     metrics=build_long_term_metrics(latest_records)
