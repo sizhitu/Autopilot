@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from datetime import date
 from math import isfinite
+from statistics import median
 from typing import Any, Iterable, Mapping, Sequence
 
 import requests
@@ -36,6 +37,11 @@ CAPEX_TAGS = (
     "PaymentsToAcquireProductiveAssets",
 )
 DILUTED_SHARES_TAGS = ("WeightedAverageNumberOfDilutedSharesOutstanding",)
+REVENUE_TAGS = (
+    "RevenueFromContractWithCustomerExcludingAssessedTax",
+    "Revenues",
+    "SalesRevenueNet",
+)
 
 
 class FinancialDataError(RuntimeError):
@@ -57,6 +63,8 @@ class AnnualFinancial:
     cfo_tag: str | None = None
     capex_tag: str | None = None
     shares_tag: str | None = None
+    revenue: float | None = None
+    revenue_tag: str | None = None
 
     @property
     def fcf(self) -> float | None:
@@ -145,6 +153,90 @@ def forecast_fcf_per_share_cagr(base_fcf_per_share: float | None,
             "reason": "基于显式输入的 FCF 增长和股数稀释假设，不代表自动预测"}
 
 
+def forecast_fcf_per_share_from_history(records: Sequence[AnnualFinancial],
+                                             years: int = 5) -> dict[str, Any]:
+    """Baseline projection from revenue CAGR, median FCF margin and diluted-share trend."""
+    ordered = sorted(records, key=lambda row: row.fiscal_year)
+    if years <= 0:
+        raise ValueError("years must be positive")
+    if not ordered:
+        return {"value": None, "status": "missing_data", "reason": "没有历史财务数据"}
+    latest = ordered[-1]
+    start_year = latest.fiscal_year - years
+    by_year = {row.fiscal_year: row for row in ordered}
+    start = by_year.get(start_year)
+    if start is None or start.revenue is None or latest.revenue is None:
+        return {"value": None, "status": "missing_data",
+                "reason": f"缺少 {start_year} 至 {latest.fiscal_year} 财年收入数据"}
+    if start.revenue <= 0 or latest.revenue <= 0:
+        return {"value": None, "status": "not_applicable", "reason": "收入必须为正数"}
+    if latest.fcf_per_share is None or latest.fcf_per_share <= 0:
+        return {"value": None, "status": "not_applicable",
+                "reason": "最新年度每股 FCF 非正，不适合外推"}
+    revenue_growth = (latest.revenue / start.revenue) ** (1 / years) - 1
+    window = [by_year.get(year) for year in range(start_year + 1, latest.fiscal_year + 1)]
+    margins = [row.fcf / row.revenue for row in window
+               if row is not None and row.fcf is not None
+               and row.revenue is not None and row.revenue > 0]
+    if not margins:
+        return {"value": None, "status": "missing_data", "reason": "缺少可计算的历史 FCF 利润率"}
+    fcf_margin = median(margins)
+    if fcf_margin <= 0:
+        return {"value": None, "status": "not_applicable",
+                "reason": "过去五年 FCF/收入中位数非正，无法建立正向现金流基准"}
+    if (start.diluted_shares is None or latest.diluted_shares is None
+            or start.diluted_shares <= 0 or latest.diluted_shares <= 0):
+        return {"value": None, "status": "missing_data", "reason": "缺少稀释股数趋势"}
+    share_growth = (latest.diluted_shares / start.diluted_shares) ** (1 / years) - 1
+    projected_revenue = latest.revenue * (1 + revenue_growth) ** years
+    projected_shares = latest.diluted_shares * (1 + share_growth) ** years
+    projected_fcf_per_share = projected_revenue * fcf_margin / projected_shares
+    result = compute_cagr(latest.fcf_per_share, projected_fcf_per_share, years)
+    result.update({
+        "status": "model_based" if result["status"] == "ok" else result["status"],
+        "terminal_fcf_per_share": projected_fcf_per_share,
+        "assumptions": {"revenue_cagr": revenue_growth,
+                        "median_historical_fcf_margin": fcf_margin,
+                        "diluted_share_cagr": share_growth, "forecast_years": years},
+        "reason": "基于历史收入 CAGR、FCF/收入中位数和稀释股数 CAGR 的基准情景；不代表公司指引",
+    })
+    return result
+
+
+def risk_adjusted_return_from_fcf(current_price: float,
+                                  current_fcf_per_share: float | None,
+                                  terminal_fcf_per_share: float | None,
+                                  years: int = 5,
+                                  dividends_per_share: float = 0.0,
+                                  downside_penalty: float = 0.5) -> dict[str, Any]:
+    """Bear/base/bull exit prices use 0.75x/1.00x/1.25x today's P/FCF."""
+    price = _finite_number(current_price)
+    current_fcf = _finite_number(current_fcf_per_share)
+    terminal_fcf = _finite_number(terminal_fcf_per_share)
+    dividends = _finite_number(dividends_per_share)
+    if price is None or price <= 0 or current_fcf is None or current_fcf <= 0:
+        return {"status": "not_applicable", "reason": "当前价格或当前每股 FCF 无效，无法建立 P/FCF 估值锚"}
+    if terminal_fcf is None or terminal_fcf <= 0 or dividends is None or dividends < 0:
+        return {"status": "not_applicable", "reason": "预测期末每股 FCF 或股息假设无效"}
+    current_multiple = price / current_fcf
+    scenarios = [
+        {"name": "bear", "probability": 0.25, "terminal_price": terminal_fcf * current_multiple * 0.75,
+         "dividends_per_share": dividends},
+        {"name": "base", "probability": 0.50, "terminal_price": terminal_fcf * current_multiple,
+         "dividends_per_share": dividends},
+        {"name": "bull", "probability": 0.25, "terminal_price": terminal_fcf * current_multiple * 1.25,
+         "dividends_per_share": dividends},
+    ]
+    result = risk_adjusted_annual_return(price, scenarios, years, downside_penalty)
+    result["valuation_anchor"] = "current_price / current_fcf_per_share"
+    result["current_p_to_fcf"] = current_multiple
+    result["exit_multiple_factors"] = {"bear": 0.75, "base": 1.0, "bull": 1.25}
+    result["dividends_included"] = dividends > 0
+    result["reason"] = ("以当前 P/FCF 为估值锚，假设期末估值倍数分别收缩25%、不变、扩张25%；"
+                        "情景概率25%/50%/25%，股息默认不计。属于简化情景估算")
+    return result
+
+
 def risk_adjusted_annual_return(current_price: float, scenarios: Sequence[Mapping[str, Any]],
                                 years: int = 5, downside_penalty: float = 0.5) -> dict[str, Any]:
     """Probability-weighted annualized scenario return minus downside-deviation penalty.
@@ -203,15 +295,22 @@ def build_long_term_metrics(records: Sequence[AnnualFinancial], *,
     historical = historical_fcf_per_share_cagr(ordered, years=5)
     forecast: dict[str, Any] = {
         "value": None, "terminal_fcf_per_share": None,
-        "status": "not_configured", "reason": "尚未提供可审计的未来 FCF 增长假设",
+        "status": "missing_data", "reason": "缺少足够历史收入、FCF 或股数数据",
     }
     if latest and annual_fcf_growth is not None:
         forecast = forecast_fcf_per_share_cagr(
             latest.fcf_per_share, annual_fcf_growth, annual_share_dilution, 5
         )
-    risk: dict[str, Any] = {"status": "not_configured", "reason": "尚未提供估值情景"}
+    elif ordered:
+        forecast = forecast_fcf_per_share_from_history(ordered, years=5)
+    risk: dict[str, Any] = {"status": "not_configured", "reason": "未提供当前股价"}
     if current_price is not None and scenarios is not None:
         risk = risk_adjusted_annual_return(current_price, scenarios, years=5)
+    elif current_price is not None and latest is not None:
+        risk = risk_adjusted_return_from_fcf(
+            current_price, latest.fcf_per_share,
+            forecast.get("terminal_fcf_per_share"), years=5,
+        )
     return {
         "ticker": latest.ticker if latest else None,
         "latest_fiscal_year": latest.fiscal_year if latest else None,
@@ -267,7 +366,7 @@ def parse_sec_companyfacts(ticker: str, payload: Mapping[str, Any],
     shares = _annual_sec_fact(payload, DILUTED_SHARES_TAGS, start_year, end_year)
     rows = []
     for year in range(start_year, end_year + 1):
-        a, b, c = cfo.get(year), capex.get(year), shares.get(year)
+        a, b, c, d = cfo.get(year), capex.get(year), shares.get(year), revenue.get(year)
         rows.append(AnnualFinancial(
             ticker=ticker, fiscal_year=year,
             cfo=_finite_number(a.get("val")) if a else None,
@@ -280,6 +379,8 @@ def parse_sec_companyfacts(ticker: str, payload: Mapping[str, Any],
             announcement_date=max([x.get("filed", "") for x in (a, b, c) if x] or [""]) or None,
             cfo_tag=(a or {}).get("tag"), capex_tag=(b or {}).get("tag"),
             shares_tag=(c or {}).get("tag"),
+            revenue=_finite_number(d.get("val")) if d else None,
+            revenue_tag=(d or {}).get("tag"),
         ))
     return rows
 
@@ -348,6 +449,7 @@ def parse_tushare_annual_financials(ticker: str, cashflow_rows: Sequence[Mapping
         cfo = _finite_number((cf or {}).get("n_cashflow_act"))
         capex = _finite_number((cf or {}).get("c_pay_acq_const_fiolta"))
         net_income = _finite_number((inc or {}).get("n_income_attr_p"))
+        revenue = _finite_number((inc or {}).get("total_revenue"))
         diluted_eps = _finite_number((inc or {}).get("diluted_eps"))
         # TuShare statement amounts and net income are normally CNY 10k; EPS is CNY/share.
         # The ratio is therefore in 10k shares. This remains a proxy, never a reported WAVG.
@@ -362,6 +464,7 @@ def parse_tushare_annual_financials(ticker: str, cashflow_rows: Sequence[Mapping
             source="TuShare Pro", announcement_date=(cf or {}).get("ann_date"),
             cfo_tag="n_cashflow_act", capex_tag="c_pay_acq_const_fiolta",
             shares_tag="n_income_attr_p / diluted_eps (proxy)" if proxy_shares else None,
+            revenue=revenue, revenue_tag="total_revenue",
         ))
     return result
 
@@ -401,7 +504,7 @@ class TuShareProvider:
             "report_type": "1", "comp_type": "1",
         }
         cashflow_fields = "ts_code,ann_date,end_date,report_type,comp_type,n_cashflow_act,c_pay_acq_const_fiolta,update_flag"
-        income_fields = "ts_code,ann_date,end_date,report_type,comp_type,n_income_attr_p,diluted_eps,update_flag"
+        income_fields = "ts_code,ann_date,end_date,report_type,comp_type,total_revenue,n_income_attr_p,diluted_eps,update_flag"
         cashflows = self._call("cashflow", params, cashflow_fields)
         incomes = self._call("income", params, income_fields)
         return parse_tushare_annual_financials(ticker, cashflows, incomes, start_year, end_year)
