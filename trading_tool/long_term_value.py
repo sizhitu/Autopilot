@@ -67,6 +67,9 @@ class AnnualFinancial:
     shares_tag: str | None = None
     revenue: float | None = None
     revenue_tag: str | None = None
+    # All eligible SEC annual observations, including later comparative/restated filings.
+    # Older cold-archive rows remain valid with this field unset.
+    sec_fact_history: dict[str, list[dict[str, Any]]] | None = None
 
     @property
     def fcf(self) -> float | None:
@@ -668,17 +671,18 @@ def build_long_term_metrics(records: Sequence[AnnualFinancial], *,
     }
 
 
-def _annual_sec_fact(facts: Mapping[str, Any], tags: Iterable[str],
-                     start_year: int, end_year: int) -> dict[int, dict[str, Any]]:
+def _annual_sec_fact_observations(facts: Mapping[str, Any], tags: Iterable[str],
+                                 start_year: int, end_year: int) -> dict[int, list[dict[str, Any]]]:
+    """Return every eligible annual observation with its original filing provenance."""
     namespaces = facts.get("facts", {})
-    merged: dict[int, dict[str, Any]] = {}
+    merged: dict[int, list[dict[str, Any]]] = {}
     for taxonomy in ("us-gaap", "ifrs-full"):
         taxonomy_facts = namespaces.get(taxonomy, {})
         for tag in tags:
             item = taxonomy_facts.get(tag)
             if not item:
                 continue
-            found: dict[int, dict[str, Any]] = {}
+            found: dict[int, list[dict[str, Any]]] = {}
             for unit, observations in item.get("units", {}).items():
                 for observation in observations:
                     end = observation.get("end")
@@ -695,24 +699,46 @@ def _annual_sec_fact(facts: Mapping[str, Any], tags: Iterable[str],
                     if not 330 <= duration <= 400 or not start_year <= year <= end_year:
                         continue
                     row = {**observation, "unit": unit, "tag": tag}
-                    previous = found.get(year)
-                    if previous is None or str(row.get("filed", "")) > str(previous.get("filed", "")):
-                        found[year] = row
+                    found.setdefault(year, []).append(row)
             # Keep the preferred tag where present, but backfill years from alternate tags.
-            for year, row in found.items():
-                merged.setdefault(year, row)
+            for year, observations in found.items():
+                if year in merged:
+                    continue
+                unique: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+                for row in observations:
+                    key = (str(row.get("filed") or ""), str(row.get("accn") or ""),
+                           str(row.get("unit") or ""), str(row.get("val") or ""))
+                    unique[key] = row
+                merged[year] = sorted(
+                    unique.values(),
+                    key=lambda row: (str(row.get("filed") or "9999-99-99"),
+                                     str(row.get("accn") or ""),
+                                     str(row.get("unit") or "")),
+                )
     return merged
+
+
+def _annual_sec_fact(facts: Mapping[str, Any], tags: Iterable[str],
+                     start_year: int, end_year: int) -> dict[int, dict[str, Any]]:
+    """Select the first public annual observation, not a later comparative restatement."""
+    histories = _annual_sec_fact_observations(facts, tags, start_year, end_year)
+    return {year: observations[0] for year, observations in histories.items() if observations}
 
 
 def parse_sec_companyfacts(ticker: str, payload: Mapping[str, Any],
                            start_year: int, end_year: int) -> list[AnnualFinancial]:
-    cfo = _annual_sec_fact(payload, CFO_TAGS, start_year, end_year)
-    capex = _annual_sec_fact(payload, CAPEX_TAGS, start_year, end_year)
-    shares = _annual_sec_fact(payload, DILUTED_SHARES_TAGS, start_year, end_year)
-    revenue = _annual_sec_fact(payload, REVENUE_TAGS, start_year, end_year)
+    cfo_history = _annual_sec_fact_observations(payload, CFO_TAGS, start_year, end_year)
+    capex_history = _annual_sec_fact_observations(payload, CAPEX_TAGS, start_year, end_year)
+    shares_history = _annual_sec_fact_observations(payload, DILUTED_SHARES_TAGS, start_year, end_year)
+    revenue_history = _annual_sec_fact_observations(payload, REVENUE_TAGS, start_year, end_year)
+    cfo = {year: rows[0] for year, rows in cfo_history.items() if rows}
+    capex = {year: rows[0] for year, rows in capex_history.items() if rows}
+    shares = {year: rows[0] for year, rows in shares_history.items() if rows}
+    revenue = {year: rows[0] for year, rows in revenue_history.items() if rows}
     rows = []
     for year in range(start_year, end_year + 1):
         a, b, c, d = cfo.get(year), capex.get(year), shares.get(year), revenue.get(year)
+        selected = [x for x in (a, b, c, d) if x]
         rows.append(AnnualFinancial(
             ticker=ticker, fiscal_year=year,
             cfo=_finite_number(a.get("val")) if a else None,
@@ -722,14 +748,84 @@ def parse_sec_companyfacts(ticker: str, payload: Mapping[str, Any],
             amount_unit=(a or {}).get("unit", "unknown"),
             share_count_basis="reported_diluted_weighted_average",
             source="SEC EDGAR companyfacts",
-            announcement_date=normalize_announcement_date(max([x.get("filed", "") for x in (a, b, c) if x] or [""])),
+            announcement_date=normalize_announcement_date(
+                max([x.get("filed", "") for x in selected] or [""])
+            ),
             cfo_tag=(a or {}).get("tag"), capex_tag=(b or {}).get("tag"),
             shares_tag=(c or {}).get("tag"),
             revenue=_finite_number(d.get("val")) if d else None,
             revenue_tag=(d or {}).get("tag"),
+            sec_fact_history={
+                "cfo": cfo_history.get(year, []),
+                "capex": capex_history.get(year, []),
+                "diluted_shares": shares_history.get(year, []),
+                "revenue": revenue_history.get(year, []),
+            },
         ))
     return rows
 
+
+def select_sec_financial_records_as_of(
+    records: Sequence[AnnualFinancial], as_of: date
+) -> list[AnnualFinancial]:
+    """Rebuild annual financial rows using only SEC facts filed on/before a cutoff date.
+
+    Rows without SEC fact-level provenance are omitted rather than silently using
+    today's restated values in a historical point-in-time analysis.
+    """
+    result: list[AnnualFinancial] = []
+    fields = {
+        "cfo": ("cfo", "cfo_tag"),
+        "capex": ("capex", "capex_tag"),
+        "diluted_shares": ("diluted_shares", "shares_tag"),
+        "revenue": ("revenue", "revenue_tag"),
+    }
+    cutoff = as_of.isoformat()
+    for record in records:
+        history = record.sec_fact_history or {}
+        values: dict[str, Any] = {}
+        selected_facts: list[dict[str, Any]] = []
+        for field, (value_key, tag_key) in fields.items():
+            candidates = [
+                item for item in history.get(field, [])
+                if item.get("filed") and str(item["filed"])[:10] <= cutoff
+            ]
+            if not candidates:
+                values[value_key] = None
+                values[tag_key] = None
+                continue
+            chosen = max(
+                candidates,
+                key=lambda item: (str(item.get("filed") or ""),
+                                  str(item.get("accn") or "")),
+            )
+            values[value_key] = _finite_number(chosen.get("val"))
+            values[tag_key] = chosen.get("tag")
+            selected_facts.append(chosen)
+        if not selected_facts:
+            continue
+        latest_filed = max(str(item.get("filed") or "") for item in selected_facts)
+        result.append(AnnualFinancial(
+            ticker=record.ticker,
+            fiscal_year=record.fiscal_year,
+            cfo=values["cfo"],
+            capex=values["capex"],
+            diluted_shares=values["diluted_shares"],
+            currency=next((item.get("unit") for item in selected_facts
+                           if item.get("tag") == values["cfo_tag"]), record.currency),
+            amount_unit=next((item.get("unit") for item in selected_facts
+                              if item.get("tag") == values["cfo_tag"]), record.amount_unit),
+            share_count_basis=record.share_count_basis,
+            source=record.source,
+            announcement_date=normalize_announcement_date(latest_filed),
+            cfo_tag=values["cfo_tag"],
+            capex_tag=values["capex_tag"],
+            shares_tag=values["shares_tag"],
+            revenue=values["revenue"],
+            revenue_tag=values["revenue_tag"],
+            sec_fact_history=history,
+        ))
+    return result
 
 class SECProvider:
     """SEC client with conservative pacing and bounded retry/backoff."""
