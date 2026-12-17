@@ -72,3 +72,8 @@ GitHub → Actions → Daily financial cold storage → Run workflow。可选 al
 ## 临时标准化暂存区
 
 每次采集的标准化年度记录和逐条质量判定先写入 GitHub Actions Runner 临时目录，不进入正式冷备仓库；任务结束后作为 Actions Artifact 保留 7 天，便于检查上游字段变化。拒绝记录的摘要与原因另存于冷备仓库的 quarantine 目录，方便追踪；正式 annual/latest 只接收通过质量闸门的记录及带明确警告的可用记录。
+
+
+## 历史冷备清理
+
+每次刷新股票时，也会重新校验该股票已有 Parquet 年度记录。结构性无效的旧记录会迁入 quarantine，并从正式 annual/latest 结果中排除；可用的历史记录（包括负 CFO / 负 FCF）继续保留。若本次新抓取全部被拒绝，但仍有合格旧记录，则继续使用旧记录，不因一次上游异常清空历史数据。
