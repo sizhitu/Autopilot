@@ -1,6 +1,7 @@
 """Free A-share annual financial provider using AKShare/Sina public statements."""
 from __future__ import annotations
 from datetime import date
+import time
 from typing import Any, Mapping, Sequence
 try:
     from .long_term_value import AnnualFinancial, CN_COMPANIES, FinancialDataError, _finite_number
@@ -53,7 +54,26 @@ def _report_year(row: Mapping[str, Any]) -> int | None:
 
 class AKShareProvider:
     """AKShare/Sina provider. No API token is required."""
-    def __init__(self, ak_module: Any | None=None): self._ak=ak_module
+    def __init__(self, ak_module: Any | None=None, min_interval: float=2.0,
+                 max_retries: int=3):
+        if min_interval < 0 or max_retries < 0:
+            raise ValueError("min_interval and max_retries must be non-negative")
+        self._ak=ak_module
+        self.min_interval=min_interval
+        self.max_retries=max_retries
+        self._last_request_at: float | None=None
+
+    def _fetch_statement(self, stock: str, symbol: str):
+        for attempt in range(self.max_retries + 1):
+            if self._last_request_at is not None:
+                wait=self.min_interval-(time.monotonic()-self._last_request_at)
+                if wait > 0: time.sleep(wait)
+            self._last_request_at=time.monotonic()
+            try:
+                return self.ak.stock_financial_report_sina(stock=stock,symbol=symbol)
+            except Exception:
+                if attempt >= self.max_retries: raise
+                time.sleep(min(2 ** attempt,30))
     @property
     def ak(self):
         if self._ak is None:
@@ -68,8 +88,8 @@ class AKShareProvider:
         today=as_of or date.today(); end_year=today.year-1; start_year=end_year-years+1
         code=ticker.split(".")[0]
         try:
-            cashflow=_as_records(self.ak.stock_financial_report_sina(stock=code,symbol="现金流量表"))
-            income=_as_records(self.ak.stock_financial_report_sina(stock=code,symbol="利润表"))
+            cashflow=_as_records(self._fetch_statement(code,"现金流量表"))
+            income=_as_records(self._fetch_statement(code,"利润表"))
         except Exception as exc: raise FinancialDataError(f"AKShare {ticker} request failed: {exc}") from exc
         cf_by_year={}; inc_by_year={}
         for target,rows in ((cf_by_year,cashflow),(inc_by_year,income)):
