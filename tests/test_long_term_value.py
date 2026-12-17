@@ -441,3 +441,44 @@ def test_historical_cagr_rejects_missing_intermediate_fcf():
     result = historical_fcf_per_share_cagr(records)
     assert result["value"] is None
     assert result["status"] == "missing_data"
+
+
+
+@pytest.mark.parametrize("penalty", [float("nan"), float("inf"), float("-inf"), -0.01])
+def test_risk_adjusted_return_rejects_non_finite_or_negative_penalty(penalty):
+    with pytest.raises(ValueError):
+        risk_adjusted_annual_return(
+            100,
+            [{"probability": 1.0, "terminal_price": 120}],
+            downside_penalty=penalty,
+        )
+
+
+def test_risk_adjusted_return_accepts_zero_penalty_and_zero_terminal_value():
+    result = risk_adjusted_annual_return(
+        100,
+        [{"probability": 1.0, "terminal_price": 0, "dividends_per_share": 0}],
+        downside_penalty=0,
+    )
+    assert result["expected_annual_return"] == pytest.approx(-1.0)
+    assert result["risk_adjusted_annual_return"] == pytest.approx(-1.0)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_cagr_and_explicit_forecast_reject_non_finite_inputs(value):
+    assert compute_cagr(value, 10)["status"] == "missing_data"
+    forecast = forecast_fcf_per_share_cagr(10, annual_fcf_growth=value)
+    assert forecast["status"] == "missing_data"
+    assert forecast["value"] is None
+
+
+def test_risk_adjusted_return_rejects_non_finite_scenario_inputs():
+    for field in ("probability", "terminal_price", "dividends_per_share"):
+        scenario = {
+            "probability": 1.0,
+            "terminal_price": 100.0,
+            "dividends_per_share": 0.0,
+        }
+        scenario[field] = float("nan")
+        with pytest.raises(ValueError):
+            risk_adjusted_annual_return(100, [scenario])
