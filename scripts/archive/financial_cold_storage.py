@@ -37,7 +37,7 @@ def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str,
     for rec in records:
         check=validate_annual_record(rec,ticker,start_year,end_year)
         quality_counts[check["quality"]]+=1
-        entry={"record":rec.to_dict(),"validation":check}
+        entry={"record":rec.to_dict(),"validation":check,"origin":"incoming"}
         staging_entries.append(entry)
         if check["status"] == "rejected":
             rejected.append(entry)
@@ -46,15 +46,21 @@ def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str,
     safe=ticker.replace(".","_")
     stamp=fetched_at.replace("-","").replace(":","").replace("+","_").replace(".","_")
     write_staging_snapshot(staging_root/safe/f"{stamp}.json",ticker,fetched_at,staging_entries)
+    path=root/"annual"/f"{safe}.parquet"; path.parent.mkdir(parents=True,exist_ok=True)
+    old=pd.read_parquet(path) if path.exists() else pd.DataFrame()
+    if not old.empty:
+        legacy_rows=[{k:_clean(v) for k,v in row.to_dict().items()} for _,row in old.iterrows()]
+        retained_rows,legacy_rejected=validate_existing_archive_rows(
+            legacy_rows,ticker,start_year,end_year)
+        rejected.extend(legacy_rejected)
+        old=pd.DataFrame(retained_rows,columns=old.columns)
     if rejected:
         _write_json(root/"quarantine"/f"{date.today().isoformat()}_{safe}.json",{
             "ticker":ticker,"fetched_at_utc":fetched_at,"rejected_records":rejected})
-    if not accepted:
-        raise RuntimeError(f"{ticker}: all fetched rows failed quality gate; existing snapshot preserved")
+    if not accepted and old.empty:
+        raise RuntimeError(f"{ticker}: no valid incoming or legacy rows; existing snapshot preserved")
     records=[item[0] for item in accepted]
     quality_by_year={rec.fiscal_year:check for rec,check in accepted}
-    safe=ticker.replace(".","_"); path=root/"annual"/f"{safe}.parquet"; path.parent.mkdir(parents=True,exist_ok=True)
-    old=pd.read_parquet(path) if path.exists() else pd.DataFrame()
     def completeness(row:dict[str,Any])->int:
         return sum(row.get(k) is not None and not pd.isna(row.get(k))
                    for k in ("cfo","capex","revenue","diluted_shares"))
