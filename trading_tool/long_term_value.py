@@ -413,6 +413,96 @@ def risk_adjusted_return_from_fcf(current_price: float,
     return result
 
 
+
+def risk_adjusted_return_from_historical_multiples(
+    current_price: float,
+    terminal_fcf_per_share: float | None,
+    historical_p_fcf_multiples: Sequence[float],
+    years: int = 5,
+    dividends_per_share: float = 0.0,
+    downside_penalty: float = 0.5,
+    minimum_observations: int = 252,
+) -> dict[str, Any]:
+    """Estimate scenario returns using point-in-time historical P/FCF percentiles.
+
+    The supplied multiples must be built from point-in-time financial facts and
+    split-consistent prices. P25/P50/P75 define bear/base/bull exit multiples.
+    This is a historical-regime calibration, not a guarantee that the future
+    valuation regime will match the past.
+    """
+    price = _finite_number(current_price)
+    terminal_fcf = _finite_number(terminal_fcf_per_share)
+    dividends = _finite_number(dividends_per_share)
+    if price is None or price <= 0 or terminal_fcf is None or terminal_fcf <= 0:
+        return {"status": "not_applicable", "reason": "当前价格或预测期末每股 FCF 无效"}
+    if dividends is None or dividends < 0 or years <= 0:
+        return {"status": "not_applicable", "reason": "股息或预测期限假设无效"}
+    if minimum_observations < 1:
+        raise ValueError("minimum_observations must be positive")
+
+    values = [
+        number for raw in historical_p_fcf_multiples
+        if (number := _finite_number(raw)) is not None and number > 0
+    ]
+    if len(values) < minimum_observations:
+        return {
+            "status": "insufficient_history",
+            "reason": f"有效历史 P/FCF 样本不足：{len(values)}，至少需要 {minimum_observations}",
+            "historical_observation_count": len(values),
+            "minimum_observations": minimum_observations,
+        }
+
+    bear_multiple = _percentile(values, 0.25)
+    base_multiple = _percentile(values, 0.50)
+    bull_multiple = _percentile(values, 0.75)
+    assumptions = (
+        {"name": "bear", "probability": 0.25, "fcf_factor": 0.75,
+         "exit_multiple": bear_multiple},
+        {"name": "base", "probability": 0.50, "fcf_factor": 1.00,
+         "exit_multiple": base_multiple},
+        {"name": "bull", "probability": 0.25, "fcf_factor": 1.20,
+         "exit_multiple": bull_multiple},
+    )
+    scenarios = []
+    for item in assumptions:
+        terminal_value = terminal_fcf * item["fcf_factor"] * item["exit_multiple"]
+        scenarios.append({
+            "name": item["name"],
+            "probability": item["probability"],
+            "terminal_price": terminal_value,
+            "dividends_per_share": dividends * years,
+            "terminal_fcf_per_share": terminal_fcf * item["fcf_factor"],
+            "exit_multiple": item["exit_multiple"],
+        })
+    result = risk_adjusted_annual_return(
+        price, scenarios, years=years, downside_penalty=downside_penalty
+    )
+    annualized_by_name = {
+        item["name"]: item["annualized_return"] for item in result["scenarios"]
+    }
+    result["scenarios"] = [
+        {**item, "annualized_return": annualized_by_name[item["name"]]}
+        for item in scenarios
+    ]
+    result.update({
+        "model": "pit_historical_p_fcf_percentiles",
+        "valuation_quality": "historical_pit_calibrated",
+        "historical_observation_count": len(values),
+        "historical_multiple_percentiles": {
+            "p25": bear_multiple, "p50": base_multiple, "p75": bull_multiple,
+        },
+        "assumptions": {
+            "scenario_multiple_source": "point_in_time_historical_p_fcf_distribution",
+            "bear_percentile": 0.25, "base_percentile": 0.50,
+            "bull_percentile": 0.75,
+            "bear_fcf_factor": 0.75, "base_fcf_factor": 1.0,
+            "bull_fcf_factor": 1.2,
+            "historical_regime_repeats": False,
+        },
+        "reason": "退出倍数取自点时历史 P/FCF 分位数；历史估值制度不保证未来重复，需结合基本面变化判断",
+    })
+    return result
+
 def risk_adjusted_annual_return(current_price: float, scenarios: Sequence[Mapping[str, Any]],
                                 years: int = 5, downside_penalty: float = 0.5) -> dict[str, Any]:
     """Probability-weighted annualized scenario return minus downside-deviation penalty.
