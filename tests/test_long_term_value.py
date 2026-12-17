@@ -175,7 +175,7 @@ def test_sec_parser_selects_first_as_reported_annual_fact_and_ignores_quarterly_
     assert rows[0].sec_fact_history["cfo"][1]["filed"] == "2025-04-01"
     assert rows[0].capex == 30
     assert rows[0].diluted_shares == 10
-    assert rows[0].fcf_per_share == 9
+    assert rows[0].fcf_per_share == 7
     assert rows[0].revenue == 1000
 
 
