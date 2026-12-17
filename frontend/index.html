@@ -1527,39 +1527,37 @@ body.landing-locked #freeBanner { display: none !important; }
     <!-- 长期价值：独立财务冷备，不阻塞行情分析 -->
     <div class="card" id="longTermValueCard" style="display:none;">
       <div class="card-title">长期现金流与回报
-        <span class="help-q" onclick="event.stopPropagation();toggleHelp(this)" title="指标口径">?
+        <span class="help-q" onclick="event.stopPropagation();toggleHelp(this)" title="指标说明">?
           <span class="help-pop" onclick="event.stopPropagation()">
-            <div class="hp-row"><b>未来五年每股 FCF CAGR</b><br>基于历史收入增长、FCF 利润率中位数和稀释股数变化的基准情景，不代表公司指引。历史窗口存在负值或缺失年份时，不计算历史 CAGR。</div>
-            <div class="hp-row"><b>风险调整后年化回报</b><br>基于当前 P/FCF 估值锚、熊/基准/牛三种退出估值情景，并扣除下行风险惩罚。属于简化情景估算，不是统计学或学术标准风险指标。</div>
-            <div class="hp-row"><b>数据质量</b><br>代理股数或不完整历史会降低每股指标的可靠性；数据不足时显示原因，不强行估算。</div>
+            <div class="hp-row"><b>未来5年 FCF CAGR</b><br>每股自由现金流的基准增长预测。</div>
+            <div class="hp-row"><b>风险调整后回报</b><br>按当前估值和三种退出估值情景估算，已计入下行惩罚，不含股息。</div>
+            <div class="hp-row"><b>数据质量</b><br>反映财务字段与历史数据完整度，不代表预测准确度。</div>
           </span>
         </span>
       </div>
-      <div id="ltvLoading" style="color:var(--text-dim);font-size:12px;padding:8px 0;">正在读取财务冷备…</div>
+      <div id="ltvLoading" style="color:var(--text-dim);font-size:12px;padding:6px 0;">正在读取财务数据…</div>
       <div id="ltvBody" style="display:none;">
-        <div class="signal-grid" style="margin-top:4px;">
-          <div style="padding:10px 8px;">
-            <span>未来5年每股自由现金流 CAGR</span>
-            <b id="ltvForecastValue" style="font-size:21px;">-</b>
-            <small style="display:block;color:var(--text-dim);font-size:10px;margin-top:3px;">基准情景 · 预测值</small>
+        <div class="signal-grid" style="margin-top:2px;">
+          <div style="padding:8px 7px;">
+            <span>未来5年每股 FCF CAGR</span>
+            <b id="ltvForecastValue" style="font-size:22px;">-</b>
           </div>
-          <div style="padding:10px 8px;">
+          <div style="padding:8px 7px;">
             <span>风险调整后年化回报</span>
-            <b id="ltvRiskValue" style="font-size:21px;">-</b>
-            <small style="display:block;color:var(--text-dim);font-size:10px;margin-top:3px;">当前价格 · 情景估算</small>
+            <b id="ltvRiskValue" style="font-size:22px;">-</b>
           </div>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:9px;font-size:11px;color:var(--text-dim);">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;font-size:11px;color:var(--text-dim);">
           <span id="ltvFcfTrend">近两年现金流：-</span>
-          <span id="ltvDataQuality">数据质量：-</span>
+          <span id="ltvDataQuality">字段完整度：-</span>
         </div>
-        <div id="ltvHistoryHint" style="margin-top:7px;font-size:11px;color:var(--text-dim);"></div>
-        <details id="ltvRiskDetails" style="margin-top:9px;border-top:1px solid var(--border);padding-top:8px;">
-          <summary style="cursor:pointer;color:var(--text-dim);font-size:11px;">查看估值情景与计算口径</summary>
-          <div id="ltvRiskBreakdown" style="margin-top:8px;font-size:11px;line-height:1.7;color:var(--text-dim);white-space:pre-line;"></div>
+        <div id="ltvHistoryHint" style="margin-top:4px;font-size:11px;color:var(--text-dim);"></div>
+        <details id="ltvRiskDetails" style="margin-top:7px;border-top:1px solid var(--border);padding-top:6px;">
+          <summary style="cursor:pointer;color:var(--text-dim);font-size:11px;">估值情景</summary>
+          <div id="ltvRiskBreakdown" style="margin-top:6px;font-size:11px;line-height:1.55;color:var(--text-dim);white-space:pre-line;"></div>
         </details>
-        <div id="ltvReason" style="margin-top:7px;font-size:11px;color:var(--text-dim);line-height:1.55;"></div>
-        <div id="ltvMeta" style="margin-top:7px;font-size:10px;color:var(--text-dim);"></div>
+        <div id="ltvReason" style="display:none;"></div>
+        <div id="ltvMeta" style="margin-top:5px;font-size:10px;color:var(--text-dim);"></div>
       </div>
     </div>
 
@@ -4322,19 +4320,16 @@ function loadLongTermValue(symbol, closePrice, isStale) {
           return name + '：概率 ' + probability + ' · 年化回报 ' + annualized;
         });
         const multiple = Number.isFinite(risk.current_p_to_fcf) ? risk.current_p_to_fcf.toFixed(1) + ' 倍' : '暂不可计算';
-        riskBreakdown.textContent = '当前 P/FCF：' + multiple + '；期末估值倍数：当前锚的 75% / 100% / 125%；\n' + (rows.length ? rows.join('；') : '暂无可用情景数据') + '。\n风险调整方式：概率加权情景年化回报减去 0.5 × 下行偏差；股息默认不计。该惩罚系数为简化启发式，并非标准化风险统计指标。';
+        riskBreakdown.textContent = '当前 P/FCF：' + multiple + '\n' + (rows.length ? rows.join('\n') : '暂无可用情景数据') + '\n期末估值假设：当前倍数的 75% / 100% / 125%。';
         riskDetails.style.display = (risk.status === 'not_configured' || risk.status === 'not_applicable') ? 'none' : 'block';
       }
-      document.getElementById('ltvDataQuality').textContent = '数据质量：' + (qualityLabels[data.data_quality] || data.data_quality || '未知');
+      document.getElementById('ltvDataQuality').textContent = '数据：' + (qualityLabels[data.data_quality] || data.data_quality || '未知');
       const historyText = typeof historical.value === 'number' && Number.isFinite(historical.value)
-        ? ('过去五年历史每股 FCF CAGR：' + (historical.value * 100).toFixed(1) + '%')
-        : ('过去五年历史每股 FCF CAGR：' + (historical.reason || '暂不可计算'));
+        ? ('历史5年每股 FCF CAGR：' + (historical.value * 100).toFixed(1) + '%')
+        : ('历史5年每股 FCF CAGR：' + (historical.reason || '暂不可计算'));
       document.getElementById('ltvHistoryHint').textContent = historyText;
-      const reasons = [];
-      if (forecast.reason) reasons.push('未来增长：' + forecast.reason);
-      if (risk.reason) reasons.push('风险回报：' + risk.reason);
-      if (isStale) reasons.push('当前行情为缓存快照，未使用该价格计算风险调整回报。');
-      document.getElementById('ltvReason').textContent = reasons.join('；');
+      const reasonEl = document.getElementById('ltvReason');
+      if (reasonEl) reasonEl.textContent = '';
       document.getElementById('ltvMeta').textContent =
         '财年 ' + (data.latest_fiscal_year || '-') + ' · ' +
         (data.currency || '') + ' · ' + (data.source || '财务冷备') +
