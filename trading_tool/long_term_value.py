@@ -123,6 +123,16 @@ def historical_fcf_per_share_cagr(records: Sequence[AnnualFinancial],
     if start_year not in valid or latest_year not in valid:
         return {"value": None, "status": "missing_data",
                 "reason": f"缺少 {start_year} 或 {latest_year} 财年数据"}
+    window_years = range(start_year, latest_year + 1)
+    missing_years = [year for year in window_years if year not in valid or valid[year] is None]
+    if missing_years:
+        return {"value": None, "status": "missing_data",
+                "reason": f"五年窗口内缺少每股 FCF 数据：{', '.join(map(str, missing_years))}"}
+    non_positive_years = [year for year in window_years if valid[year] <= 0]
+    if non_positive_years:
+        return {"value": None, "status": "not_applicable",
+                "reason": f"五年窗口内存在非正每股 FCF（{', '.join(map(str, non_positive_years))}），"
+                          "期间跨越零点或处于负值，CAGR 不具备可比意义"}
     return compute_cagr(valid[start_year], valid[latest_year], years)
 
 
