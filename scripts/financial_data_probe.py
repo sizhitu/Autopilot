@@ -123,7 +123,9 @@ def tushare_call(token: str, api_name: str, params: dict[str, Any], fields: str)
 
 
 def probe_cn(ts_code: str, name: str, token: str, start_year: int, end_year: int) -> list[dict[str, Any]]:
-    start_date, end_date = f"{start_year}0101", f"{end_year}1231"
+    # start_date/end_date filter announcement dates, not fiscal periods.
+    # Include current announcements so FY2025 annual reports filed in 2026 are retained.
+    start_date, end_date = f"{start_year}0101", date.today().strftime("%Y%m%d")
     cf_fields = "ts_code,ann_date,f_ann_date,end_date,report_type,comp_type,n_cashflow_act,c_pay_acq_const_fiolta,update_flag"
     inc_fields = "ts_code,ann_date,f_ann_date,end_date,report_type,comp_type,n_income_attr_p,diluted_eps,update_flag"
     cf = tushare_call(token, "cashflow", {"ts_code": ts_code, "start_date": start_date, "end_date": end_date, "report_type": "1", "comp_type": "1"}, cf_fields)
