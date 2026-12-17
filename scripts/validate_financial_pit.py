@@ -346,7 +346,7 @@ def build_forward_return_backtest(
                 "warning": (
                     "入场样本在该持有期限内存在重叠，统计量不代表独立样本概率"
                     if group and horizon_overlaps else
-                    ("年度入场样本在该期限内不重叠" if group else "样本不足")
+                    ("该期限的入场样本不重叠" if group else "样本不足")
                 ),
             }
     overlapping_horizons = [
