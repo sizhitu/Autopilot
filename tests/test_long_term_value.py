@@ -398,3 +398,20 @@ def test_classify_fcf_trend_requires_two_consecutive_complete_years():
     assert classify_fcf_trend(rows)["status"] == "missing_data"
     rows = [_annual(2024, 100, None, 10), _annual(2025, -60, 0, 10)]
     assert classify_fcf_trend(rows)["status"] == "missing_data"
+
+
+def test_historical_cagr_rejects_window_with_intermediate_negative_fcf():
+    records = [_annual(y, 100, 0, 10) for y in range(2020, 2026)]
+    records[1] = _annual(2021, -50, 0, 10)
+    result = historical_fcf_per_share_cagr(records)
+    assert result["value"] is None
+    assert result["status"] == "not_applicable"
+    assert "2021" in result["reason"]
+
+
+def test_historical_cagr_rejects_missing_intermediate_fcf():
+    records = [_annual(y, 100, 0, 10) for y in range(2020, 2026)]
+    records[2] = _annual(2022, 100, None, 10)
+    result = historical_fcf_per_share_cagr(records)
+    assert result["value"] is None
+    assert result["status"] == "missing_data"
