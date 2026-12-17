@@ -387,10 +387,17 @@ def validate_forecast_quality(records: Sequence[AnnualFinancial],
     if value is None:
         reason = forecast.get("reason") or "预测数据不足，暂不作增长判断"
         blocked = forecast.get("status") == "caution"
+        checks = [reason] if blocked else []
+        discontinuities = forecast.get("share_count_discontinuities") or []
+        if discontinuities:
+            checks.append("股数跳变：" + "；".join(
+                f"{item['from_year']}-{item['to_year']} 年 {item['change']:+.1%}"
+                for item in discontinuities
+            ))
         return {"status": "caution" if blocked else "unavailable",
                 "label": "需核实数据口径" if blocked else "暂不可解读",
                 "interpretation": reason,
-                "checks": [reason] if blocked else []}
+                "checks": checks}
 
     latest_year = ordered[-1].fiscal_year if ordered else None
     by_year = {row.fiscal_year: row for row in ordered}
