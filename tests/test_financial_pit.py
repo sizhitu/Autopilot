@@ -184,7 +184,7 @@ def test_robustness_checks_include_annual_sampling_and_alternate_lookback():
         "annual_entries_3y_lookback",
         "quarterly_2y_lookback",
     }
-    annual = variants["annual_non_overlapping_3y_lookback"]
+    annual = variants["annual_entries_3y_lookback"]
     assert annual["sampling"]["step_trading_days"] == 252
     assert annual["overlapping_samples"] is True
     assert annual["overlapping_horizons"] == ["3y", "5y"]
