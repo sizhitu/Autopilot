@@ -1534,7 +1534,7 @@ body.landing-locked #freeBanner { display: none !important; }
       <div class="card-title">长期现金流与回报
         <span class="help-q" onclick="event.stopPropagation();toggleHelp(this)" title="指标说明">?
           <span class="help-pop" onclick="event.stopPropagation()">
-            <div class="hp-row"><b>未来5年 FCF CAGR</b><br>每股自由现金流的基准增长预测。</div>
+            <div class="hp-row"><b>未来5年每股自由现金流复合年增长率</b><br>每股自由现金流的基准增长预测。</div>
             <div class="hp-row"><b>风险调整后回报</b><br>按当前估值和三种退出估值情景估算，已计入下行惩罚，不含股息。</div>
           </span>
         </span>
@@ -1543,7 +1543,7 @@ body.landing-locked #freeBanner { display: none !important; }
       <div id="ltvBody" style="display:none;">
         <div class="signal-grid" style="margin-top:2px;">
           <div style="padding:8px 7px;">
-            <span>未来5年每股 FCF CAGR</span>
+            <span>未来5年每股自由现金流复合年增长率</span>
             <b id="ltvForecastValue" class="ltv-metric-value ltv-neutral" style="font-size:22px;">-</b>
           </div>
           <div style="padding:8px 7px;">
@@ -4333,12 +4333,12 @@ function loadLongTermValue(symbol, closePrice, isStale) {
           return name + '：概率 ' + probability + ' · 年化回报 ' + annualized;
         });
         const multiple = Number.isFinite(risk.current_p_to_fcf) ? risk.current_p_to_fcf.toFixed(1) + ' 倍' : '暂不可计算';
-        riskBreakdown.textContent = '当前 P/FCF：' + multiple + '\n' + (rows.length ? rows.join('\n') : '暂无可用情景数据') + '\n期末估值假设：当前倍数的 75% / 100% / 125%。';
+        riskBreakdown.textContent = '当前市值与自由现金流之比：' + multiple + '\n' + (rows.length ? rows.join('\n') : '暂无可用情景数据') + '\n期末估值假设：当前倍数的 75% / 100% / 125%。';
         riskDetails.style.display = (risk.status === 'not_configured' || risk.status === 'not_applicable') ? 'none' : 'block';
       }
       const historyText = typeof historical.value === 'number' && Number.isFinite(historical.value)
-        ? ('历史5年每股 FCF CAGR：' + (historical.value * 100).toFixed(1) + '%')
-        : ('历史5年每股 FCF CAGR：' + (historical.reason || '暂不可计算'));
+        ? ('过去5年每股自由现金流复合年增长率：' + (historical.value * 100).toFixed(1) + '%')
+        : ('过去5年每股自由现金流复合年增长率：' + (historical.reason || '暂不可计算'));
       document.getElementById('ltvHistoryHint').textContent = historyText;
       const reasonEl = document.getElementById('ltvReason');
       if (reasonEl) reasonEl.textContent = '';
