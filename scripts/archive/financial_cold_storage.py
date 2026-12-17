@@ -89,6 +89,10 @@ def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str,
             legacy_rows,ticker,start_year,end_year)
         rejected.extend(legacy_rejected)
         old=pd.DataFrame(retained_rows,columns=old.columns)
+        # Historical Parquet snapshots may encode warning metadata as either
+        # Arrow lists or strings. Normalize before concatenating new rows.
+        if "ingest_warnings" in old.columns:
+            old["ingest_warnings"] = old["ingest_warnings"].map(format_ingest_warnings)
     if rejected:
         _write_json(root/"quarantine"/f"{date.today().isoformat()}_{safe}.json",{
             "ticker":ticker,"fetched_at_utc":fetched_at,"rejected_records":rejected})
