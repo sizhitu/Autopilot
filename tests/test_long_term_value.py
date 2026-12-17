@@ -706,6 +706,8 @@ def test_historical_multiple_return_uses_pit_percentiles_and_reports_sample_qual
     assert result["status"] == "scenario_based"
     assert result["model"] == "pit_historical_p_fcf_percentiles"
     assert result["valuation_quality"] == "historical_pit_calibrated"
+    assert result["model_role"] == "cross_check_only"
+    assert result["recommended_for_primary_forecast"] is False
     assert result["historical_observation_count"] == 100
     assert result["historical_multiple_percentiles"]["p25"] < result["historical_multiple_percentiles"]["p50"]
     assert result["historical_multiple_percentiles"]["p50"] < result["historical_multiple_percentiles"]["p75"]
@@ -848,3 +850,18 @@ def test_historical_pit_series_deduplicates_same_day_and_filters_future_data():
     )
     assert result["status"] == "scenario_based"
     assert result["historical_observation_count"] == 40
+
+
+def test_historical_pit_series_requires_three_year_monthly_sample_by_default():
+    from trading_tool.long_term_value import risk_adjusted_return_from_historical_pit_series
+
+    as_of = date(2026, 12, 17)
+    rows = [
+        {"date": (as_of - timedelta(days=30 - i)).isoformat(), "p_fcf_proxy": 20 + i}
+        for i in range(25)
+    ]
+    result = risk_adjusted_return_from_historical_pit_series(
+        100, 10, rows, as_of.isoformat(), lookback_days=60, sample_step=1,
+    )
+    assert result["status"] == "insufficient_history"
+    assert result["minimum_observations"] == 36
