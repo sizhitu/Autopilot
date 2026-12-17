@@ -206,3 +206,36 @@ def test_archive_script_imports_legacy_validation_helper():
     assert "validate_annual_record" in imported
     assert "validate_existing_archive_rows" in imported
     assert "write_staging_snapshot" in imported
+
+
+def test_archive_clean_handles_multi_value_array_like_recursively(monkeypatch):
+    import importlib.util
+    import sys
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    # _clean only needs pandas.isna; isolate this helper test from the optional
+    # pandas/NumPy runtime dependencies used by the full archive job.
+    monkeypatch.setitem(sys.modules, "pandas", SimpleNamespace(isna=lambda value: False))
+
+    class MultiValueArray:
+        def tolist(self):
+            return [
+                {"filed": "2025-02-20", "val": 100},
+                {"filed": "2026-02-20", "val": 120},
+            ]
+
+        def item(self):
+            raise ValueError("only size-1 arrays can be converted to Python scalars")
+
+    script = Path("scripts/archive/financial_cold_storage.py")
+    spec = importlib.util.spec_from_file_location("financial_cold_storage_script", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    value = {"sec_fact_history": {"cfo": MultiValueArray()}}
+    cleaned = module._clean(value)
+    assert cleaned["sec_fact_history"]["cfo"] == [
+        {"filed": "2025-02-20", "val": 100},
+        {"filed": "2026-02-20", "val": 120},
+    ]
