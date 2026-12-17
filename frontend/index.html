@@ -60,6 +60,11 @@ window.addEventListener('unhandledrejection', function (ev) {
   --glass-shadow: 0 16px 48px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --glass-overlay: rgba(0, 0, 0, 0.35);
 }
+.ltv-metric-value { font-variant-numeric: tabular-nums; transition: color .15s ease; }
+.ltv-growth-positive { color: #34B887; }
+.ltv-return-positive { color: #65A9E8; }
+.ltv-negative { color: #E07A72; }
+.ltv-neutral { color: var(--text-dim); }
 * { margin:0; padding:0; box-sizing:border-box; }
 body {
   background:var(--bg); color:var(--text);
@@ -1540,11 +1545,11 @@ body.landing-locked #freeBanner { display: none !important; }
         <div class="signal-grid" style="margin-top:2px;">
           <div style="padding:8px 7px;">
             <span>未来5年每股 FCF CAGR</span>
-            <b id="ltvForecastValue" style="font-size:22px;">-</b>
+            <b id="ltvForecastValue" class="ltv-metric-value ltv-neutral" style="font-size:22px;">-</b>
           </div>
           <div style="padding:8px 7px;">
             <span>风险调整后年化回报</span>
-            <b id="ltvRiskValue" style="font-size:22px;">-</b>
+            <b id="ltvRiskValue" class="ltv-metric-value ltv-neutral" style="font-size:22px;">-</b>
           </div>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;font-size:11px;color:var(--text-dim);">
@@ -4266,6 +4271,19 @@ function _ltvMetricValue(metric, valueKey) {
     : (metric && metric.status === 'not_applicable' ? '不适用' : '数据不足');
 }
 
+function _setLtvMetricTone(element, metric, valueKey, positiveClass) {
+  if (!element) return;
+  const value = metric && metric[valueKey || 'value'];
+  element.classList.remove('ltv-growth-positive', 'ltv-return-positive', 'ltv-negative', 'ltv-neutral');
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    element.classList.add('ltv-neutral');
+  } else if (value < 0) {
+    element.classList.add('ltv-negative');
+  } else {
+    element.classList.add(positiveClass);
+  }
+}
+
 function loadLongTermValue(symbol, closePrice, isStale) {
   const card = document.getElementById('longTermValueCard');
   const loading = document.getElementById('ltvLoading');
@@ -4305,8 +4323,12 @@ function loadLongTermValue(symbol, closePrice, isStale) {
         partial_history_proxy_share_count: '历史不完整 / 股数含代理',
         no_data: '无可用数据'
       };
-      document.getElementById('ltvForecastValue').textContent = _ltvMetricValue(forecast);
-      document.getElementById('ltvRiskValue').textContent = _ltvMetricValue(risk, 'risk_adjusted_annual_return');
+      const forecastValueEl = document.getElementById('ltvForecastValue');
+      const riskValueEl = document.getElementById('ltvRiskValue');
+      forecastValueEl.textContent = _ltvMetricValue(forecast);
+      riskValueEl.textContent = _ltvMetricValue(risk, 'risk_adjusted_annual_return');
+      _setLtvMetricTone(forecastValueEl, forecast, 'value', 'ltv-growth-positive');
+      _setLtvMetricTone(riskValueEl, risk, 'risk_adjusted_annual_return', 'ltv-return-positive');
       document.getElementById('ltvFcfTrend').textContent = '近两年现金流：' + (trend.label || '数据不足');
       const riskDetails = document.getElementById('ltvRiskDetails');
       const riskBreakdown = document.getElementById('ltvRiskBreakdown');
