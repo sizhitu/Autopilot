@@ -208,9 +208,15 @@ def test_archive_script_imports_legacy_validation_helper():
     assert "write_staging_snapshot" in imported
 
 
-def test_archive_clean_handles_multi_value_array_like_recursively():
+def test_archive_clean_handles_multi_value_array_like_recursively(monkeypatch):
     import importlib.util
+    import sys
     from pathlib import Path
+    from types import SimpleNamespace
+
+    # _clean only needs pandas.isna; isolate this helper test from the optional
+    # pandas/NumPy runtime dependencies used by the full archive job.
+    monkeypatch.setitem(sys.modules, "pandas", SimpleNamespace(isna=lambda value: False))
 
     class MultiValueArray:
         def tolist(self):
