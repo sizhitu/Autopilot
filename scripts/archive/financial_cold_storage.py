@@ -10,7 +10,8 @@ import pandas as pd
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/"trading_tool"))
 from financial_cold_storage import (AKShareProvider, validate_annual_record,
-                                    validate_existing_archive_rows, write_staging_snapshot,\n                                    format_ingest_warnings)
+                                    validate_existing_archive_rows, write_staging_snapshot,
+                                    format_ingest_warnings)
 from long_term_value import (CN_COMPANIES, SEC_COMPANIES, AnnualFinancial,
                              SECProvider, build_long_term_metrics, normalize_announcement_date)
 
