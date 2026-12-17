@@ -9,14 +9,17 @@ def test_long_term_value_panel_is_loaded_outside_quote_request_path():
     assert 'id="ltvRiskDetails"' in html
     assert 'id="ltvRiskBreakdown"' in html
     assert "近两年现金流：" in html
+    assert "历史5年每股 FCF CAGR：" in html
     assert "loadLongTermValue(symbol, json.meta && json.meta.last_close, !!json.stale);" in html
     assert "api('/api/long-term-value/'" in html
     assert "长期价值数据独立读取，不等待其返回" in html
 
 
-def test_risk_breakdown_exposes_multiple_scenarios_and_penalty_method():
+def test_risk_breakdown_is_compact_and_shows_scenarios():
     html = Path("frontend/index.html").read_text(encoding="utf-8")
     assert "current_p_to_fcf" in html
     assert "annualized_return" in html
-    assert "0.5 × 下行偏差" in html
-    assert "75% / 100% / 125%" in html
+    assert "期末估值假设：当前倍数的 75% / 100% / 125%" in html
+    assert "0.5 × 下行偏差" not in html
+    assert "该惩罚系数为简化启发式" not in html
+    assert "风险调整方式：" not in html
