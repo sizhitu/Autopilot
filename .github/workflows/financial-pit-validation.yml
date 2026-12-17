@@ -1,0 +1,55 @@
+name: Historical financial PIT validation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/validate_financial_pit.py"
+      - "tests/test_financial_pit.py"
+      - ".github/workflows/financial-pit-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: financial-pit-validation
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Autopilot
+        uses: actions/checkout@v4
+        with:
+          path: app
+      - name: Checkout private financial archive
+        uses: actions/checkout@v4
+        with:
+          repository: sizhitu/Autopilot-data
+          token: ${{ secrets.DATA_REPO_TOKEN }}
+          path: data-repo
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: python -m pip install -q requests pandas numpy pytest
+      - name: Run unit tests
+        working-directory: app
+        run: PYTHONPATH=. pytest -q tests/test_financial_pit.py tests/test_long_term_value.py
+      - name: Build ETN and ISRG historical PIT valuation report
+        working-directory: app
+        run: |
+          PYTHONPATH=. python scripts/validate_financial_pit.py \
+            --archive-dir ../data-repo/data/financial/latest \
+            --symbols ETN,ISRG \
+            --output reports/financial_pit_valuation.json
+      - name: Upload PIT validation report
+        uses: actions/upload-artifact@v4
+        with:
+          name: financial-pit-valuation-${{ github.run_id }}
+          path: app/reports/financial_pit_valuation.json
+          retention-days: 30

@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Build a strict point-in-time historical P/FCF reference series for SEC issuers.
+
+For each fiscal year, use the first date on which CFO, capex and diluted shares
+were all publicly filed. Enter the valuation only at the next trading session's
+close. Yahoo's split-adjusted historical close is converted back to the share
+unit in effect on that date using disclosed split events. This is a valuation
+history diagnostic, not a forward-return backtest or a total-return series.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import time
+from datetime import date, datetime, timezone
+from pathlib import Path
+from statistics import median
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import requests
+
+from trading_tool.long_term_value import (
+    AnnualFinancial,
+    select_sec_financial_records_as_of,
+)
+
+YAHOO_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{}"
+HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; AutopilotFinancialPIT/1.0)"}
+REQUIRED_FACTS = ("cfo", "capex", "diluted_shares")
+
+
+def load_records(path: Path) -> list[AnnualFinancial]:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    records = []
+    for raw in payload.get("records", []):
+        fields = AnnualFinancial.__dataclass_fields__
+        records.append(AnnualFinancial(**{k: raw[k] for k in fields if k in raw}))
+    return sorted(records, key=lambda row: row.fiscal_year)
+
+
+def first_fully_disclosed_record(record: AnnualFinancial) -> tuple[date, AnnualFinancial, dict[str, str]] | None:
+    """Return the earliest cutoff when all FCF/share inputs were public."""
+    history = record.sec_fact_history or {}
+    dates = sorted({
+        str(item.get("filed"))[:10]
+        for field in REQUIRED_FACTS
+        for item in history.get(field, [])
+        if item.get("filed") and len(str(item.get("filed"))) >= 10
+    })
+    for raw_cutoff in dates:
+        cutoff = date.fromisoformat(raw_cutoff)
+        selected = select_sec_financial_records_as_of([record], cutoff)
+        if not selected:
+            continue
+        row = selected[0]
+        if any(getattr(row, field) is None for field in REQUIRED_FACTS):
+            continue
+        if row.fcf is None or row.diluted_shares is None or row.diluted_shares <= 0:
+            continue
+        selected_filed = {}
+        for field in REQUIRED_FACTS:
+            candidates = [
+                item for item in history.get(field, [])
+                if item.get("filed") and str(item["filed"])[:10] <= raw_cutoff
+            ]
+            chosen = max(candidates, key=lambda item: (str(item.get("filed") or ""),
+                                                       str(item.get("accn") or "")))
+            selected_filed[field] = str(chosen["filed"])[:10]
+        return cutoff, row, selected_filed
+    return None
+
+
+def restore_split_adjusted_close(close: float, bar_timestamp: int, splits: list[dict[str, Any]]) -> tuple[float, float]:
+    factor = math.prod(float(item['ratio']) for item in splits if int(item['timestamp']) > int(bar_timestamp))
+    return float(close) * factor, factor
+
+
+def fetch_yahoo_daily(symbol: str, session: requests.Session | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Fetch max daily history and split events; return split-restored as-traded closes."""
+    client = session or requests.Session()
+    last_error: Exception | None = None
+    for attempt in range(4):
+        try:
+            response = client.get(
+                YAHOO_URL.format(symbol),
+                params={"range": "max", "interval": "1d", "events": "splits"},
+                headers=HEADERS,
+                timeout=30,
+            )
+            if response.status_code == 429:
+                raise RuntimeError("Yahoo rate limited request (HTTP 429)")
+            response.raise_for_status()
+            chart = response.json().get("chart") or {}
+            if chart.get("error"):
+                raise RuntimeError(f"Yahoo chart error: {chart['error']}")
+            results = chart.get("result") or []
+            if not results:
+                raise RuntimeError("Yahoo returned no chart result")
+            data = results[0]
+            timezone_name = (data.get("meta") or {}).get("exchangeTimezoneName") or "America/New_York"
+            tz = ZoneInfo(timezone_name)
+            quote = (data.get("indicators", {}).get("quote") or [{}])[0]
+            timestamps = data.get("timestamp") or []
+            closes = quote.get("close") or []
+            splits = []
+            for stamp, event in (data.get("events", {}).get("splits") or {}).items():
+                numerator = float(event.get("numerator") or 0)
+                denominator = float(event.get("denominator") or 0)
+                if numerator > 0 and denominator > 0:
+                    splits.append({
+                        "timestamp": int(stamp),
+                        "date": datetime.fromtimestamp(int(stamp), tz).date().isoformat(),
+                        "ratio": numerator / denominator,
+                    })
+            splits.sort(key=lambda item: item["timestamp"])
+            rows = []
+            for stamp, close in zip(timestamps, closes):
+                if close is None or not math.isfinite(float(close)) or float(close) <= 0:
+                    continue
+                local_date = datetime.fromtimestamp(int(stamp), tz).date()
+                # Yahoo's historical close is split-adjusted. Restore the price
+                # unit that actually traded on this date for pairing with shares
+                # reported on the same historical share basis.
+                close_as_traded, factor = restore_split_adjusted_close(float(close), int(stamp), splits)
+                rows.append({
+                    "date": local_date.isoformat(),
+                    "close_split_adjusted": float(close),
+                    "split_restore_factor": factor,
+                    "close_as_traded_estimate": close_as_traded,
+                })
+            rows.sort(key=lambda item: item["date"])
+            if not rows:
+                raise RuntimeError("Yahoo returned no usable daily closes")
+            return rows, splits
+        except Exception as exc:
+            last_error = exc
+            if attempt < 3:
+                time.sleep(2 ** attempt)
+    raise RuntimeError(f"{symbol}: {last_error}")
+
+
+def next_session_close(price_rows: list[dict[str, Any]], cutoff: date) -> dict[str, Any] | None:
+    for row in price_rows:
+        if date.fromisoformat(row["date"]) > cutoff:
+            return row
+    return None
+
+
+def build_symbol_report(symbol: str, archive_path: Path,
+                        price_rows: list[dict[str, Any]],
+                        splits: list[dict[str, Any]]) -> dict[str, Any]:
+    records = load_records(archive_path)
+    observations = []
+    skipped = []
+    for record in records:
+        selected = first_fully_disclosed_record(record)
+        if selected is None:
+            skipped.append({"fiscal_year": record.fiscal_year,
+                            "reason": "no_complete_point_in_time_filing_facts"})
+            continue
+        cutoff, row, field_filed = selected
+        price = next_session_close(price_rows, cutoff)
+        if price is None:
+            skipped.append({"fiscal_year": record.fiscal_year,
+                            "reason": "no_next_trading_session_price"})
+            continue
+        fcf_per_share = row.fcf_per_share
+        if fcf_per_share is None or fcf_per_share <= 0:
+            skipped.append({"fiscal_year": record.fiscal_year,
+                            "reason": "non_positive_or_missing_fcf_per_share",
+                            "filing_date": cutoff.isoformat()})
+            continue
+        p_fcf = price["close_as_traded_estimate"] / fcf_per_share
+        observations.append({
+            "fiscal_year": record.fiscal_year,
+            "filing_cutoff_date": cutoff.isoformat(),
+            "field_filed_dates": field_filed,
+            "price_date": price["date"],
+            "price_close_as_traded_estimate": price["close_as_traded_estimate"],
+            "price_close_split_adjusted": price["close_split_adjusted"],
+            "split_restore_factor": price["split_restore_factor"],
+            "cfo": row.cfo,
+            "capex": row.capex,
+            "fcf": row.fcf,
+            "diluted_shares": row.diluted_shares,
+            "fcf_per_share": fcf_per_share,
+            "p_fcf_proxy": p_fcf,
+            "share_count_basis": row.share_count_basis,
+            "source_accessions": {
+                field: max(
+                    (item for item in (record.sec_fact_history or {}).get(field, [])
+                     if item.get("filed") and str(item["filed"])[:10] <= cutoff.isoformat()),
+                    key=lambda item: (str(item.get("filed") or ""), str(item.get("accn") or "")),
+                ).get("accn")
+                for field in REQUIRED_FACTS
+            },
+        })
+    values = [item["p_fcf_proxy"] for item in observations]
+    return {
+        "ticker": symbol,
+        "price_provider": "Yahoo Finance chart v8 (unofficial)",
+        "price_method": "split-adjusted close restored to as-traded share units using Yahoo split events",
+        "entry_method": "first trading-session close strictly after all required annual facts were filed",
+        "valuation_metric": "P/FCF proxy = historical close / annual FCF per diluted weighted-average share",
+        "observations": observations,
+        "skipped_years": skipped,
+        "summary": {
+            "count": len(values),
+            "median_p_fcf": median(values) if values else None,
+            "min_p_fcf": min(values) if values else None,
+            "max_p_fcf": max(values) if values else None,
+        },
+        "split_events": splits,
+        "limitations": [
+            "P/FCF uses diluted weighted-average shares, not period-end shares outstanding; it is a proxy, not exact market-cap/FCF.",
+            "Yahoo's chart endpoint is unofficial; split restoration depends on complete split-event metadata.",
+            "This report measures historical valuation multiples only; it does not validate future returns or calibrate scenario probabilities.",
+            "Cash dividends are not included because this is a valuation multiple, not an investor total-return series.",
+        ],
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--archive-dir", required=True, type=Path)
+    parser.add_argument("--symbols", default="ETN,ISRG")
+    parser.add_argument("--output", default="reports/financial_pit_valuation.json", type=Path)
+    args = parser.parse_args()
+    report = {
+        "method": "strict_pit_historical_p_fcf_diagnostic",
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "symbols": {},
+        "errors": {},
+    }
+    for symbol in [item.strip().upper() for item in args.symbols.split(",") if item.strip()]:
+        path = args.archive_dir / f"{symbol}.json"
+        try:
+            if not path.exists():
+                raise FileNotFoundError(f"Archive snapshot not found: {path}")
+            prices, splits = fetch_yahoo_daily(symbol)
+            report["symbols"][symbol] = build_symbol_report(symbol, path, prices, splits)
+        except Exception as exc:
+            report["errors"][symbol] = str(exc)[:500]
+        time.sleep(1.0)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report["symbols"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

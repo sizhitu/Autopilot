@@ -1,0 +1,77 @@
+from datetime import date
+
+from scripts.validate_financial_pit import (
+    first_fully_disclosed_record,
+    next_session_close,
+    restore_split_adjusted_close,
+)
+
+
+def test_pit_selection_waits_until_all_required_facts_are_filed():
+    from trading_tool.long_term_value import AnnualFinancial
+
+    row = AnnualFinancial(
+        ticker="ETN", fiscal_year=2024, cfo=100, capex=20,
+        diluted_shares=10, currency="USD", amount_unit="USD",
+        share_count_basis="reported_diluted_weighted_average",
+        source="SEC fixture",
+        sec_fact_history={
+            "cfo": [{"filed": "2025-02-01", "accn": "1", "val": 100, "tag": "cfo", "unit": "USD"}],
+            "capex": [{"filed": "2025-02-03", "accn": "2", "val": 20, "tag": "capex", "unit": "USD"}],
+            "diluted_shares": [{"filed": "2025-02-05", "accn": "3", "val": 10, "tag": "shares", "unit": "shares"}],
+        },
+    )
+    selected = first_fully_disclosed_record(row)
+    assert selected is not None
+    cutoff, pit_row, field_dates = selected
+    assert cutoff == date(2025, 2, 5)
+    assert pit_row.fcf == 80
+    assert field_dates == {"cfo": "2025-02-01", "capex": "2025-02-03",
+                           "diluted_shares": "2025-02-05"}
+
+
+def test_pit_selection_uses_latest_restatement_known_by_cutoff():
+    from trading_tool.long_term_value import AnnualFinancial
+
+    row = AnnualFinancial(
+        ticker="ETN", fiscal_year=2024, cfo=120, capex=20,
+        diluted_shares=10, currency="USD", amount_unit="USD",
+        share_count_basis="reported_diluted_weighted_average",
+        source="SEC fixture",
+        sec_fact_history={
+            "cfo": [
+                {"filed": "2025-02-01", "accn": "1", "val": 100, "tag": "cfo", "unit": "USD"},
+                {"filed": "2025-04-01", "accn": "2", "val": 120, "tag": "cfo", "unit": "USD"},
+            ],
+            "capex": [{"filed": "2025-02-01", "accn": "1", "val": 20, "tag": "capex", "unit": "USD"}],
+            "diluted_shares": [{"filed": "2025-02-01", "accn": "1", "val": 10, "tag": "shares", "unit": "shares"}],
+        },
+    )
+    selected = first_fully_disclosed_record(row)
+    assert selected is not None
+    cutoff, pit_row, _ = selected
+    assert cutoff == date(2025, 2, 1)
+    assert pit_row.cfo == 100
+
+
+def test_next_session_price_is_strictly_after_filing_cutoff():
+    rows = [
+        {"date": "2025-02-05", "close_as_traded_estimate": 100},
+        {"date": "2025-02-06", "close_as_traded_estimate": 101},
+    ]
+    assert next_session_close(rows, date(2025, 2, 5))["date"] == "2025-02-06"
+
+
+
+
+def test_split_restoration_uses_only_splits_after_the_price_date():
+    splits = [
+        {"timestamp": 200, "ratio": 3.0},
+        {"timestamp": 300, "ratio": 2.0},
+    ]
+    restored, factor = restore_split_adjusted_close(10.0, 100, splits)
+    assert factor == 6.0
+    assert restored == 60.0
+    restored_on_split_date, factor_on_split_date = restore_split_adjusted_close(10.0, 200, splits)
+    assert factor_on_split_date == 2.0
+    assert restored_on_split_date == 20.0
