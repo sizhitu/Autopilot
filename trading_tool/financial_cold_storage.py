@@ -1,6 +1,7 @@
 """Free A-share annual financial provider using AKShare/Sina public statements."""
 from __future__ import annotations
 from datetime import date
+import inspect
 import time
 from typing import Any, Mapping, Sequence
 try:
@@ -63,14 +64,30 @@ class AKShareProvider:
         self.max_retries=max_retries
         self._last_request_at: float | None=None
 
-    def _fetch_statement(self, stock: str, symbol: str):
+    def _fetch_statement(self, stock: str, statement: str):
+        """Fetch one Sina statement across old and current AKShare signatures.
+
+        AKShare's current API uses (symbol='sh600519', indicator='利润表').
+        Older releases used (stock='600519', symbol='利润表').
+        """
+        function = self.ak.stock_financial_report_sina
+        parameters = inspect.signature(function).parameters
+        if "indicator" in parameters and "symbol" in parameters:
+            call = lambda: function(symbol=stock, indicator=statement)
+        elif "stock" in parameters and "symbol" in parameters:
+            legacy_stock = stock[2:] if stock.startswith(("sh", "sz")) else stock
+            call = lambda: function(stock=legacy_stock, symbol=statement)
+        else:
+            raise FinancialDataError(
+                "Unsupported AKShare stock_financial_report_sina signature"
+            )
         for attempt in range(self.max_retries + 1):
             if self._last_request_at is not None:
                 wait=self.min_interval-(time.monotonic()-self._last_request_at)
                 if wait > 0: time.sleep(wait)
             self._last_request_at=time.monotonic()
             try:
-                return self.ak.stock_financial_report_sina(stock=stock,symbol=symbol)
+                return call()
             except Exception:
                 if attempt >= self.max_retries: raise
                 time.sleep(min(2 ** attempt,30))
@@ -87,9 +104,14 @@ class AKShareProvider:
         if years<=0: raise ValueError("years must be positive")
         today=as_of or date.today(); end_year=today.year-1; start_year=end_year-years+1
         code=ticker.split(".")[0]
+        exchange=ticker.rsplit(".",1)[-1]
+        market_prefix={"SH":"sh","SZ":"sz"}.get(exchange)
+        if market_prefix is None:
+            raise ValueError(f"Unsupported A-share exchange suffix: {exchange}")
+        sina_symbol=f"{market_prefix}{code}"
         try:
-            cashflow=_as_records(self._fetch_statement(code,"现金流量表"))
-            income=_as_records(self._fetch_statement(code,"利润表"))
+            cashflow=_as_records(self._fetch_statement(sina_symbol,"现金流量表"))
+            income=_as_records(self._fetch_statement(sina_symbol,"利润表"))
         except Exception as exc: raise FinancialDataError(f"AKShare {ticker} request failed: {exc}") from exc
         cf_by_year={}; inc_by_year={}
         for target,rows in ((cf_by_year,cashflow),(inc_by_year,income)):

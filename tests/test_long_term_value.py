@@ -230,11 +230,16 @@ def test_metrics_do_not_auto_invent_forecast_or_risk_estimate():
     result = build_long_term_metrics(rows)
     assert result["forecast_5y_fcf_per_share_cagr"]["status"] == "missing_data"
     assert result["risk_adjusted_5y_annual_return"]["status"] == "not_configured"
-    assert result["data_quality"] == "verified_fields"
+    assert result["data_quality"] == "partial_history"
 
 
 def test_metrics_flag_proxy_share_count_quality():
-    row = _annual(2025, 100, 10, 10, basis="diluted_eps_derived_proxy")
+    row = AnnualFinancial(
+        ticker="TEST", fiscal_year=2025, cfo=100, capex=10,
+        diluted_shares=10, currency="USD", amount_unit="USD",
+        share_count_basis="diluted_eps_derived_proxy",
+        source="fixture", revenue=100,
+    )
     assert build_long_term_metrics([row])["data_quality"] == "proxy_share_count"
 
 
@@ -353,3 +358,19 @@ def test_sec_provider_retries_rate_limit_with_backoff(monkeypatch):
     assert len(rows) == 1
     assert session.calls == 2
     assert sleeps == [1]
+
+
+def test_metrics_flag_partial_history_when_required_fields_are_missing():
+    complete = AnnualFinancial(
+        ticker="TEST", fiscal_year=2024, cfo=100, capex=10,
+        diluted_shares=10, currency="USD", amount_unit="USD",
+        share_count_basis="reported_diluted_weighted_average",
+        source="fixture", revenue=100,
+    )
+    incomplete = AnnualFinancial(
+        ticker="TEST", fiscal_year=2025, cfo=-100, capex=20,
+        diluted_shares=None, currency="USD", amount_unit="USD",
+        share_count_basis="reported_diluted_weighted_average",
+        source="fixture", revenue=None,
+    )
+    assert build_long_term_metrics([complete, incomplete])["data_quality"] == "partial_history"
