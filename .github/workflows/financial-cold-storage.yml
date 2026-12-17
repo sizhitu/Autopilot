@@ -82,7 +82,7 @@ jobs:
           SYMBOLS: ${{ inputs.symbols || (github.event_name == 'push' && 'all') || 'all' }}
         run: |
           PYTHONPATH=trading_tool python scripts/archive/financial_cold_storage.py \
-            --out ../data-repo/data/financial --years 10 --symbols "$SYMBOLS" \
+            --out ../data-repo/data/financial --us-years 20 --cn-years 10 --symbols "$SYMBOLS" \
             --staging-out "$RUNNER_TEMP/financial-staging"
 
       - name: Commit and push financial archive
