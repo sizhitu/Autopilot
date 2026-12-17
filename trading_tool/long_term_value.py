@@ -517,6 +517,78 @@ def risk_adjusted_return_from_multistage_fcf(
     return result
 
 
+
+def risk_adjusted_return_from_historical_pit_series(
+    current_price: float,
+    terminal_fcf_per_share: float | None,
+    daily_pit_valuation: Sequence[Mapping[str, Any]],
+    as_of_date: str,
+    lookback_days: int = 1095,
+    sample_step: int = 21,
+    minimum_observations: int = 24,
+    years: int = 5,
+    downside_penalty: float = 0.5,
+) -> dict[str, Any]:
+    """Build a strictly prior, rolling and approximately monthly PIT multiple sample.
+
+    The as-of date is exclusive. Daily marks are sampled every 21 observations
+    to reduce the domination of highly autocorrelated adjacent trading days.
+    """
+    try:
+        cutoff = date.fromisoformat(as_of_date)
+    except (TypeError, ValueError):
+        return {"status": "not_applicable", "reason": "估值基准日期无效"}
+    if lookback_days <= 0 or sample_step <= 0 or minimum_observations < 1:
+        return {"status": "not_applicable", "reason": "历史回看窗口或采样参数无效"}
+    start = date.fromordinal(cutoff.toordinal() - lookback_days)
+    by_date: dict[date, float] = {}
+    for row in daily_pit_valuation:
+        try:
+            observation_date = date.fromisoformat(str(row.get("date", ""))[:10])
+        except (TypeError, ValueError):
+            continue
+        if observation_date < start or observation_date >= cutoff:
+            continue
+        multiple = _finite_number(row.get("p_fcf_proxy"))
+        if multiple is None or multiple <= 0:
+            continue
+        by_date[observation_date] = multiple
+    ordered = sorted(by_date.items())
+    sampled = ordered[::sample_step]
+    if ordered and sampled[-1][0] != ordered[-1][0]:
+        sampled.append(ordered[-1])
+    values = [multiple for _, multiple in sampled]
+    if len(values) < minimum_observations:
+        return {
+            "status": "insufficient_history",
+            "reason": f"回看窗口内有效月度估值样本不足：{len(values)}，至少需要 {minimum_observations}",
+            "historical_observation_count": len(values),
+            "minimum_observations": minimum_observations,
+            "as_of_date": cutoff.isoformat(),
+            "lookback_start": start.isoformat(),
+            "lookback_days": lookback_days,
+            "sample_step_observations": sample_step,
+        }
+    result = risk_adjusted_return_from_historical_multiples(
+        current_price=current_price,
+        terminal_fcf_per_share=terminal_fcf_per_share,
+        historical_p_fcf_multiples=values,
+        years=years,
+        downside_penalty=downside_penalty,
+        minimum_observations=minimum_observations,
+    )
+    result.update({
+        "model": "rolling_pit_historical_p_fcf_percentiles",
+        "historical_sample_method": "approximately_monthly_from_daily_pit_series",
+        "historical_sample_start": sampled[0][0].isoformat(),
+        "historical_sample_end": sampled[-1][0].isoformat(),
+        "as_of_date": cutoff.isoformat(),
+        "lookback_days": lookback_days,
+        "sample_step_observations": sample_step,
+    })
+    return result
+
+
 def risk_adjusted_return_from_historical_multiples(
     current_price: float,
     terminal_fcf_per_share: float | None,
