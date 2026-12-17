@@ -1,3 +1,4 @@
+import pytest
 from datetime import date
 from trading_tool.financial_cold_storage import AKShareProvider, _report_year, _unit_multiplier
 
@@ -96,3 +97,53 @@ def test_akshare_provider_uses_sz_prefix_for_shenzhen_tickers():
     provider = AKShareProvider(CurrentAK(), min_interval=0)
     provider.fetch_annual_financials("300750.SZ", 1, date(2025, 1, 1))
     assert provider._ak.calls == ["sz300750", "sz300750"]
+
+
+from trading_tool.financial_cold_storage import validate_annual_record
+from trading_tool.long_term_value import AnnualFinancial
+
+
+def _quality_row(**overrides):
+    values = dict(
+        ticker="ETN", fiscal_year=2025, cfo=100.0, capex=20.0,
+        diluted_shares=10.0, currency="USD", amount_unit="USD",
+        share_count_basis="reported_diluted_weighted_average",
+        source="SEC CompanyFacts", revenue=200.0,
+    )
+    values.update(overrides)
+    return AnnualFinancial(**values)
+
+
+def test_quality_gate_accepts_complete_reported_annual_record():
+    result = validate_annual_record(_quality_row(), "ETN", 2016, 2025)
+    assert result == {"status": "accepted", "quality": "pass", "errors": [], "warnings": []}
+
+
+def test_quality_gate_does_not_reject_legitimate_negative_fcf():
+    row = _quality_row(cfo=-100.0, capex=20.0)
+    result = validate_annual_record(row, "ETN", 2016, 2025)
+    assert result["status"] == "accepted"
+    assert row.fcf == -120.0
+
+
+def test_quality_gate_accepts_proxy_shares_with_explicit_warning():
+    result = validate_annual_record(
+        _quality_row(share_count_basis="diluted_eps_derived_proxy"), "ETN", 2016, 2025
+    )
+    assert result["status"] == "accepted"
+    assert result["quality"] == "warning"
+    assert "proxy_share_count" in result["warnings"]
+
+
+@pytest.mark.parametrize("overrides,expected", [
+    ({"ticker": "ISRG"}, "ticker_mismatch"),
+    ({"fiscal_year": 2015}, "fiscal_year_out_of_range"),
+    ({"currency": "EUR"}, "unsupported_currency"),
+    ({"amount_unit": "CNY"}, "amount_unit_currency_mismatch"),
+    ({"diluted_shares": 0}, "non_positive_diluted_shares"),
+    ({"cfo": None, "capex": None, "revenue": None, "diluted_shares": None}, "no_usable_financial_facts"),
+])
+def test_quality_gate_rejects_structural_or_unusable_records(overrides, expected):
+    result = validate_annual_record(_quality_row(**overrides), "ETN", 2016, 2025)
+    assert result["status"] == "rejected"
+    assert expected in result["errors"]

@@ -9,7 +9,7 @@ import pandas as pd
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/"trading_tool"))
-from financial_cold_storage import AKShareProvider
+from financial_cold_storage import AKShareProvider, validate_annual_record
 from long_term_value import (CN_COMPANIES, SEC_COMPANIES, AnnualFinancial,
                              SECProvider, build_long_term_metrics, normalize_announcement_date)
 
@@ -30,9 +30,24 @@ def _write_json(path:Path,payload:Any)->None:
     temp.write_text(json.dumps(payload,ensure_ascii=False,indent=2,default=str),encoding="utf-8")
     temp.replace(path)
 
-def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str)->dict[str,Any]:
-    if not records or not any(any(getattr(r,k) is not None for k in ("cfo","capex","revenue","diluted_shares")) for r in records):
-        raise RuntimeError(f"{ticker}: no usable financial facts; existing snapshot preserved")
+def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str,
+             start_year:int,end_year:int)->dict[str,Any]:
+    accepted=[]; rejected=[]; quality_counts={"pass":0,"warning":0,"rejected":0}
+    for rec in records:
+        check=validate_annual_record(rec,ticker,start_year,end_year)
+        quality_counts[check["quality"]]+=1
+        if check["status"] == "rejected":
+            rejected.append({"record":rec.to_dict(),"validation":check})
+        else:
+            accepted.append((rec,check))
+    if rejected:
+        safe=ticker.replace(".","_")
+        _write_json(root/"quarantine"/f"{date.today().isoformat()}_{safe}.json",{
+            "ticker":ticker,"fetched_at_utc":fetched_at,"rejected_records":rejected})
+    if not accepted:
+        raise RuntimeError(f"{ticker}: all fetched rows failed quality gate; existing snapshot preserved")
+    records=[item[0] for item in accepted]
+    quality_by_year={rec.fiscal_year:check for rec,check in accepted}
     safe=ticker.replace(".","_"); path=root/"annual"/f"{safe}.parquet"; path.parent.mkdir(parents=True,exist_ok=True)
     old=pd.read_parquet(path) if path.exists() else pd.DataFrame()
     def completeness(row:dict[str,Any])->int:
@@ -45,9 +60,22 @@ def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str)-
     incoming=[]
     for rec in records:
         row=rec.to_dict()
+        quality=quality_by_year.get(rec.fiscal_year,{"quality":"warning","warnings":["missing_validation_result"]})
+        row["ingest_quality"]=quality["quality"]
+        row["ingest_warnings"]=quality["warnings"]
         previous=old_best.get(rec.fiscal_year)
         # Do not replace a fuller saved annual record with a newly returned partial row.
-        if previous and completeness(row)<completeness(previous):
+        protected_fields=("cfo","capex","revenue","diluted_shares")
+        loses_existing_facts=bool(previous) and any(
+            previous.get(field) is not None and row.get(field) is None
+            for field in protected_fields
+        )
+        old_basis=str(previous.get("share_count_basis") or "") if previous else ""
+        new_basis=str(row.get("share_count_basis") or "")
+        basis_downgrade=(old_basis == "reported_diluted_weighted_average"
+                         and new_basis != old_basis)
+        if previous and (completeness(row)<completeness(previous)
+                         or loses_existing_facts or basis_downgrade):
             continue
         row["fetched_at_utc"]=fetched_at
         row["record_hash"]=_hash(row)
@@ -80,6 +108,7 @@ def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str)-
     return {"ticker":ticker,"records":len(records),"new_versions":len(new),
       "history_years_available":metrics["history_years_available"],
       "latest_fiscal_year":metrics["latest_fiscal_year"],"data_quality":metrics["data_quality"],
+      "ingest_quality_counts":quality_counts,"rejected_records":len(rejected),
       "parquet":str(path.relative_to(root))}
 
 def main()->int:
@@ -88,6 +117,7 @@ def main()->int:
     p.add_argument("--symbols",choices=["all","us","cn"],default="all"); args=p.parse_args()
     if args.years<=0: p.error("--years must be positive")
     root=Path(args.out); now=date.today(); fetched=datetime.now(timezone.utc).isoformat()
+    end_year=now.year-1; start_year=end_year-args.years+1
     results=[]; errors=[]
     if args.symbols in {"all","us"}:
         ua=os.getenv("SEC_USER_AGENT","").strip()
@@ -95,12 +125,12 @@ def main()->int:
         else:
             provider=SECProvider(ua)
             for ticker in SEC_COMPANIES:
-                try: results.append(_archive(root,ticker,provider.fetch_annual_financials(ticker,args.years,now),fetched))
+                try: results.append(_archive(root,ticker,provider.fetch_annual_financials(ticker,args.years,now),fetched,start_year,end_year))
                 except Exception as exc: errors.append({"ticker":ticker,"provider":"SEC","error":str(exc)[:500]})
     if args.symbols in {"all","cn"}:
         provider=AKShareProvider()
         for ticker in CN_COMPANIES:
-            try: results.append(_archive(root,ticker,provider.fetch_annual_financials(ticker,args.years,now),fetched))
+            try: results.append(_archive(root,ticker,provider.fetch_annual_financials(ticker,args.years,now),fetched,start_year,end_year))
             except Exception as exc: errors.append({"ticker":ticker,"provider":"AKShare","error":str(exc)[:500]})
     report={"run_date_utc":now.isoformat(),"fetched_at_utc":fetched,"years_requested":args.years,
       "results":results,"errors":errors,"success_count":len(results),"error_count":len(errors)}

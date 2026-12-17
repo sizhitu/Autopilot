@@ -55,6 +55,58 @@ def _report_year(row: Mapping[str, Any]) -> int | None:
         except ValueError: return None
     return parsed.year if parsed.month==12 and parsed.day==31 else None
 
+
+def validate_annual_record(record: AnnualFinancial, expected_ticker: str,
+                           start_year: int, end_year: int) -> dict[str, Any]:
+    """Reject structurally invalid rows; retain valid-but-incomplete rows with warnings."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    if record.ticker != expected_ticker:
+        errors.append("ticker_mismatch")
+    if not isinstance(record.fiscal_year, int) or not start_year <= record.fiscal_year <= end_year:
+        errors.append("fiscal_year_out_of_range")
+    if record.currency not in {"USD", "CNY"}:
+        errors.append("unsupported_currency")
+    if record.amount_unit != record.currency:
+        errors.append("amount_unit_currency_mismatch")
+    if not str(record.source or "").strip():
+        errors.append("missing_source")
+    present = []
+    for field in ("cfo", "capex", "diluted_shares", "revenue"):
+        value = getattr(record, field)
+        if value is None:
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            errors.append(f"invalid_{field}")
+            continue
+        from math import isfinite
+        if not isfinite(number):
+            errors.append(f"non_finite_{field}")
+            continue
+        present.append(field)
+        if field == "diluted_shares" and number <= 0:
+            errors.append("non_positive_diluted_shares")
+    if not present:
+        errors.append("no_usable_financial_facts")
+    if record.cfo is None or record.capex is None:
+        warnings.append("incomplete_fcf_inputs")
+    if record.revenue is None:
+        warnings.append("missing_revenue")
+    if record.diluted_shares is None:
+        warnings.append("missing_share_count")
+    elif record.share_count_basis == "diluted_eps_derived_proxy":
+        warnings.append("proxy_share_count")
+    elif not record.share_count_basis:
+        warnings.append("unknown_share_count_basis")
+    return {
+        "status": "rejected" if errors else "accepted",
+        "quality": "rejected" if errors else ("warning" if warnings else "pass"),
+        "errors": errors,
+        "warnings": warnings,
+    }
+
 class AKShareProvider:
     """AKShare/Sina provider. No API token is required."""
     def __init__(self, ak_module: Any | None=None, min_interval: float=2.0,
