@@ -14,6 +14,7 @@ from trading_tool.long_term_value import (
     forecast_fcf_per_share_cagr,
     historical_fcf_per_share_cagr,
     parse_sec_companyfacts,
+    select_sec_financial_records_as_of,
     parse_tushare_annual_financials,
     normalize_announcement_date,
     risk_adjusted_annual_return,
@@ -144,7 +145,7 @@ def test_risk_adjusted_return_with_zero_penalty_equals_expected_return():
     )
 
 
-def test_sec_parser_selects_latest_annual_filing_and_ignores_quarterly_facts():
+def test_sec_parser_selects_first_as_reported_annual_fact_and_ignores_quarterly_facts():
     payload = {"facts": {"us-gaap": {
         "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": [
             {"start": "2024-01-01", "end": "2024-12-31", "val": 100,
@@ -169,12 +170,49 @@ def test_sec_parser_selects_latest_annual_filing_and_ignores_quarterly_facts():
     }}}
     rows = parse_sec_companyfacts("ETN", payload, 2024, 2024)
     assert len(rows) == 1
-    assert rows[0].cfo == 120
+    assert rows[0].cfo == 100
+    assert rows[0].sec_fact_history["cfo"][0]["filed"] == "2025-02-01"
+    assert rows[0].sec_fact_history["cfo"][1]["filed"] == "2025-04-01"
     assert rows[0].capex == 30
     assert rows[0].diluted_shares == 10
     assert rows[0].fcf_per_share == 9
     assert rows[0].revenue == 1000
 
+
+
+def test_sec_point_in_time_selection_uses_only_facts_filed_by_cutoff():
+    payload = {"facts": {"us-gaap": {
+        "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": [
+            {"start": "2024-01-01", "end": "2024-12-31", "val": 100,
+             "form": "10-K", "filed": "2025-02-01", "accn": "0001"},
+            {"start": "2024-01-01", "end": "2024-12-31", "val": 120,
+             "form": "10-K", "filed": "2025-04-01", "accn": "0002"},
+        ]}},
+        "PaymentsToAcquirePropertyPlantAndEquipment": {"units": {"USD": [
+            {"start": "2024-01-01", "end": "2024-12-31", "val": 30,
+             "form": "10-K", "filed": "2025-02-01", "accn": "0001"},
+        ]}},
+        "WeightedAverageNumberOfDilutedSharesOutstanding": {"units": {"shares": [
+            {"start": "2024-01-01", "end": "2024-12-31", "val": 10,
+             "form": "10-K", "filed": "2025-02-01", "accn": "0001"},
+        ]}},
+        "RevenueFromContractWithCustomerExcludingAssessedTax": {"units": {"USD": [
+            {"start": "2024-01-01", "end": "2024-12-31", "val": 1000,
+             "form": "10-K", "filed": "2025-02-01", "accn": "0001"},
+        ]}},
+    }}}
+    rows = parse_sec_companyfacts("ETN", payload, 2024, 2024)
+    before_restatement = select_sec_financial_records_as_of(rows, date(2025, 3, 1))
+    after_restatement = select_sec_financial_records_as_of(rows, date(2025, 5, 1))
+    assert before_restatement[0].cfo == 100
+    assert before_restatement[0].announcement_date == "2025-02-01"
+    assert after_restatement[0].cfo == 120
+    assert after_restatement[0].announcement_date == "2025-04-01"
+
+
+def test_sec_point_in_time_selection_omits_legacy_rows_without_provenance():
+    legacy = _annual(2024, 100, 20, 10)
+    assert select_sec_financial_records_as_of([legacy], date(2025, 1, 1)) == []
 
 def test_sec_parser_keeps_missing_fields_null_not_zero():
     rows = parse_sec_companyfacts("ASTS", {"facts": {"us-gaap": {}}}, 2024, 2024)
