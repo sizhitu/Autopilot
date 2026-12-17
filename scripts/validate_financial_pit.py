@@ -363,6 +363,54 @@ def build_forward_return_backtest(
     }
 
 
+
+def build_robustness_checks(
+    daily_valuation: list[dict[str, Any]],
+    price_rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Compare sampling frequency and trailing-lookback sensitivity."""
+    variants = {
+        "baseline_quarterly_3y_lookback": {"sample_step": 63, "lookback": 756},
+        "semiannual_3y_lookback": {"sample_step": 126, "lookback": 756},
+        "annual_non_overlapping_3y_lookback": {"sample_step": 252, "lookback": 756},
+        "quarterly_2y_lookback": {"sample_step": 63, "lookback": 504},
+    }
+    results = {}
+    for name, config in variants.items():
+        report = build_forward_return_backtest(
+            daily_valuation, price_rows,
+            sample_step=config["sample_step"], lookback=config["lookback"],
+        )
+        summaries = {}
+        for horizon, buckets in report["summary_by_horizon_and_valuation_bucket"].items():
+            summaries[horizon] = {}
+            for bucket, metrics in buckets.items():
+                count = int(metrics["count"])
+                summaries[horizon][bucket] = {
+                    **metrics,
+                    "sample_quality": (
+                        "insufficient" if count < 5 else
+                        "small" if count < 10 else
+                        "limited" if count < 20 else "more_usable"
+                    ),
+                }
+        results[name] = {
+            "sampling": report["sampling"],
+            "overlapping_samples": report["overlapping_samples"],
+            "sample_count": report["sample_count"],
+            "summary_by_horizon_and_valuation_bucket": summaries,
+        }
+    return {
+        "purpose": "检验回测结果对采样频率和估值回看窗口的敏感性，不用于调参",
+        "variants": results,
+        "interpretation_rules": [
+            "年度采样降低入场样本重叠，但不同持有期限的收益区间仍可能重叠。",
+            "季度、半年和年度采样的估值分组方向一致，才说明结论对采样频率更稳健。",
+            "2年与3年估值回看窗口结论明显不同，说明分组依赖窗口设定。",
+            "分组样本少于5为insufficient，5至9为small，10至19为limited；不据此校准模型参数。",
+        ],
+    }
+
 def build_symbol_report(symbol: str, archive_path: Path,
                         price_rows: list[dict[str, Any]],
                         splits: list[dict[str, Any]]) -> dict[str, Any]:
@@ -416,6 +464,7 @@ def build_symbol_report(symbol: str, archive_path: Path,
     values = [item["p_fcf_proxy"] for item in observations]
     daily_values = [item["p_fcf_proxy"] for item in daily_series]
     forward_backtest = build_forward_return_backtest(daily_series, price_rows)
+    robustness_checks = build_robustness_checks(daily_series, price_rows)
     return {
         "ticker": symbol,
         "price_provider": "Yahoo Finance chart v8 (unofficial)",
@@ -425,6 +474,7 @@ def build_symbol_report(symbol: str, archive_path: Path,
         "observations": observations,
         "skipped_years": skipped,
         "forward_return_backtest": forward_backtest,
+        "robustness_checks": robustness_checks,
         "daily_pit_valuation": {
             "method": "daily close / latest fully disclosed annual FCF per share; SEC facts known through prior calendar day; split-adjusted share count",
             "observations": daily_series,
@@ -456,7 +506,7 @@ def build_symbol_report(symbol: str, archive_path: Path,
         "limitations": [
             "P/FCF uses diluted weighted-average shares, not period-end shares outstanding; it is a proxy, not exact market-cap/FCF.",
             "Yahoo's chart endpoint is unofficial; split restoration depends on complete split-event metadata.",
-            "This report measures historical valuation multiples only; it does not validate future returns or calibrate scenario probabilities.",
+            "The separate forward-return section is descriptive and does not establish causality or calibrate scenario probabilities.",
             "Cash dividends are not included because this is a valuation multiple, not an investor total-return series.",
         ],
     }
