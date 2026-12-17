@@ -1,0 +1,355 @@
+from datetime import date
+
+import pytest
+
+from trading_tool.long_term_value import (
+    AnnualFinancial,
+    FinancialDataError,
+    SECProvider,
+    TuShareProvider,
+    _latest_tushare_annual,
+    build_long_term_metrics,
+    compute_cagr,
+    forecast_fcf_per_share_cagr,
+    historical_fcf_per_share_cagr,
+    parse_sec_companyfacts,
+    parse_tushare_annual_financials,
+    risk_adjusted_annual_return,
+    forecast_fcf_per_share_from_history,
+)
+
+
+def _annual(year, cfo, capex, shares, basis="reported_diluted_weighted_average"):
+    return AnnualFinancial(
+        ticker="TEST", fiscal_year=year, cfo=cfo, capex=capex,
+        diluted_shares=shares, currency="USD", amount_unit="USD",
+        share_count_basis=basis, source="fixture",
+    )
+
+
+def test_fcf_and_fcf_per_share_use_capex_as_cash_outflow():
+    row = _annual(2025, 1_000, -200, 100)
+    assert row.fcf == 800
+    assert row.fcf_per_share == 8
+
+
+def test_missing_fields_do_not_turn_into_zero():
+    row = _annual(2025, 100, None, 10)
+    assert row.fcf is None
+    assert row.fcf_per_share is None
+
+
+@pytest.mark.parametrize("start,end", [(0, 10), (-2, 10), (10, 0), (10, -1)])
+def test_cagr_rejects_non_positive_endpoints(start, end):
+    result = compute_cagr(start, end, 5)
+    assert result["value"] is None
+    assert result["status"] == "not_applicable"
+
+
+def test_cagr_calculates_compound_growth():
+    result = compute_cagr(100, 200, 5)
+    assert result["status"] == "ok"
+    assert result["value"] == pytest.approx(2 ** 0.2 - 1)
+
+
+def test_historical_cagr_requires_exact_five_year_span_and_complete_endpoints():
+    records = [_annual(y, 100 * (1.1 ** (y - 2020)), 0, 10)
+               for y in range(2020, 2026)]
+    result = historical_fcf_per_share_cagr(records)
+    assert result["status"] == "ok"
+    assert result["value"] == pytest.approx(1.1 - 1)
+    assert historical_fcf_per_share_cagr(records[:-1])["status"] == "missing_data"
+
+
+def test_forecast_includes_share_dilution_and_is_explicitly_assumption_based():
+    result = forecast_fcf_per_share_cagr(10, annual_fcf_growth=0.12,
+                                         annual_share_dilution=0.02, years=5)
+    assert result["status"] == "assumption_based"
+    assert result["value"] == pytest.approx((1.12 / 1.02) - 1)
+    assert result["terminal_fcf_per_share"] == pytest.approx(
+        10 * (1.12 / 1.02) ** 5
+    )
+
+
+def test_forecast_refuses_negative_or_zero_base_fcf():
+    for base in (None, 0, -1):
+        result = forecast_fcf_per_share_cagr(base, 0.1)
+        assert result["value"] is None
+        assert result["status"] in {"missing_data", "not_applicable"}
+
+
+def test_forecast_rejects_impossible_growth_rate():
+    with pytest.raises(ValueError):
+        forecast_fcf_per_share_cagr(10, -1.0)
+
+
+def test_risk_adjusted_return_checks_probabilities_and_prices():
+    with pytest.raises(ValueError):
+        risk_adjusted_annual_return(100, [
+            {"probability": 0.5, "terminal_price": 100},
+        ])
+    with pytest.raises(ValueError):
+        risk_adjusted_annual_return(0, [
+            {"probability": 1, "terminal_price": 100},
+        ])
+
+
+def test_risk_adjusted_return_penalizes_downside_scenarios():
+    scenarios = [
+        {"name": "bear", "probability": 0.25, "terminal_price": 70, "dividends_per_share": 0},
+        {"name": "base", "probability": 0.50, "terminal_price": 130, "dividends_per_share": 5},
+        {"name": "bull", "probability": 0.25, "terminal_price": 180, "dividends_per_share": 5},
+    ]
+    result = risk_adjusted_annual_return(100, scenarios, years=5)
+    assert result["status"] == "scenario_based"
+    assert result["risk_adjusted_annual_return"] < result["expected_annual_return"]
+    assert len(result["scenarios"]) == 3
+
+
+def test_risk_adjusted_return_with_zero_penalty_equals_expected_return():
+    result = risk_adjusted_annual_return(100, [
+        {"probability": 0.5, "terminal_price": 90},
+        {"probability": 0.5, "terminal_price": 130},
+    ], downside_penalty=0)
+    assert result["risk_adjusted_annual_return"] == pytest.approx(
+        result["expected_annual_return"]
+    )
+
+
+def test_sec_parser_selects_latest_annual_filing_and_ignores_quarterly_facts():
+    payload = {"facts": {"us-gaap": {
+        "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": [
+            {"start": "2024-01-01", "end": "2024-12-31", "val": 100,
+             "form": "10-K", "filed": "2025-02-01"},
+            {"start": "2024-01-01", "end": "2024-12-31", "val": 120,
+             "form": "10-K", "filed": "2025-04-01"},
+            {"start": "2025-01-01", "end": "2025-03-31", "val": 20,
+             "form": "10-Q", "filed": "2025-05-01"},
+        ]}},
+        "PaymentsToAcquirePropertyPlantAndEquipment": {"units": {"USD": [
+            {"start": "2024-01-01", "end": "2024-12-31", "val": 30,
+             "form": "10-K", "filed": "2025-02-01"},
+        ]}},
+        "WeightedAverageNumberOfDilutedSharesOutstanding": {"units": {"shares": [
+            {"start": "2024-01-01", "end": "2024-12-31", "val": 10,
+             "form": "10-K", "filed": "2025-02-01"},
+        ]}},
+        "RevenueFromContractWithCustomerExcludingAssessedTax": {"units": {"USD": [
+            {"start": "2024-01-01", "end": "2024-12-31", "val": 1000,
+             "form": "10-K", "filed": "2025-02-01"},
+        ]}},
+    }}}
+    rows = parse_sec_companyfacts("ETN", payload, 2024, 2024)
+    assert len(rows) == 1
+    assert rows[0].cfo == 120
+    assert rows[0].capex == 30
+    assert rows[0].diluted_shares == 10
+    assert rows[0].fcf_per_share == 9
+    assert rows[0].revenue == 1000
+
+
+def test_sec_parser_keeps_missing_fields_null_not_zero():
+    rows = parse_sec_companyfacts("ASTS", {"facts": {"us-gaap": {}}}, 2024, 2024)
+    assert rows[0].fcf is None
+    assert rows[0].fcf_per_share is None
+
+
+def test_sec_provider_requires_identifiable_user_agent_and_uses_timeout():
+    with pytest.raises(ValueError):
+        SECProvider("not-an-email")
+    class Response:
+        def raise_for_status(self): pass
+        def json(self): return {"facts": {"us-gaap": {}}}
+    class Session:
+        def get(self, url, **kwargs):
+            assert url.endswith("CIK0001551182.json")
+            assert kwargs["timeout"] == 7
+            assert "@" in kwargs["headers"]["User-Agent"]
+            return Response()
+    rows = SECProvider("Autopilot contact@example.com", timeout=7,
+                       session=Session()).fetch_annual_financials(
+                           "ETN", years=2, as_of=date(2026, 6, 1))
+    assert [r.fiscal_year for r in rows] == [2024, 2025]
+
+
+def test_tushare_latest_annual_prefers_update_flag_and_ignores_interim_periods():
+    records = [
+        {"end_date": "20241231", "ann_date": "20250301", "update_flag": "0", "n": 1},
+        {"end_date": "20241231", "ann_date": "20250401", "update_flag": "1", "n": 2},
+        {"end_date": "20240930", "ann_date": "20241030", "update_flag": "1", "n": 3},
+    ]
+    selected = _latest_tushare_annual(records, 2024, 2024)
+    assert selected[2024]["n"] == 2
+
+
+def test_tushare_parser_marks_diluted_eps_share_count_as_proxy():
+    cashflow = [{
+        "end_date": "20241231", "ann_date": "20250301",
+        "n_cashflow_act": 1000, "c_pay_acq_const_fiolta": 200,
+        "update_flag": "1",
+    }]
+    income = [{
+        "end_date": "20241231", "ann_date": "20250301",
+        "n_income_attr_p": 500, "diluted_eps": 2.5, "total_revenue": 2000,
+        "update_flag": "1",
+    }]
+    row = parse_tushare_annual_financials("600519.SH", cashflow, income, 2024, 2024)[0]
+    assert row.fcf == 800
+    assert row.diluted_shares == 200
+    assert row.fcf_per_share == 4
+    assert row.share_count_basis == "diluted_eps_derived_proxy"
+    assert row.revenue == 2000
+
+
+def test_tushare_parser_does_not_use_nine_month_ytd_as_annual_data():
+    cashflow = [{"end_date": "20240930", "ann_date": "20241030",
+                 "n_cashflow_act": 900, "c_pay_acq_const_fiolta": 100}]
+    rows = parse_tushare_annual_financials("300750.SZ", cashflow, [], 2024, 2024)
+    assert rows[0].cfo is None
+    assert rows[0].fcf is None
+
+
+def test_tushare_provider_raises_provider_error_and_uses_token():
+    class Response:
+        def raise_for_status(self): pass
+        def json(self): return {"code": 2002, "msg": "invalid token"}
+    class Session:
+        def post(self, url, **kwargs):
+            assert kwargs["json"]["token"] == "secret"
+            assert kwargs["timeout"] == 9
+            return Response()
+    provider = TuShareProvider("secret", timeout=9, session=Session())
+    with pytest.raises(FinancialDataError):
+        provider.fetch_annual_financials("600519.SH", years=1,
+                                         as_of=date(2026, 1, 1))
+
+
+def test_metrics_do_not_auto_invent_forecast_or_risk_estimate():
+    rows = [_annual(y, 1000 + (y - 2020) * 100, 100, 100)
+            for y in range(2020, 2026)]
+    result = build_long_term_metrics(rows)
+    assert result["forecast_5y_fcf_per_share_cagr"]["status"] == "missing_data"
+    assert result["risk_adjusted_5y_annual_return"]["status"] == "not_configured"
+    assert result["data_quality"] == "verified_fields"
+
+
+def test_metrics_flag_proxy_share_count_quality():
+    row = _annual(2025, 100, 10, 10, basis="diluted_eps_derived_proxy")
+    assert build_long_term_metrics([row])["data_quality"] == "proxy_share_count"
+
+
+def test_history_based_forecast_uses_revenue_growth_fcf_margin_and_share_dilution():
+    rows = []
+    for year in range(2020, 2026):
+        n = year - 2020
+        revenue = 1000 * (1.10 ** n)
+        shares = 100 * (1.01 ** n)
+        rows.append(AnnualFinancial(
+            ticker="TEST", fiscal_year=year, cfo=revenue * 0.25,
+            capex=revenue * 0.05, diluted_shares=shares, currency="USD",
+            amount_unit="USD", share_count_basis="reported_diluted_weighted_average",
+            source="fixture", revenue=revenue,
+        ))
+    result = forecast_fcf_per_share_from_history(rows, years=5)
+    assert result["status"] == "model_based"
+    assert result["assumptions"]["revenue_cagr"] == pytest.approx(0.10)
+    assert result["assumptions"]["median_historical_fcf_margin"] == pytest.approx(0.20)
+    assert result["assumptions"]["diluted_share_cagr"] == pytest.approx(0.01)
+    assert result["value"] == pytest.approx(1.10 / 1.01 - 1)
+
+
+def test_history_based_forecast_refuses_negative_fcf_margin():
+    rows = []
+    for year in range(2020, 2026):
+        rows.append(AnnualFinancial(
+            ticker="TEST", fiscal_year=year, cfo=10, capex=20,
+            diluted_shares=100, currency="USD", amount_unit="USD",
+            share_count_basis="reported_diluted_weighted_average",
+            source="fixture", revenue=100,
+        ))
+    result = forecast_fcf_per_share_from_history(rows)
+    assert result["status"] == "not_applicable"
+    assert result["value"] is None
+
+
+def test_build_metrics_derives_both_five_year_indicators_when_inputs_exist():
+    rows = []
+    for year in range(2020, 2026):
+        n = year - 2020
+        revenue = 1000 * (1.10 ** n)
+        shares = 100 * (1.01 ** n)
+        rows.append(AnnualFinancial(
+            ticker="TEST", fiscal_year=year, cfo=revenue * 0.25,
+            capex=revenue * 0.05, diluted_shares=shares, currency="USD",
+            amount_unit="USD", share_count_basis="reported_diluted_weighted_average",
+            source="fixture", revenue=revenue,
+        ))
+    result = build_long_term_metrics(rows, current_price=100)
+    assert result["forecast_5y_fcf_per_share_cagr"]["status"] == "model_based"
+    assert result["risk_adjusted_5y_annual_return"]["status"] == "scenario_based"
+    assert result["risk_adjusted_5y_annual_return"]["current_p_to_fcf"] > 0
+
+
+def test_risk_adjusted_fcf_return_refuses_negative_current_fcf():
+    from trading_tool.long_term_value import risk_adjusted_return_from_fcf
+    result = risk_adjusted_return_from_fcf(100, -1, 2)
+    assert result["status"] == "not_applicable"
+
+
+
+def test_tushare_provider_success_fetches_both_statements_and_parses_annual_record():
+    class Response:
+        def __init__(self, body): self.body = body
+        def raise_for_status(self): pass
+        def json(self): return self.body
+
+    class Session:
+        def __init__(self): self.calls = []
+        def post(self, url, **kwargs):
+            self.calls.append(kwargs["json"]["api_name"])
+            api = kwargs["json"]["api_name"]
+            if api == "cashflow":
+                return Response({"code": 0, "data": {
+                    "fields": ["end_date", "ann_date", "n_cashflow_act",
+                               "c_pay_acq_const_fiolta", "update_flag"],
+                    "items": [["20251231", "20260320", 1000, 200, "1"]],
+                }})
+            return Response({"code": 0, "data": {
+                "fields": ["end_date", "ann_date", "total_revenue",
+                           "n_income_attr_p", "diluted_eps", "update_flag"],
+                "items": [["20251231", "20260320", 2000, 500, 2.5, "1"]],
+            }})
+
+    session = Session()
+    rows = TuShareProvider("token", session=session).fetch_annual_financials(
+        "600519.SH", years=1, as_of=date(2026, 12, 1)
+    )
+    assert session.calls == ["cashflow", "income"]
+    assert len(rows) == 1
+    assert rows[0].fiscal_year == 2025
+    assert rows[0].fcf_per_share == pytest.approx(4)
+    assert rows[0].revenue == 2000
+
+
+def test_sec_provider_retries_rate_limit_with_backoff(monkeypatch):
+    from trading_tool import long_term_value as module
+    sleeps = []
+    monkeypatch.setattr(module.time, "sleep", lambda seconds: sleeps.append(seconds))
+    class Response:
+        def __init__(self, status): self.status_code = status; self.headers = {}
+        def raise_for_status(self):
+            if self.status_code == 429:
+                raise module.requests.HTTPError("rate limited")
+        def json(self): return {"facts": {"us-gaap": {}}}
+    class Session:
+        def __init__(self): self.calls = 0
+        def get(self, *args, **kwargs):
+            self.calls += 1
+            return Response(429 if self.calls == 1 else 200)
+    session = Session()
+    provider = SECProvider("Autopilot contact@example.com", session=session,
+                           min_interval=0, max_retries=2)
+    rows = provider.fetch_annual_financials("ETN", years=1, as_of=date(2026, 6, 1))
+    assert len(rows) == 1
+    assert session.calls == 2
+    assert sleeps == [1]
