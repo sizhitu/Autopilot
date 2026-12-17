@@ -692,3 +692,47 @@ def test_risk_adjusted_fcf_return_refuses_invalid_fcf_and_forecast():
 
     assert risk_adjusted_return_from_fcf(100, -1, 8)["status"] == "not_applicable"
     assert risk_adjusted_return_from_fcf(100, 5, None)["status"] == "not_applicable"
+
+
+
+def test_historical_multiple_return_uses_pit_percentiles_and_reports_sample_quality():
+    from trading_tool.long_term_value import risk_adjusted_return_from_historical_multiples
+
+    multiples = [float(value) for value in range(10, 110)]
+    result = risk_adjusted_return_from_historical_multiples(
+        current_price=100, terminal_fcf_per_share=10,
+        historical_p_fcf_multiples=multiples, minimum_observations=50,
+    )
+    assert result["status"] == "scenario_based"
+    assert result["model"] == "pit_historical_p_fcf_percentiles"
+    assert result["valuation_quality"] == "historical_pit_calibrated"
+    assert result["historical_observation_count"] == 100
+    assert result["historical_multiple_percentiles"]["p25"] < result["historical_multiple_percentiles"]["p50"]
+    assert result["historical_multiple_percentiles"]["p50"] < result["historical_multiple_percentiles"]["p75"]
+    assert len(result["scenarios"]) == 3
+    assert result["scenarios"][0]["exit_multiple"] == pytest.approx(34.75)
+
+
+def test_historical_multiple_return_refuses_insufficient_history():
+    from trading_tool.long_term_value import risk_adjusted_return_from_historical_multiples
+
+    result = risk_adjusted_return_from_historical_multiples(
+        current_price=100, terminal_fcf_per_share=10,
+        historical_p_fcf_multiples=[10, 20, 30], minimum_observations=252,
+    )
+    assert result["status"] == "insufficient_history"
+    assert result["historical_observation_count"] == 3
+
+
+def test_historical_multiple_return_filters_invalid_values_and_is_price_sensitive():
+    from trading_tool.long_term_value import risk_adjusted_return_from_historical_multiples
+
+    multiples = [10, 20, 30, 40, 50, float("nan"), -1, None]
+    cheap = risk_adjusted_return_from_historical_multiples(
+        50, 8, multiples, minimum_observations=5
+    )
+    expensive = risk_adjusted_return_from_historical_multiples(
+        100, 8, multiples, minimum_observations=5
+    )
+    assert cheap["historical_observation_count"] == 5
+    assert cheap["risk_adjusted_annual_return"] > expensive["risk_adjusted_annual_return"]
