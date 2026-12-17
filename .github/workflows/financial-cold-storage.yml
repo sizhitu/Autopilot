@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "trading_tool/financial_cold_storage.py"
+      - "trading_tool/long_term_value.py"
       - "scripts/archive/financial_cold_storage.py"
       - ".github/workflows/financial-cold-storage.yml"
   schedule:
