@@ -3,6 +3,7 @@ from datetime import date
 from scripts.validate_financial_pit import (
     first_fully_disclosed_record,
     next_session_close,
+    restore_split_adjusted_close,
 )
 
 
@@ -61,3 +62,16 @@ def test_next_session_price_is_strictly_after_filing_cutoff():
     assert next_session_close(rows, date(2025, 2, 5))["date"] == "2025-02-06"
 
 
+
+
+def test_split_restoration_uses_only_splits_after_the_price_date():
+    splits = [
+        {"timestamp": 200, "ratio": 3.0},
+        {"timestamp": 300, "ratio": 2.0},
+    ]
+    restored, factor = restore_split_adjusted_close(10.0, 100, splits)
+    assert factor == 6.0
+    assert restored == 60.0
+    restored_on_split_date, factor_on_split_date = restore_split_adjusted_close(10.0, 200, splits)
+    assert factor_on_split_date == 2.0
+    assert restored_on_split_date == 20.0
