@@ -1524,6 +1524,33 @@ body.landing-locked #freeBanner { display: none !important; }
       <div id="riskWarning"></div>
     </div>
 
+    <!-- 长期价值：独立财务冷备，不阻塞行情分析 -->
+    <div class="card" id="longTermValueCard" style="display:none;">
+      <div class="card-title">长期现金流与回报
+        <span class="help-q" onclick="event.stopPropagation();toggleHelp(this)" title="指标口径">?
+          <span class="help-pop" onclick="event.stopPropagation()">
+            <div class="hp-row"><b>未来五年每股 FCF CAGR</b><br>基于历史收入增长、FCF 利润率中位数和稀释股数变化的基准情景，不代表公司指引。历史窗口存在负值或缺失年份时，不计算历史 CAGR。</div>
+            <div class="hp-row"><b>风险调整后年化回报</b><br>基于当前 P/FCF 估值锚、熊/基准/牛三种退出估值情景，并扣除下行风险惩罚。属于简化情景估算，不是统计学或学术标准风险指标。</div>
+            <div class="hp-row"><b>数据质量</b><br>代理股数或不完整历史会降低每股指标的可靠性；数据不足时显示原因，不强行估算。</div>
+          </span>
+        </span>
+      </div>
+      <div id="ltvLoading" style="color:var(--text-dim);font-size:12px;padding:8px 0;">正在读取财务冷备…</div>
+      <div id="ltvBody" style="display:none;">
+        <div class="signal-grid" style="margin-top:4px;">
+          <div><span>未来五年每股 FCF CAGR</span><b id="ltvForecastValue">-</b></div>
+          <div><span>风险调整后年化回报</span><b id="ltvRiskValue">-</b></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;gap:8px;margin-top:8px;font-size:11px;color:var(--text-dim);">
+          <span id="ltvFcfTrend">现金流趋势：-</span>
+          <span id="ltvDataQuality">数据质量：-</span>
+        </div>
+        <div id="ltvHistoryHint" style="margin-top:6px;font-size:11px;color:var(--text-dim);"></div>
+        <div id="ltvReason" style="margin-top:6px;font-size:11px;color:var(--text-dim);line-height:1.5;"></div>
+        <div id="ltvMeta" style="margin-top:6px;font-size:10px;color:var(--text-dim);"></div>
+      </div>
+    </div>
+
     <!-- 神奇九转 详解 -->
     <div class="card" id="nineTurnDetailCard">
       <div class="card-title">神奇九转 · 详解
@@ -4090,6 +4117,8 @@ async function fetchQuote(symbol, name, market) {
     updateHlVal(json.high_low, json.valuation);
     updateVolumeConvergence(json.volume_convergence);
     updateVolumeProfile(json.chart && json.chart.volume_profile);
+    // 长期价值数据独立读取，不等待其返回，不增加 /api/quote 耗时。
+    loadLongTermValue(symbol, json.meta && json.meta.last_close, !!json.stale);
     applyProfileBits(json.industry, json.business_summary);
     if (!json.industry || !json.business_summary) {
       fetchProfile(symbol);
@@ -4218,6 +4247,82 @@ async function runAnalysis() {
     window._quoteForce = false;
   }
 }
+let _longTermValueRequestSeq = 0;
+
+function _ltvMetricValue(metric, valueKey) {
+  const value = metric && metric[valueKey || 'value'];
+  return typeof value === 'number' && Number.isFinite(value)
+    ? ((value >= 0 ? '+' : '') + (value * 100).toFixed(1) + '%')
+    : (metric && metric.status === 'not_applicable' ? '不适用' : '数据不足');
+}
+
+function loadLongTermValue(symbol, closePrice, isStale) {
+  const card = document.getElementById('longTermValueCard');
+  const loading = document.getElementById('ltvLoading');
+  const body = document.getElementById('ltvBody');
+  if (!card || !loading || !body) return;
+  const requestSeq = ++_longTermValueRequestSeq;
+  const requestSymbol = String(symbol || '').toUpperCase();
+  card.style.display = 'block';
+  loading.style.display = 'block';
+  loading.textContent = '正在读取财务冷备…';
+  body.style.display = 'none';
+
+  const price = !isStale && Number.isFinite(Number(closePrice)) && Number(closePrice) > 0
+    ? Number(closePrice) : null;
+  const query = price ? ('?price=' + encodeURIComponent(price)) : '';
+  api('/api/long-term-value/' + encodeURIComponent(requestSymbol) + query)
+    .then(function (response) {
+      return response.json().then(function (data) {
+        if (!response.ok || !data || !data.success) {
+          throw new Error((data && data.detail) || '长期财务数据暂不可用');
+        }
+        return data;
+      });
+    })
+    .then(function (data) {
+      if (requestSeq !== _longTermValueRequestSeq ||
+          requestSymbol !== String(currentSymbol || '').toUpperCase()) return;
+      const metrics = data.metrics || {};
+      const forecast = metrics.forecast_5y_fcf_per_share_cagr || {};
+      const risk = metrics.risk_adjusted_5y_annual_return || {};
+      const historical = metrics.historical_5y_fcf_per_share_cagr || {};
+      const trend = metrics.fcf_trend || {};
+      const qualityLabels = {
+        verified_fields: '字段完整',
+        proxy_share_count: '股数含代理估算',
+        partial_history: '历史数据不完整',
+        partial_history_proxy_share_count: '历史不完整 / 股数含代理',
+        no_data: '无可用数据'
+      };
+      document.getElementById('ltvForecastValue').textContent = _ltvMetricValue(forecast);
+      document.getElementById('ltvRiskValue').textContent = _ltvMetricValue(risk, 'risk_adjusted_annual_return');
+      document.getElementById('ltvFcfTrend').textContent = '现金流趋势：' + (trend.label || '数据不足');
+      document.getElementById('ltvDataQuality').textContent = '数据质量：' + (qualityLabels[data.data_quality] || data.data_quality || '未知');
+      const historyText = typeof historical.value === 'number' && Number.isFinite(historical.value)
+        ? ('过去五年历史每股 FCF CAGR：' + (historical.value * 100).toFixed(1) + '%')
+        : ('过去五年历史每股 FCF CAGR：' + (historical.reason || '暂不可计算'));
+      document.getElementById('ltvHistoryHint').textContent = historyText;
+      const reasons = [];
+      if (forecast.reason) reasons.push('未来增长：' + forecast.reason);
+      if (risk.reason) reasons.push('风险回报：' + risk.reason);
+      if (isStale) reasons.push('当前行情为缓存快照，未使用该价格计算风险调整回报。');
+      document.getElementById('ltvReason').textContent = reasons.join('；');
+      document.getElementById('ltvMeta').textContent =
+        '财年 ' + (data.latest_fiscal_year || '-') + ' · ' +
+        (data.currency || '') + ' · ' + (data.source || '财务冷备') +
+        (data.fetched_at_utc ? ' · 更新于 ' + String(data.fetched_at_utc).slice(0, 10) : '');
+      loading.style.display = 'none';
+      body.style.display = 'block';
+    })
+    .catch(function (error) {
+      if (requestSeq !== _longTermValueRequestSeq ||
+          requestSymbol !== String(currentSymbol || '').toUpperCase()) return;
+      loading.textContent = '长期财务数据暂不可用：' + ((error && error.message) || '请稍后重试');
+      body.style.display = 'none';
+    });
+}
+
 // 分析工具默认真实标的
 const DEFAULT_ANALYSIS = { code: 'NVDA', name: '英伟达', market: '美股' };
 const FREE_FIXED_CODES = ['AAPL', 'TSLA'];
