@@ -181,12 +181,14 @@ def test_robustness_checks_include_annual_sampling_and_alternate_lookback():
     assert set(variants) == {
         "baseline_quarterly_3y_lookback",
         "semiannual_3y_lookback",
-        "annual_non_overlapping_3y_lookback",
+        "annual_entries_3y_lookback",
         "quarterly_2y_lookback",
     }
-    annual = variants["annual_non_overlapping_3y_lookback"]
+    annual = variants["annual_entries_3y_lookback"]
     assert annual["sampling"]["step_trading_days"] == 252
     assert annual["overlapping_samples"] is True
+    assert annual["overlapping_horizons"] == ["3y", "5y"]
+    assert annual["non_overlapping_horizons"] == ["1y"]
     assert variants["quarterly_2y_lookback"]["sampling"]["lookback_trading_days"] == 504
     for variant in variants.values():
         for buckets in variant["summary_by_horizon_and_valuation_bucket"].values():

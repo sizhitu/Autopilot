@@ -275,11 +275,11 @@ def build_forward_return_backtest(
     sample_step: int = 63,
     lookback: int = 756,
 ) -> dict[str, Any]:
-    """Quarterly PIT valuation buckets vs dividend-adjusted forward total returns.
+    """PIT valuation buckets vs dividend-adjusted forward total returns.
 
-    All entry classifications use only the preceding 756 trading sessions.
-    Yahoo adjusted close is used as a total-return proxy; horizon returns are
-    measured from adjusted-close ratios. Samples overlap and are not independent.
+    Entry classifications use only the preceding lookback trading sessions.
+    Yahoo adjusted close is a total-return proxy. Whether entry samples overlap
+    depends on the sampling step and each forward-return horizon.
     """
     horizons = horizons or {"1y": 252, "3y": 756, "5y": 1260}
     prices = [row for row in price_rows if row.get("adjusted_close_total_return")]
@@ -327,8 +327,9 @@ def build_forward_return_backtest(
             })
 
     summaries = {}
-    for horizon in horizons:
+    for horizon, horizon_steps in horizons.items():
         horizon_samples = [item for item in samples if item["horizon"] == horizon]
+        horizon_overlaps = sample_step < horizon_steps
         summaries[horizon] = {}
         for bucket in ("低估值（≤历史P25）", "偏低估值（P25–P50）",
                        "偏高估值（P50–P75）", "高估值（>历史P75）"):
@@ -342,21 +343,35 @@ def build_forward_return_backtest(
                 ),
                 "median_total_return": _percentile(returns, 0.50),
                 "median_max_drawdown": _percentile(drawdowns, 0.50),
-                "warning": "季度样本存在重叠，统计量不代表独立样本概率" if group else "样本不足",
+                "warning": (
+                    "入场样本在该持有期限内存在重叠，统计量不代表独立样本概率"
+                    if group and horizon_overlaps else
+                    ("该期限的入场样本不重叠" if group else "样本不足")
+                ),
             }
+    overlapping_horizons = [
+        horizon for horizon, horizon_days in horizons.items()
+        if sample_step < horizon_days
+    ]
+    non_overlapping_horizons = [
+        horizon for horizon, horizon_days in horizons.items()
+        if sample_step >= horizon_days
+    ]
     return {
-        "method": "quarterly_entry_trailing_3y_pit_valuation_bucket_total_return",
+        "method": "pit_valuation_bucket_forward_total_return",
         "return_basis": "Yahoo adjusted close ratio; dividend-adjusted total-return proxy",
         "sampling": {"step_trading_days": sample_step, "lookback_trading_days": lookback},
-        "overlapping_samples": True,
+        "overlapping_samples": bool(overlapping_horizons),
+        "overlapping_horizons": overlapping_horizons,
+        "non_overlapping_horizons": non_overlapping_horizons,
         "horizons_trading_days": horizons,
         "sample_count": len(samples),
         "samples": samples,
         "summary_by_horizon_and_valuation_bucket": summaries,
         "limitations": [
             "Yahoo adjusted close is a dividend-adjusted total-return proxy, not independently reconciled to issuer dividend records.",
-            "Quarterly entry samples overlap for 1y, 3y and 5y horizons and are not statistically independent.",
-            "Valuation buckets use only the preceding three years of available PIT observations; at least 252 prior observations are required.",
+            "Entry samples overlap only for horizons longer than the entry sampling interval; overlapping observations are not statistically independent.",
+            "Valuation buckets use only the configured trailing lookback window of available PIT observations; at least 252 prior observations are required.",
             "P/FCF remains a proxy based on diluted weighted-average shares, not exact market capitalization divided by FCF.",
             "Results are descriptive historical associations, not causal evidence or guaranteed future returns.",
         ],
@@ -372,7 +387,7 @@ def build_robustness_checks(
     variants = {
         "baseline_quarterly_3y_lookback": {"sample_step": 63, "lookback": 756},
         "semiannual_3y_lookback": {"sample_step": 126, "lookback": 756},
-        "annual_non_overlapping_3y_lookback": {"sample_step": 252, "lookback": 756},
+        "annual_entries_3y_lookback": {"sample_step": 252, "lookback": 756},
         "quarterly_2y_lookback": {"sample_step": 63, "lookback": 504},
     }
     results = {}
@@ -397,6 +412,8 @@ def build_robustness_checks(
         results[name] = {
             "sampling": report["sampling"],
             "overlapping_samples": report["overlapping_samples"],
+            "overlapping_horizons": report["overlapping_horizons"],
+            "non_overlapping_horizons": report["non_overlapping_horizons"],
             "sample_count": report["sample_count"],
             "summary_by_horizon_and_valuation_bucket": summaries,
         }
