@@ -414,6 +414,19 @@ def risk_adjusted_return_from_fcf(current_price: float,
 
 
 
+
+def _linear_percentile(values: Sequence[float], probability: float) -> float | None:
+    """Linear-interpolated percentile, matching the PIT diagnostic implementation."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    position = (len(ordered) - 1) * probability
+    lower = int(position)
+    upper = min(lower + 1, len(ordered) - 1)
+    weight = position - lower
+    return ordered[lower] * (1.0 - weight) + ordered[upper] * weight
+
+
 def risk_adjusted_return_from_historical_multiples(
     current_price: float,
     terminal_fcf_per_share: float | None,
@@ -452,9 +465,9 @@ def risk_adjusted_return_from_historical_multiples(
             "minimum_observations": minimum_observations,
         }
 
-    bear_multiple = _percentile(values, 0.25)
-    base_multiple = _percentile(values, 0.50)
-    bull_multiple = _percentile(values, 0.75)
+    bear_multiple = _linear_percentile(values, 0.25)
+    base_multiple = _linear_percentile(values, 0.50)
+    bull_multiple = _linear_percentile(values, 0.75)
     assumptions = (
         {"name": "bear", "probability": 0.25, "fcf_factor": 0.75,
          "exit_multiple": bear_multiple},
