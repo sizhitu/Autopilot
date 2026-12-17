@@ -145,7 +145,7 @@ def test_risk_adjusted_return_with_zero_penalty_equals_expected_return():
     )
 
 
-def test_sec_parser_selects_first_as_reported_annual_fact_and_ignores_quarterly_facts():
+def test_sec_parser_uses_latest_split_adjusted_share_fact_but_first_cashflow_fact():
     payload = {"facts": {"us-gaap": {
         "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": [
             {"start": "2024-01-01", "end": "2024-12-31", "val": 100,
@@ -162,6 +162,8 @@ def test_sec_parser_selects_first_as_reported_annual_fact_and_ignores_quarterly_
         "WeightedAverageNumberOfDilutedSharesOutstanding": {"units": {"shares": [
             {"start": "2024-01-01", "end": "2024-12-31", "val": 10,
              "form": "10-K", "filed": "2025-02-01"},
+            {"start": "2024-01-01", "end": "2024-12-31", "val": 30,
+             "form": "10-K", "filed": "2025-04-01"},
         ]}},
         "RevenueFromContractWithCustomerExcludingAssessedTax": {"units": {"USD": [
             {"start": "2024-01-01", "end": "2024-12-31", "val": 1000,
@@ -174,8 +176,8 @@ def test_sec_parser_selects_first_as_reported_annual_fact_and_ignores_quarterly_
     assert rows[0].sec_fact_history["cfo"][0]["filed"] == "2025-02-01"
     assert rows[0].sec_fact_history["cfo"][1]["filed"] == "2025-04-01"
     assert rows[0].capex == 30
-    assert rows[0].diluted_shares == 10
-    assert rows[0].fcf_per_share == 7
+    assert rows[0].diluted_shares == 30
+    assert rows[0].fcf_per_share == pytest.approx(70 / 30)
     assert rows[0].revenue == 1000
 
 
@@ -207,6 +209,7 @@ def test_sec_point_in_time_selection_uses_only_facts_filed_by_cutoff():
     assert before_restatement[0].cfo == 100
     assert before_restatement[0].announcement_date == "2025-02-01"
     assert after_restatement[0].cfo == 120
+    assert after_restatement[0].diluted_shares == 10
     assert after_restatement[0].announcement_date == "2025-04-01"
 
 

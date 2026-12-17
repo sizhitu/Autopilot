@@ -733,7 +733,12 @@ def parse_sec_companyfacts(ticker: str, payload: Mapping[str, Any],
     revenue_history = _annual_sec_fact_observations(payload, REVENUE_TAGS, start_year, end_year)
     cfo = {year: rows[0] for year, rows in cfo_history.items() if rows}
     capex = {year: rows[0] for year, rows in capex_history.items() if rows}
-    shares = {year: rows[0] for year, rows in shares_history.items() if rows}
+    # For the current cold archive, use the latest SEC comparative observation
+    # for each fiscal year. Later 10-Ks may retrospectively restate weighted
+    # average shares after a stock split (e.g. ISRG 3-for-1 in 2021). Keep the
+    # full ordered history unchanged: point-in-time reconstruction below still
+    # selects only observations filed by its historical cutoff.
+    shares = {year: rows[-1] for year, rows in shares_history.items() if rows}
     revenue = {year: rows[0] for year, rows in revenue_history.items() if rows}
     rows = []
     for year in range(start_year, end_year + 1):
