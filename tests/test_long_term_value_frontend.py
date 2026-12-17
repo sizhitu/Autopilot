@@ -23,3 +23,13 @@ def test_risk_breakdown_is_compact_and_shows_scenarios():
     assert "0.5 × 下行偏差" not in html
     assert "该惩罚系数为简化启发式" not in html
     assert "风险调整方式：" not in html
+
+
+def test_long_term_value_metrics_use_distinct_semantic_colors():
+    html = Path("frontend/index.html").read_text(encoding="utf-8")
+    assert ".ltv-growth-positive { color: #34B887; }" in html
+    assert ".ltv-return-positive { color: #65A9E8; }" in html
+    assert ".ltv-negative { color: #E07A72; }" in html
+    assert 'class="ltv-metric-value ltv-neutral"' in html
+    assert "_setLtvMetricTone(forecastValueEl, forecast, 'value', 'ltv-growth-positive');" in html
+    assert "_setLtvMetricTone(riskValueEl, risk, 'risk_adjusted_annual_return', 'ltv-return-positive');" in html
