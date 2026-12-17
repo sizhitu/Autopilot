@@ -14,7 +14,7 @@ from trading_tool.long_term_value import (
     forecast_fcf_per_share_cagr,
     historical_fcf_per_share_cagr,
     parse_sec_companyfacts,
-    parse_tushare_annual_financials,
+    parse_tushare_annual_financials,\n    normalize_announcement_date,
     risk_adjusted_annual_return,
     forecast_fcf_per_share_from_history,
 )
@@ -360,7 +360,7 @@ def test_tushare_provider_success_fetches_both_statements_and_parses_annual_reco
     assert len(rows) == 1
     assert rows[0].fiscal_year == 2025
     assert rows[0].fcf_per_share == pytest.approx(4)
-    assert rows[0].revenue == 2000
+    assert rows[0].revenue == 20_000_000\n    assert rows[0].cfo == 10_000_000\n    assert rows[0].diluted_shares == 2_000_000\n    assert rows[0].amount_unit == "CNY"\n    assert rows[0].announcement_date == "2026-03-20"
 
 
 def test_sec_provider_retries_rate_limit_with_backoff(monkeypatch):
@@ -482,3 +482,18 @@ def test_risk_adjusted_return_rejects_non_finite_scenario_inputs():
         scenario[field] = float("nan")
         with pytest.raises(ValueError):
             risk_adjusted_annual_return(100, [scenario])
+
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("20260320", "2026-03-20"),
+        ("2026-03-20", "2026-03-20"),
+        ("2026-03-20T10:30:00Z", "2026-03-20"),
+        (None, None),
+        ("not-a-date", None),
+    ],
+)
+def test_announcement_dates_normalize_to_iso(raw, expected):
+    assert normalize_announcement_date(raw) == expected
