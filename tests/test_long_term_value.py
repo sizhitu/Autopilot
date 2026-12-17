@@ -865,3 +865,45 @@ def test_historical_pit_series_requires_three_year_monthly_sample_by_default():
     )
     assert result["status"] == "insufficient_history"
     assert result["minimum_observations"] == 36
+
+
+def test_reverse_dcf_solves_market_implied_fcf_growth():
+    from trading_tool.long_term_value import implied_5y_fcf_growth_from_price
+
+    result = implied_5y_fcf_growth_from_price(
+        current_price=407.17,
+        current_fcf_per_share=6.8671,
+        cost_of_equity=0.10,
+        terminal_growth=0.025,
+    )
+    assert result["status"] == "ok"
+    assert result["implied_5y_fcf_per_share_cagr"] == pytest.approx(0.2437, abs=0.001)
+    assert result["value_at_implied_growth"] == pytest.approx(407.17, rel=1e-8)
+
+
+def test_reverse_dcf_implied_growth_rises_with_market_price():
+    from trading_tool.long_term_value import implied_5y_fcf_growth_from_price
+
+    low_price = implied_5y_fcf_growth_from_price(300, 6.8, 0.10, 0.025)
+    high_price = implied_5y_fcf_growth_from_price(450, 6.8, 0.10, 0.025)
+    assert high_price["implied_5y_fcf_per_share_cagr"] > low_price["implied_5y_fcf_per_share_cagr"]
+
+
+def test_reverse_dcf_reports_unbracketed_prices_and_invalid_discount_rates():
+    from trading_tool.long_term_value import implied_5y_fcf_growth_from_price
+
+    too_expensive = implied_5y_fcf_growth_from_price(
+        1_000_000, 5, 0.10, 0.025,
+    )
+    invalid = implied_5y_fcf_growth_from_price(100, 5, 0.02, 0.03)
+    assert too_expensive["status"] == "not_bracketed"
+    assert invalid["status"] == "not_applicable"
+
+
+def test_multistage_fcf_return_reports_market_implied_growth_gap():
+    from trading_tool.long_term_value import risk_adjusted_return_from_multistage_fcf
+
+    result = risk_adjusted_return_from_multistage_fcf(407.17, 6.8671, 0.077)
+    base = next(row for row in result["scenarios"] if row["name"] == "base")
+    assert base["market_implied_5y_fcf_per_share_cagr"] == pytest.approx(0.2437, abs=0.001)
+    assert base["forecast_vs_market_implied_growth_gap"] < 0
