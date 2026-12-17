@@ -77,3 +77,14 @@ def test_asts_negative_fcf_does_not_generate_risk_adjusted_return():
     payload = build_long_term_value_payload({"records": snapshot["records"]}, current_price=100)
     assert payload["latest_fcf_per_share"] < 0
     assert payload["metrics"]["risk_adjusted_5y_annual_return"]["status"] == "not_applicable"
+
+
+
+def test_real_catl_sample_flags_proxy_share_count_discontinuity():
+    snapshot = _FIXTURES["300750_SZ"]
+    payload = build_long_term_value_payload({"records": snapshot["records"]})
+    validation = payload["metrics"]["forecast_validation"]
+
+    assert validation["status"] == "caution"
+    assert any("股数跳变" in item and "2021-2022 年 +84.4%" in item
+               for item in validation["checks"])
