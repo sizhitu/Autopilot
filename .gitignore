@@ -29,3 +29,6 @@ test-results/
 # 允许指南配图入库
 !frontend/guides/img/
 !frontend/guides/img/**
+
+# Local financial probe outputs (may contain provider data)
+financial_probe_output/
