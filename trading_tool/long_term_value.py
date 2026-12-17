@@ -413,6 +413,356 @@ def risk_adjusted_return_from_fcf(current_price: float,
     return result
 
 
+
+
+def _linear_percentile(values: Sequence[float], probability: float) -> float | None:
+    """Linear-interpolated percentile, matching the PIT diagnostic implementation."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    position = (len(ordered) - 1) * probability
+    lower = int(position)
+    upper = min(lower + 1, len(ordered) - 1)
+    weight = position - lower
+    return ordered[lower] * (1.0 - weight) + ordered[upper] * weight
+
+
+
+
+def implied_5y_fcf_growth_from_price(
+    current_price: float,
+    current_fcf_per_share: float | None,
+    cost_of_equity: float,
+    terminal_growth: float,
+    years: int = 5,
+    fade_years: int = 5,
+    fcf_factor: float = 1.0,
+    lower_growth_bound: float = -0.50,
+    upper_growth_bound: float = 1.00,
+    iterations: int = 80,
+) -> dict[str, Any]:
+    """Reverse-DCF: solve the five-year FCF/share CAGR implied by today's price."""
+    price = _finite_number(current_price)
+    base_fcf = _finite_number(current_fcf_per_share)
+    discount_rate = _finite_number(cost_of_equity)
+    stable_growth = _finite_number(terminal_growth)
+    factor = _finite_number(fcf_factor)
+    low = _finite_number(lower_growth_bound)
+    high = _finite_number(upper_growth_bound)
+    if (price is None or price <= 0 or base_fcf is None or base_fcf <= 0
+            or discount_rate is None or stable_growth is None or factor is None
+            or factor <= 0 or low is None or high is None or low <= -1 or high <= low
+            or discount_rate <= stable_growth or stable_growth <= -1
+            or years <= 0 or fade_years <= 0 or iterations < 1):
+        return {"status": "not_applicable", "reason": "反向现金流估值参数无效"}
+
+    def intrinsic_value(growth: float) -> float:
+        projected = base_fcf
+        cash_flows = []
+        for _ in range(years):
+            projected *= 1 + growth
+            cash_flows.append(projected * factor)
+        for step in range(1, fade_years + 1):
+            annual_growth = growth + (stable_growth - growth) * step / fade_years
+            projected *= 1 + annual_growth
+            cash_flows.append(projected * factor)
+        value = sum(
+            cash_flow / ((1 + discount_rate) ** period)
+            for period, cash_flow in enumerate(cash_flows, start=1)
+        )
+        terminal = projected * factor * (1 + stable_growth) / (discount_rate - stable_growth)
+        return value + terminal / ((1 + discount_rate) ** (years + fade_years))
+
+    value_low = intrinsic_value(low)
+    value_high = intrinsic_value(high)
+    if price < value_low or price > value_high:
+        return {
+            "status": "not_bracketed",
+            "reason": "当前价格对应的隐含增长率超出模型搜索区间",
+            "value_at_lower_growth": value_low,
+            "value_at_upper_growth": value_high,
+            "growth_search_range": [low, high],
+        }
+    left, right = low, high
+    for _ in range(iterations):
+        middle = (left + right) / 2
+        if intrinsic_value(middle) < price:
+            left = middle
+        else:
+            right = middle
+    implied = (left + right) / 2
+    return {
+        "status": "ok",
+        "implied_5y_fcf_per_share_cagr": implied,
+        "intrinsic_value_at_implied_growth": intrinsic_value(implied),
+        "growth_search_range": [low, high],
+        "cost_of_equity": discount_rate,
+        "terminal_growth": stable_growth,
+        "fcf_factor": factor,
+    }
+
+
+def risk_adjusted_return_from_multistage_fcf(
+    current_price: float,
+    current_fcf_per_share: float | None,
+    forecast_5y_growth: float | None,
+    years: int = 5,
+    fade_years: int = 5,
+    dividends_per_share: float = 0.0,
+    downside_penalty: float = 0.5,
+    scenarios: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Estimate horizon value by discounting an explicit post-horizon FCF fade.
+
+    Forecast FCF/share through the first five years using the supplied growth
+    estimate. Then fade growth linearly to a stable rate and discount future
+    FCF/share plus a Gordon terminal value back to the investment horizon.
+    No market exit multiple is assumed or imported from a peer group.
+    """
+    price = _finite_number(current_price)
+    base_fcf = _finite_number(current_fcf_per_share)
+    growth = _finite_number(forecast_5y_growth)
+    dividends = _finite_number(dividends_per_share)
+    if price is None or price <= 0 or base_fcf is None or base_fcf <= 0:
+        return {"status": "not_applicable", "reason": "当前价格或每股自由现金流无效"}
+    if growth is None or growth <= -1 or growth > 1:
+        return {"status": "not_applicable", "reason": "未来五年每股自由现金流增长假设无效"}
+    if dividends is None or dividends < 0 or years <= 0 or fade_years <= 0:
+        return {"status": "not_applicable", "reason": "预测期限、过渡期或股息假设无效"}
+
+    assumptions = scenarios or (
+        {"name": "bear", "probability": 0.25, "fcf_factor": 0.75,
+         "cost_of_equity": 0.12, "terminal_growth": 0.02},
+        {"name": "base", "probability": 0.50, "fcf_factor": 1.00,
+         "cost_of_equity": 0.10, "terminal_growth": 0.025},
+        {"name": "bull", "probability": 0.25, "fcf_factor": 1.20,
+         "cost_of_equity": 0.09, "terminal_growth": 0.03},
+    )
+    scenario_rows = []
+    for item in assumptions:
+        probability = _finite_number(item.get("probability"))
+        fcf_factor = _finite_number(item.get("fcf_factor", 1.0))
+        discount_rate = _finite_number(item.get("cost_of_equity"))
+        terminal_growth = _finite_number(item.get("terminal_growth"))
+        if (probability is None or probability < 0 or fcf_factor is None or fcf_factor <= 0
+                or discount_rate is None or terminal_growth is None
+                or discount_rate <= terminal_growth or terminal_growth <= -1):
+            return {"status": "not_applicable", "reason": "多阶段估值情景参数无效"}
+        horizon_fcf = base_fcf * ((1 + growth) ** years) * fcf_factor
+        projected_fcf = horizon_fcf
+        horizon_value = 0.0
+        for step in range(1, fade_years + 1):
+            annual_growth = growth + (terminal_growth - growth) * step / fade_years
+            projected_fcf *= (1 + annual_growth)
+            horizon_value += projected_fcf / ((1 + discount_rate) ** step)
+        terminal_value = projected_fcf * (1 + terminal_growth) / (discount_rate - terminal_growth)
+        horizon_value += terminal_value / ((1 + discount_rate) ** fade_years)
+        implied_multiple = horizon_value / horizon_fcf if horizon_fcf > 0 else None
+        market_implied = implied_5y_fcf_growth_from_price(
+            price, base_fcf, discount_rate, terminal_growth,
+            years=years, fade_years=fade_years, fcf_factor=fcf_factor,
+        )
+        scenario_rows.append({
+            "name": str(item.get("name", "scenario")),
+            "probability": probability,
+            "terminal_price": horizon_value,
+            "dividends_per_share": dividends,
+            "terminal_fcf_per_share": horizon_fcf,
+            "exit_multiple": implied_multiple,
+            "cost_of_equity": discount_rate,
+            "terminal_growth": terminal_growth,
+            "fcf_factor": fcf_factor,
+            "fade_years": fade_years,
+            "market_implied_5y_fcf_per_share_cagr": market_implied.get("implied_5y_fcf_per_share_cagr"),
+            "forecast_vs_market_implied_growth_gap": (
+                growth - market_implied["implied_5y_fcf_per_share_cagr"]
+                if market_implied.get("status") == "ok" else None
+            ),
+        })
+
+    result = risk_adjusted_annual_return(
+        price, scenario_rows, years=years, downside_penalty=downside_penalty
+    )
+    annualized = {row["name"]: row["annualized_return"] for row in result["scenarios"]}
+    result["scenarios"] = [
+        {**row, "annualized_return": annualized[row["name"]]}
+        for row in scenario_rows
+    ]
+    result.update({
+        "model": "multi_stage_fcf_fade_dcf",
+        "valuation_quality": "fundamental_assumption_based",
+        "forecast_5y_fcf_per_share_growth": growth,
+        "explicit_fade_years": fade_years,
+        "terminal_value_method": "explicit_fcf_fade_then_gordon_growth",
+        "market_exit_multiple_used": False,
+        "reason": "先预测五年每股自由现金流，再将后续增长逐步过渡至稳定增长并折现；隐含倍数是DCF结果，不是预设退出倍数",
+    })
+    return result
+
+
+
+def risk_adjusted_return_from_historical_pit_series(
+    current_price: float,
+    terminal_fcf_per_share: float | None,
+    daily_pit_valuation: Sequence[Mapping[str, Any]],
+    as_of_date: str,
+    lookback_days: int = 1095,
+    sample_step: int = 21,
+    minimum_observations: int = 36,
+    years: int = 5,
+    downside_penalty: float = 0.5,
+) -> dict[str, Any]:
+    """Build a strictly prior, rolling and approximately monthly PIT multiple sample.
+
+    The as-of date is exclusive. Daily marks are sampled every 21 observations
+    to reduce the domination of highly autocorrelated adjacent trading days.
+    """
+    try:
+        cutoff = date.fromisoformat(as_of_date)
+    except (TypeError, ValueError):
+        return {"status": "not_applicable", "reason": "估值基准日期无效"}
+    if lookback_days <= 0 or sample_step <= 0 or minimum_observations < 1:
+        return {"status": "not_applicable", "reason": "历史回看窗口或采样参数无效"}
+    start = date.fromordinal(cutoff.toordinal() - lookback_days)
+    by_date: dict[date, float] = {}
+    for row in daily_pit_valuation:
+        try:
+            observation_date = date.fromisoformat(str(row.get("date", ""))[:10])
+        except (TypeError, ValueError):
+            continue
+        if observation_date < start or observation_date >= cutoff:
+            continue
+        multiple = _finite_number(row.get("p_fcf_proxy"))
+        if multiple is None or multiple <= 0:
+            continue
+        by_date[observation_date] = multiple
+    ordered = sorted(by_date.items())
+    sampled = ordered[::sample_step]
+    if ordered and sampled[-1][0] != ordered[-1][0]:
+        sampled.append(ordered[-1])
+    values = [multiple for _, multiple in sampled]
+    if len(values) < minimum_observations:
+        return {
+            "status": "insufficient_history",
+            "reason": f"回看窗口内有效月度估值样本不足：{len(values)}，至少需要 {minimum_observations}",
+            "historical_observation_count": len(values),
+            "minimum_observations": minimum_observations,
+            "as_of_date": cutoff.isoformat(),
+            "lookback_start": start.isoformat(),
+            "lookback_days": lookback_days,
+            "sample_step_observations": sample_step,
+        }
+    result = risk_adjusted_return_from_historical_multiples(
+        current_price=current_price,
+        terminal_fcf_per_share=terminal_fcf_per_share,
+        historical_p_fcf_multiples=values,
+        years=years,
+        downside_penalty=downside_penalty,
+        minimum_observations=minimum_observations,
+    )
+    result.update({
+        "model": "rolling_pit_historical_p_fcf_percentiles",
+        "historical_sample_method": "approximately_monthly_from_daily_pit_series",
+        "historical_sample_start": sampled[0][0].isoformat(),
+        "historical_sample_end": sampled[-1][0].isoformat(),
+        "as_of_date": cutoff.isoformat(),
+        "lookback_days": lookback_days,
+        "sample_step_observations": sample_step,
+    })
+    return result
+
+
+def risk_adjusted_return_from_historical_multiples(
+    current_price: float,
+    terminal_fcf_per_share: float | None,
+    historical_p_fcf_multiples: Sequence[float],
+    years: int = 5,
+    dividends_per_share: float = 0.0,
+    downside_penalty: float = 0.5,
+    minimum_observations: int = 252,
+) -> dict[str, Any]:
+    """Estimate scenario returns using point-in-time historical P/FCF percentiles.
+
+    The supplied multiples must be built from point-in-time financial facts and
+    split-consistent prices. P25/P50/P75 define bear/base/bull exit multiples.
+    This is a historical-regime calibration, not a guarantee that the future
+    valuation regime will match the past.
+    """
+    price = _finite_number(current_price)
+    terminal_fcf = _finite_number(terminal_fcf_per_share)
+    dividends = _finite_number(dividends_per_share)
+    if price is None or price <= 0 or terminal_fcf is None or terminal_fcf <= 0:
+        return {"status": "not_applicable", "reason": "当前价格或预测期末每股 FCF 无效"}
+    if dividends is None or dividends < 0 or years <= 0:
+        return {"status": "not_applicable", "reason": "股息或预测期限假设无效"}
+    if minimum_observations < 1:
+        raise ValueError("minimum_observations must be positive")
+
+    values = [
+        number for raw in historical_p_fcf_multiples
+        if (number := _finite_number(raw)) is not None and number > 0
+    ]
+    if len(values) < minimum_observations:
+        return {
+            "status": "insufficient_history",
+            "reason": f"有效历史 P/FCF 样本不足：{len(values)}，至少需要 {minimum_observations}",
+            "historical_observation_count": len(values),
+            "minimum_observations": minimum_observations,
+        }
+
+    bear_multiple = _linear_percentile(values, 0.25)
+    base_multiple = _linear_percentile(values, 0.50)
+    bull_multiple = _linear_percentile(values, 0.75)
+    assumptions = (
+        {"name": "bear", "probability": 0.25, "fcf_factor": 0.75,
+         "exit_multiple": bear_multiple},
+        {"name": "base", "probability": 0.50, "fcf_factor": 1.00,
+         "exit_multiple": base_multiple},
+        {"name": "bull", "probability": 0.25, "fcf_factor": 1.20,
+         "exit_multiple": bull_multiple},
+    )
+    scenarios = []
+    for item in assumptions:
+        terminal_value = terminal_fcf * item["fcf_factor"] * item["exit_multiple"]
+        scenarios.append({
+            "name": item["name"],
+            "probability": item["probability"],
+            "terminal_price": terminal_value,
+            "dividends_per_share": dividends * years,
+            "terminal_fcf_per_share": terminal_fcf * item["fcf_factor"],
+            "exit_multiple": item["exit_multiple"],
+        })
+    result = risk_adjusted_annual_return(
+        price, scenarios, years=years, downside_penalty=downside_penalty
+    )
+    annualized_by_name = {
+        item["name"]: item["annualized_return"] for item in result["scenarios"]
+    }
+    result["scenarios"] = [
+        {**item, "annualized_return": annualized_by_name[item["name"]]}
+        for item in scenarios
+    ]
+    result.update({
+        "model": "pit_historical_p_fcf_percentiles",
+        "valuation_quality": "historical_pit_calibrated",
+        "model_role": "cross_check_only",
+        "recommended_for_primary_forecast": False,
+        "historical_observation_count": len(values),
+        "historical_multiple_percentiles": {
+            "p25": bear_multiple, "p50": base_multiple, "p75": bull_multiple,
+        },
+        "assumptions": {
+            "scenario_multiple_source": "point_in_time_historical_p_fcf_distribution",
+            "bear_percentile": 0.25, "base_percentile": 0.50,
+            "bull_percentile": 0.75,
+            "bear_fcf_factor": 0.75, "base_fcf_factor": 1.0,
+            "bull_fcf_factor": 1.2,
+            "historical_regime_repeats": False,
+        },
+        "reason": "退出倍数取自点时历史 P/FCF 分位数；历史估值制度不保证未来重复，需结合基本面变化判断",
+    })
+    return result
+
 def risk_adjusted_annual_return(current_price: float, scenarios: Sequence[Mapping[str, Any]],
                                 years: int = 5, downside_penalty: float = 0.5) -> dict[str, Any]:
     """Probability-weighted annualized scenario return minus downside-deviation penalty.

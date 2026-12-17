@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "scripts/validate_financial_pit.py"
+      - "trading_tool/long_term_value.py"
       - "tests/test_financial_pit.py"
       - ".github/workflows/financial-pit-validation.yml"
   workflow_dispatch:

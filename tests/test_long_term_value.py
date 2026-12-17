@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -692,3 +692,218 @@ def test_risk_adjusted_fcf_return_refuses_invalid_fcf_and_forecast():
 
     assert risk_adjusted_return_from_fcf(100, -1, 8)["status"] == "not_applicable"
     assert risk_adjusted_return_from_fcf(100, 5, None)["status"] == "not_applicable"
+
+
+
+def test_historical_multiple_return_uses_pit_percentiles_and_reports_sample_quality():
+    from trading_tool.long_term_value import risk_adjusted_return_from_historical_multiples
+
+    multiples = [float(value) for value in range(10, 110)]
+    result = risk_adjusted_return_from_historical_multiples(
+        current_price=100, terminal_fcf_per_share=10,
+        historical_p_fcf_multiples=multiples, minimum_observations=50,
+    )
+    assert result["status"] == "scenario_based"
+    assert result["model"] == "pit_historical_p_fcf_percentiles"
+    assert result["valuation_quality"] == "historical_pit_calibrated"
+    assert result["model_role"] == "cross_check_only"
+    assert result["recommended_for_primary_forecast"] is False
+    assert result["historical_observation_count"] == 100
+    assert result["historical_multiple_percentiles"]["p25"] < result["historical_multiple_percentiles"]["p50"]
+    assert result["historical_multiple_percentiles"]["p50"] < result["historical_multiple_percentiles"]["p75"]
+    assert len(result["scenarios"]) == 3
+    assert result["scenarios"][0]["exit_multiple"] == pytest.approx(34.75)
+
+
+def test_historical_multiple_return_refuses_insufficient_history():
+    from trading_tool.long_term_value import risk_adjusted_return_from_historical_multiples
+
+    result = risk_adjusted_return_from_historical_multiples(
+        current_price=100, terminal_fcf_per_share=10,
+        historical_p_fcf_multiples=[10, 20, 30], minimum_observations=252,
+    )
+    assert result["status"] == "insufficient_history"
+    assert result["historical_observation_count"] == 3
+
+
+def test_historical_multiple_return_filters_invalid_values_and_is_price_sensitive():
+    from trading_tool.long_term_value import risk_adjusted_return_from_historical_multiples
+
+    multiples = [10, 20, 30, 40, 50, float("nan"), -1, None]
+    cheap = risk_adjusted_return_from_historical_multiples(
+        50, 8, multiples, minimum_observations=5
+    )
+    expensive = risk_adjusted_return_from_historical_multiples(
+        100, 8, multiples, minimum_observations=5
+    )
+    assert cheap["historical_observation_count"] == 5
+    assert cheap["risk_adjusted_annual_return"] > expensive["risk_adjusted_annual_return"]
+
+
+def test_multistage_fcf_return_uses_explicit_growth_fade_not_fixed_exit_multiple():
+    from trading_tool.long_term_value import risk_adjusted_return_from_multistage_fcf
+
+    result = risk_adjusted_return_from_multistage_fcf(
+        current_price=100,
+        current_fcf_per_share=5,
+        forecast_5y_growth=0.10,
+        scenarios=[{
+            "name": "base", "probability": 1.0, "fcf_factor": 1.0,
+            "cost_of_equity": 0.10, "terminal_growth": 0.025,
+        }],
+    )
+    assert result["status"] == "scenario_based"
+    assert result["model"] == "multi_stage_fcf_fade_dcf"
+    assert result["market_exit_multiple_used"] is False
+    assert result["scenarios"][0]["terminal_fcf_per_share"] == pytest.approx(5 * 1.1 ** 5)
+    assert result["scenarios"][0]["exit_multiple"] > 0
+    assert result["valuation_quality"] == "fundamental_assumption_based"
+
+
+def test_multistage_fcf_value_increases_with_lower_discount_rate():
+    from trading_tool.long_term_value import risk_adjusted_return_from_multistage_fcf
+
+    def estimate(rate):
+        return risk_adjusted_return_from_multistage_fcf(
+            100, 5, 0.08,
+            scenarios=[{
+                "name": "base", "probability": 1.0, "fcf_factor": 1.0,
+                "cost_of_equity": rate, "terminal_growth": 0.025,
+            }],
+        )["scenarios"][0]["terminal_price"]
+
+    assert estimate(0.09) > estimate(0.11)
+
+
+def test_multistage_fcf_rejects_invalid_discount_and_terminal_growth():
+    from trading_tool.long_term_value import risk_adjusted_return_from_multistage_fcf
+
+    result = risk_adjusted_return_from_multistage_fcf(
+        100, 5, 0.08,
+        scenarios=[{
+            "name": "invalid", "probability": 1.0, "fcf_factor": 1.0,
+            "cost_of_equity": 0.025, "terminal_growth": 0.03,
+        }],
+    )
+    assert result["status"] == "not_applicable"
+
+
+def test_multistage_fcf_rejects_invalid_growth_input():
+    from trading_tool.long_term_value import risk_adjusted_return_from_multistage_fcf
+
+    for growth in (None, -1.1, 1.1):
+        result = risk_adjusted_return_from_multistage_fcf(100, 5, growth)
+        assert result["status"] == "not_applicable"
+
+
+def test_historical_pit_series_excludes_as_of_and_future_observations():
+    from trading_tool.long_term_value import risk_adjusted_return_from_historical_pit_series
+
+    as_of = date(2026, 12, 17)
+    rows = [
+        {"date": (as_of - timedelta(days=100 - i)).isoformat(), "p_fcf_proxy": 20 + i / 10}
+        for i in range(100)
+    ]
+    rows.extend([
+        {"date": as_of.isoformat(), "p_fcf_proxy": 999},
+        {"date": (as_of + timedelta(days=1)).isoformat(), "p_fcf_proxy": 1000},
+    ])
+    result = risk_adjusted_return_from_historical_pit_series(
+        100, 10, rows, as_of.isoformat(),
+        lookback_days=120, sample_step=5, minimum_observations=10,
+    )
+    assert result["status"] == "scenario_based"
+    assert result["model"] == "rolling_pit_historical_p_fcf_percentiles"
+    assert result["as_of_date"] == as_of.isoformat()
+    assert result["historical_sample_end"] < as_of.isoformat()
+    assert result["historical_multiple_percentiles"]["p75"] < 100
+
+
+def test_historical_pit_series_refuses_short_or_invalid_history():
+    from trading_tool.long_term_value import risk_adjusted_return_from_historical_pit_series
+
+    result = risk_adjusted_return_from_historical_pit_series(
+        100, 10,
+        [{"date": "2026-12-01", "p_fcf_proxy": 20},
+         {"date": "bad-date", "p_fcf_proxy": 30},
+         {"date": "2026-12-16", "p_fcf_proxy": -5}],
+        "2026-12-17",
+        lookback_days=365, sample_step=1, minimum_observations=24,
+    )
+    assert result["status"] == "insufficient_history"
+    assert result["historical_observation_count"] == 1
+
+
+def test_historical_pit_series_deduplicates_same_day_and_filters_future_data():
+    from trading_tool.long_term_value import risk_adjusted_return_from_historical_pit_series
+
+    as_of = date(2026, 12, 17)
+    rows = []
+    for i in range(40):
+        day = as_of - timedelta(days=40 - i)
+        rows.append({"date": day.isoformat(), "p_fcf_proxy": 15 + i})
+        if i == 10:
+            rows.append({"date": day.isoformat(), "p_fcf_proxy": 25})
+    result = risk_adjusted_return_from_historical_pit_series(
+        100, 10, rows, as_of.isoformat(),
+        lookback_days=60, sample_step=1, minimum_observations=24,
+    )
+    assert result["status"] == "scenario_based"
+    assert result["historical_observation_count"] == 40
+
+
+def test_historical_pit_series_requires_three_year_monthly_sample_by_default():
+    from trading_tool.long_term_value import risk_adjusted_return_from_historical_pit_series
+
+    as_of = date(2026, 12, 17)
+    rows = [
+        {"date": (as_of - timedelta(days=30 - i)).isoformat(), "p_fcf_proxy": 20 + i}
+        for i in range(25)
+    ]
+    result = risk_adjusted_return_from_historical_pit_series(
+        100, 10, rows, as_of.isoformat(), lookback_days=60, sample_step=1,
+    )
+    assert result["status"] == "insufficient_history"
+    assert result["minimum_observations"] == 36
+
+
+def test_reverse_dcf_solves_market_implied_fcf_growth():
+    from trading_tool.long_term_value import implied_5y_fcf_growth_from_price
+
+    result = implied_5y_fcf_growth_from_price(
+        current_price=407.17,
+        current_fcf_per_share=6.8671,
+        cost_of_equity=0.10,
+        terminal_growth=0.025,
+    )
+    assert result["status"] == "ok"
+    assert result["implied_5y_fcf_per_share_cagr"] == pytest.approx(0.3018, abs=0.001)
+    assert result["intrinsic_value_at_implied_growth"] == pytest.approx(407.17, rel=1e-8)
+
+
+def test_reverse_dcf_implied_growth_rises_with_market_price():
+    from trading_tool.long_term_value import implied_5y_fcf_growth_from_price
+
+    low_price = implied_5y_fcf_growth_from_price(300, 6.8, 0.10, 0.025)
+    high_price = implied_5y_fcf_growth_from_price(450, 6.8, 0.10, 0.025)
+    assert high_price["implied_5y_fcf_per_share_cagr"] > low_price["implied_5y_fcf_per_share_cagr"]
+
+
+def test_reverse_dcf_reports_unbracketed_prices_and_invalid_discount_rates():
+    from trading_tool.long_term_value import implied_5y_fcf_growth_from_price
+
+    too_expensive = implied_5y_fcf_growth_from_price(
+        1_000_000, 5, 0.10, 0.025,
+    )
+    invalid = implied_5y_fcf_growth_from_price(100, 5, 0.02, 0.03)
+    assert too_expensive["status"] == "not_bracketed"
+    assert invalid["status"] == "not_applicable"
+
+
+def test_multistage_fcf_return_reports_market_implied_growth_gap():
+    from trading_tool.long_term_value import risk_adjusted_return_from_multistage_fcf
+
+    result = risk_adjusted_return_from_multistage_fcf(407.17, 6.8671, 0.077)
+    base = next(row for row in result["scenarios"] if row["name"] == "base")
+    assert base["market_implied_5y_fcf_per_share_cagr"] == pytest.approx(0.3018, abs=0.001)
+    assert base["forecast_vs_market_implied_growth_gap"] < 0
