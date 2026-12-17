@@ -254,6 +254,32 @@ def forecast_fcf_per_share_from_history(records: Sequence[AnnualFinancial],
     if (start.diluted_shares is None or latest.diluted_shares is None
             or start.diluted_shares <= 0 or latest.diluted_shares <= 0):
         return {"value": None, "status": "missing_data", "reason": "缺少稀释股数趋势"}
+    # EPS-derived proxy share counts may use inconsistent split/restatement bases.
+    # A >=20% one-year discontinuity is not safe to compound into a five-year forecast.
+    proxy_rows = [row for row in ordered
+                  if row.share_count_basis == "diluted_eps_derived_proxy"
+                  and row.diluted_shares is not None and row.diluted_shares > 0]
+    proxy_rows.sort(key=lambda row: row.fiscal_year)
+    proxy_jumps = [
+        (previous.fiscal_year, current.fiscal_year,
+         current.diluted_shares / previous.diluted_shares - 1)
+        for previous, current in zip(proxy_rows, proxy_rows[1:])
+        if current.fiscal_year == previous.fiscal_year + 1
+        and abs(current.diluted_shares / previous.diluted_shares - 1) >= 0.20
+    ]
+    if proxy_jumps:
+        details = "；".join(
+            f"{first}-{second} 年 {change:+.1%}" for first, second, change in proxy_jumps
+        )
+        return {
+            "value": None, "status": "caution",
+            "reason": f"估算股数存在年度大幅跳变（{details}），可能受送转股或 EPS 追溯调整影响；"
+                      "在股数口径核实前不进行五年外推",
+            "share_count_discontinuities": [
+                {"from_year": first, "to_year": second, "change": change}
+                for first, second, change in proxy_jumps
+            ],
+        }
     share_growth = (latest.diluted_shares / start.diluted_shares) ** (1 / years) - 1
     projected_revenue = latest.revenue * (1 + revenue_growth) ** years
     projected_shares = latest.diluted_shares * (1 + share_growth) ** years
