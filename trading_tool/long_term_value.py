@@ -388,6 +388,11 @@ def risk_adjusted_return_from_fcf(current_price: float,
     result = risk_adjusted_annual_return(
         price, scenarios, years=years, downside_penalty=downside_penalty
     )
+    annualized_by_name = {item["name"]: item["annualized_return"] for item in result["scenarios"]}
+    result["scenarios"] = [
+        {**item, "annualized_return": annualized_by_name[item["name"]]}
+        for item in scenarios
+    ]
     result.update({
         "status": "scenario_based",
         "model": "dcf_implied_exit_multiple",
