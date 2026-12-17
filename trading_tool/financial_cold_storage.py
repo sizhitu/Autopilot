@@ -2,7 +2,10 @@
 from __future__ import annotations
 from datetime import date
 from typing import Any, Mapping, Sequence
-from long_term_value import AnnualFinancial, CN_COMPANIES, FinancialDataError, _finite_number
+try:
+    from .long_term_value import AnnualFinancial, CN_COMPANIES, FinancialDataError, _finite_number
+except ImportError:  # script execution with trading_tool on PYTHONPATH
+    from long_term_value import AnnualFinancial, CN_COMPANIES, FinancialDataError, _finite_number
 
 def _as_records(frame: Any) -> list[dict[str, Any]]:
     if frame is None: return []
