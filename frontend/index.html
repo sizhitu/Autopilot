@@ -1541,10 +1541,6 @@ body.landing-locked #freeBanner { display: none !important; }
       </div>
       <div id="ltvLoading" style="color:var(--text-dim);font-size:12px;padding:6px 0;">正在读取财务数据…</div>
       <div id="ltvBody" style="display:none;">
-        <div id="ltvHistoryHint" style="margin-top:4px;font-size:11px;color:var(--text-dim);"></div>
-        <div style="margin-top:5px;font-size:11px;color:var(--text-dim);">
-          <span id="ltvFcfTrend">近两年现金流：-</span>
-        </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:8px;">
           <div style="min-width:0;">
             <div style="font-size:12px;">未来5年每股 FCF CAGR</div>
@@ -1555,9 +1551,11 @@ body.landing-locked #freeBanner { display: none !important; }
             <b id="ltvRiskValue" class="ltv-metric-value ltv-neutral" style="display:block;font-size:22px;margin-top:3px;">-</b>
           </div>
         </div>
-        <div style="margin-top:8px;font-size:11px;line-height:1.5;">
-          <div id="ltvForecastHint" style="color:var(--text-dim);"></div>
-          <div id="ltvRiskHint" style="margin-top:3px;color:var(--text-dim);"></div>
+        <div style="margin-top:8px;font-size:11px;line-height:1.5;color:var(--text-dim);">
+          <div id="ltvHistoryHint"></div>
+          <div id="ltvFcfTrend" style="margin-top:3px;">近两年现金流：-</div>
+          <div id="ltvForecastHint" style="margin-top:3px;"></div>
+          <div id="ltvRiskHint" style="margin-top:3px;"></div>
         </div>
         <details id="ltvRiskDetails" style="margin-top:7px;border-top:1px solid var(--border);padding-top:6px;">
           <summary style="cursor:pointer;color:var(--text-dim);font-size:11px;">估值情景</summary>
