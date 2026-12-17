@@ -126,6 +126,43 @@ def historical_fcf_per_share_cagr(records: Sequence[AnnualFinancial],
     return compute_cagr(valid[start_year], valid[latest_year], years)
 
 
+def classify_fcf_trend(records: Sequence[AnnualFinancial]) -> dict[str, Any]:
+    """Classify the latest two consecutive annual FCF observations without CAGR."""
+    by_year = {row.fiscal_year: row for row in records}
+    if not by_year:
+        return {"status": "missing_data", "label": "数据不足",
+                "reason": "没有年度财务数据"}
+    latest_year = max(by_year)
+    latest = by_year[latest_year].fcf
+    previous_row = by_year.get(latest_year - 1)
+    if latest is None or previous_row is None or previous_row.fcf is None:
+        return {"status": "missing_data", "label": "数据不足",
+                "reason": f"缺少 {latest_year - 1} 或 {latest_year} 财年完整 FCF 数据"}
+    previous = previous_row.fcf
+    if previous < 0 <= latest:
+        status, label = "turned_positive", "现金流转正"
+    elif previous >= 0 > latest:
+        status, label = "turned_negative", "现金流转负"
+    elif latest < 0:
+        if latest > previous:
+            status, label = "negative_narrowing", "负现金流收窄"
+        elif latest < previous:
+            status, label = "negative_widening", "负现金流扩大"
+        else:
+            status, label = "negative_unchanged", "负现金流持平"
+    elif latest > previous:
+        status, label = "positive_improving", "正现金流改善"
+    elif latest < previous:
+        status, label = "positive_declining", "正现金流回落"
+    else:
+        status, label = "positive_unchanged", "正现金流持平"
+    return {"status": status, "label": label, "latest_fcf": latest,
+            "previous_fcf": previous, "change": latest - previous,
+            "latest_fiscal_year": latest_year,
+            "previous_fiscal_year": latest_year - 1,
+            "reason": "按最近两个连续财年的年度 FCF 绝对额比较；不等同于盈利增长率"}
+
+
 def forecast_fcf_per_share_cagr(base_fcf_per_share: float | None,
                                  annual_fcf_growth: float,
                                  annual_share_dilution: float = 0.0,
@@ -335,6 +372,7 @@ def build_long_term_metrics(records: Sequence[AnnualFinancial], *,
         "ticker": latest.ticker if latest else None,
         "latest_fiscal_year": latest.fiscal_year if latest else None,
         "latest_fcf_per_share": latest.fcf_per_share if latest else None,
+        "fcf_trend": classify_fcf_trend(ordered),
         "historical_5y_fcf_per_share_cagr": historical,
         "forecast_5y_fcf_per_share_cagr": forecast,
         "risk_adjusted_5y_annual_return": risk,
