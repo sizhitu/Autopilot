@@ -525,7 +525,7 @@ def risk_adjusted_return_from_historical_pit_series(
     as_of_date: str,
     lookback_days: int = 1095,
     sample_step: int = 21,
-    minimum_observations: int = 24,
+    minimum_observations: int = 36,
     years: int = 5,
     downside_penalty: float = 0.5,
 ) -> dict[str, Any]:
@@ -662,6 +662,8 @@ def risk_adjusted_return_from_historical_multiples(
     result.update({
         "model": "pit_historical_p_fcf_percentiles",
         "valuation_quality": "historical_pit_calibrated",
+        "model_role": "cross_check_only",
+        "recommended_for_primary_forecast": False,
         "historical_observation_count": len(values),
         "historical_multiple_percentiles": {
             "p25": bear_multiple, "p50": base_multiple, "p75": bull_multiple,
