@@ -72,6 +72,32 @@ def test_forecast_includes_share_dilution_and_is_explicitly_assumption_based():
     )
 
 
+def test_forecast_validation_flags_proxy_shares_and_high_growth():
+    from trading_tool.long_term_value import validate_forecast_quality
+
+    records = [AnnualFinancial(
+        ticker="600519.SH", fiscal_year=year, cfo=100 + year, capex=10,
+        diluted_shares=20, currency="CNY", amount_unit="CNY 10k",
+        share_count_basis="diluted_eps_derived_proxy", source="fixture",
+        revenue=200 + year,
+    ) for year in range(2020, 2026)]
+    result = validate_forecast_quality(records, {"value": 0.18, "status": "model_based"})
+    assert result["status"] == "caution"
+    assert "估算股数" in result["interpretation"]
+    assert "增长预测较高" in result["interpretation"]
+
+
+def test_forecast_validation_explains_negative_growth_and_trend_conflict():
+    from trading_tool.long_term_value import validate_forecast_quality
+
+    records = [_annual(year, 100 + (year - 2020) * 10, 10, 10)
+               for year in range(2020, 2026)]
+    result = validate_forecast_quality(records, {"value": -0.05, "status": "model_based"})
+    assert result["status"] == "caution"
+    assert "收缩" in result["interpretation"]
+    assert "改善方向不同" in result["interpretation"]
+
+
 def test_forecast_refuses_negative_or_zero_base_fcf():
     for base in (None, 0, -1):
         result = forecast_fcf_per_share_cagr(base, 0.1)
