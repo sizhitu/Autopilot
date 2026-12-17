@@ -10,7 +10,8 @@ import pandas as pd
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/"trading_tool"))
 from financial_cold_storage import AKShareProvider
-from long_term_value import (CN_COMPANIES, SEC_COMPANIES, AnnualFinancial,\n                             SECProvider, build_long_term_metrics, normalize_announcement_date)
+from long_term_value import (CN_COMPANIES, SEC_COMPANIES, AnnualFinancial,
+                             SECProvider, build_long_term_metrics, normalize_announcement_date)
 
 def _hash(row:dict[str,Any])->str:
     stable={k:row.get(k) for k in sorted(row) if k not in {"fetched_at_utc","record_hash"}}
