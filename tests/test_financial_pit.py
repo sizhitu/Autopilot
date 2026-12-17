@@ -112,7 +112,7 @@ def test_daily_pit_series_uses_latest_public_facts_and_rolls_shares_through_spli
     )
     prices = [
         {"date": "2025-02-07", "close_as_traded_estimate": 100 / 3},
-        {"date": "2025-02-08", "close_as_traded_estimate": 40},
+        {"date": "2025-02-10", "close_as_traded_estimate": 40},
     ]
     splits = [{"date": "2025-02-07", "ratio": 3.0, "timestamp": 1}]
     series = build_daily_pit_valuation_series([record], prices, splits)
