@@ -208,11 +208,26 @@ def build_daily_pit_valuation_series(
         row = max(candidates, key=lambda item: item.fiscal_year)
         if row.fcf <= 0:
             continue
-        filed_date = date.fromisoformat(row.announcement_date)
+        # The share count must be rolled forward from its own filing date.
+        # CFO/CapEx may have been filed later; using the latest date across all
+        # facts would miss splits between the share filing and the final fact.
+        share_history = (record.sec_fact_history or {}).get("diluted_shares", [])
+        eligible_share_facts = [
+            item for item in share_history
+            if item.get("filed") and str(item["filed"])[:10] <= cutoff.isoformat()
+        ]
+        if not eligible_share_facts:
+            continue
+        share_fact = max(
+            eligible_share_facts,
+            key=lambda item: (str(item.get("filed") or ""),
+                              str(item.get("accn") or "")),
+        )
+        shares_filed_date = date.fromisoformat(str(share_fact["filed"])[:10])
         split_factor = math.prod(
             float(event["ratio"])
             for event in splits
-            if filed_date < date.fromisoformat(event["date"]) <= price_date
+            if shares_filed_date < date.fromisoformat(event["date"]) <= price_date
         )
         shares_at_session = row.diluted_shares * split_factor
         fcf_per_share = row.fcf / shares_at_session
@@ -226,6 +241,7 @@ def build_daily_pit_valuation_series(
             "price_close_as_traded_estimate": close,
             "fcf": row.fcf,
             "diluted_shares_at_filing": row.diluted_shares,
+            "diluted_shares_filed_date": shares_filed_date.isoformat(),
             "split_factor_since_filing": split_factor,
             "diluted_shares_in_session_units": shares_at_session,
             "fcf_per_share_in_session_units": fcf_per_share,
