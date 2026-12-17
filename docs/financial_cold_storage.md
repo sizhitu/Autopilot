@@ -22,6 +22,7 @@
       annual/002415_SZ.parquet
       latest/<ticker>.json
       runs/YYYY-MM-DD.json
+      quarantine/YYYY-MM-DD_<ticker>.json (仅在发现拒绝记录时)
 
 annual/*.parquet 保存按年度的版本历史；latest/*.json 保存每个财年的最新记录及计算状态；runs/*.json 记录每次任务的成功/失败结果。
 
@@ -66,3 +67,8 @@ GitHub → Actions → Daily financial cold storage → Run workflow。可选 al
 负 CFO、负 FCF、收入下降等可能是真实经营结果，不因数值为负或增长变差而拒绝。新记录若缺失旧版本已有的任一关键事实，或完整字段数量更少，不得成为最新版本。若本次全部记录被拒绝，任务失败并保留原有 latest 快照。
 
 质量闸门只处理已经抓取的数据，不增加上游请求，也不触碰行情 API。
+
+
+## 临时标准化暂存区
+
+每次采集的标准化年度记录和逐条质量判定先写入 GitHub Actions Runner 临时目录，不进入正式冷备仓库；任务结束后作为 Actions Artifact 保留 7 天，便于检查上游字段变化。拒绝记录的摘要与原因另存于冷备仓库的 quarantine 目录，方便追踪；正式 annual/latest 只接收通过质量闸门的记录及带明确警告的可用记录。
