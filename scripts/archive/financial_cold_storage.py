@@ -10,7 +10,8 @@ import pandas as pd
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/"trading_tool"))
 from financial_cold_storage import (AKShareProvider, validate_annual_record,
-                                    validate_existing_archive_rows, write_staging_snapshot)
+                                    validate_existing_archive_rows, write_staging_snapshot,
+                                    format_ingest_warnings)
 from long_term_value import (CN_COMPANIES, SEC_COMPANIES, AnnualFinancial,
                              SECProvider, build_long_term_metrics, normalize_announcement_date)
 
@@ -107,7 +108,7 @@ def _archive(root:Path,ticker:str,records:list[AnnualFinancial],fetched_at:str,
         row=rec.to_dict()
         quality=quality_by_year.get(rec.fiscal_year,{"quality":"warning","warnings":["missing_validation_result"]})
         row["ingest_quality"]=quality["quality"]
-        row["ingest_warnings"]=quality["warnings"]
+        row["ingest_warnings"]=format_ingest_warnings(quality["warnings"])
         previous=old_best.get(rec.fiscal_year)
         # Do not replace a fuller saved annual record with a newly returned partial row.
         protected_fields=("cfo","capex","revenue","diluted_shares")
