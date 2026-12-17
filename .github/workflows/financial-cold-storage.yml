@@ -1,0 +1,85 @@
+name: Daily financial cold storage
+
+on:
+  schedule:
+    - cron: "35 2 * * *"
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: "all, us, or cn"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - us
+          - cn
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout Autopilot
+        uses: actions/checkout@v4
+        with:
+          path: app
+
+      - name: Validate secrets
+        env:
+          DATA_REPO_TOKEN: \${{ secrets.DATA_REPO_TOKEN }}
+          SEC_USER_AGENT: \${{ secrets.SEC_USER_AGENT }}
+          SYMBOLS: \${{ inputs.symbols || 'all' }}
+        run: |
+          if [ -z "$DATA_REPO_TOKEN" ]; then
+            echo "::error::Missing DATA_REPO_TOKEN with write access to sizhitu/Autopilot-data."
+            exit 1
+          fi
+          if [ "$SYMBOLS" != "cn" ] && [ -z "$SEC_USER_AGENT" ]; then
+            echo "::error::Missing SEC_USER_AGENT. Set an identifiable app name and contact email."
+            exit 1
+          fi
+
+      - name: Checkout Autopilot-data
+        uses: actions/checkout@v4
+        with:
+          repository: sizhitu/Autopilot-data
+          token: \${{ secrets.DATA_REPO_TOKEN }}
+          path: data-repo
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: app/trading_tool/requirements.txt
+
+      - name: Install free data dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -q pandas pyarrow requests akshare
+
+      - name: Fetch and archive annual financials
+        working-directory: app
+        env:
+          SEC_USER_AGENT: \${{ secrets.SEC_USER_AGENT }}
+          SYMBOLS: \${{ inputs.symbols || 'all' }}
+        run: |
+          PYTHONPATH=trading_tool python scripts/archive/financial_cold_storage.py \
+            --out ../data-repo/data/financial --years 10 --symbols "$SYMBOLS"
+
+      - name: Commit and push financial archive
+        working-directory: data-repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/financial
+          if git diff --staged --quiet; then
+            echo "No financial data changes"
+          else
+            git commit -m "data(financial): daily cold archive $(date -u +%Y-%m-%d)"
+            git push
+          fi
