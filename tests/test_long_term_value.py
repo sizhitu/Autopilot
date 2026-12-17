@@ -78,7 +78,7 @@ def test_forecast_validation_flags_proxy_shares_and_high_growth():
 
     records = [AnnualFinancial(
         ticker="600519.SH", fiscal_year=year, cfo=100 + year, capex=10,
-        diluted_shares=20, currency="CNY", amount_unit="CNY 10k",
+        diluted_shares=20, currency="CNY", amount_unit="CNY",
         share_count_basis="diluted_eps_derived_proxy", source="fixture",
         revenue=200 + year,
     ) for year in range(2020, 2026)]
