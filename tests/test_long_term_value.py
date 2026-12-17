@@ -222,11 +222,13 @@ def test_tushare_parser_marks_diluted_eps_share_count_as_proxy():
         "update_flag": "1",
     }]
     row = parse_tushare_annual_financials("600519.SH", cashflow, income, 2024, 2024)[0]
-    assert row.fcf == 800
-    assert row.diluted_shares == 200
+    assert row.fcf == 8_000_000
+    assert row.diluted_shares == 2_000_000
     assert row.fcf_per_share == 4
     assert row.share_count_basis == "diluted_eps_derived_proxy"
-    assert row.revenue == 2000
+    assert row.revenue == 20_000_000
+    assert row.amount_unit == "CNY"
+    assert row.announcement_date == "2025-03-01"
 
 
 def test_tushare_parser_does_not_use_nine_month_ytd_as_annual_data():
@@ -361,7 +363,11 @@ def test_tushare_provider_success_fetches_both_statements_and_parses_annual_reco
     assert len(rows) == 1
     assert rows[0].fiscal_year == 2025
     assert rows[0].fcf_per_share == pytest.approx(4)
-    assert rows[0].revenue == 20_000_000\n    assert rows[0].cfo == 10_000_000\n    assert rows[0].diluted_shares == 2_000_000\n    assert rows[0].amount_unit == "CNY"\n    assert rows[0].announcement_date == "2026-03-20"
+    assert rows[0].revenue == 20_000_000
+    assert rows[0].cfo == 10_000_000
+    assert rows[0].diluted_shares == 2_000_000
+    assert rows[0].amount_unit == "CNY"
+    assert rows[0].announcement_date == "2026-03-20"
 
 
 def test_sec_provider_retries_rate_limit_with_backoff(monkeypatch):
