@@ -21,7 +21,9 @@ def test_akshare_provider_annual_rows_and_proxy_shares():
     assert row.fcf==800_000
     assert row.revenue==5_000_000
     assert row.diluted_shares==1_000_000
-    assert row.share_count_basis=="diluted_eps_derived_proxy"\n    assert row.announcement_date=="2025-04-01"\n    assert row.amount_unit=="CNY"
+    assert row.share_count_basis=="diluted_eps_derived_proxy"
+    assert row.announcement_date=="2025-04-01"
+    assert row.amount_unit=="CNY"
 
 def test_akshare_unit_conversion():
     assert _unit_multiplier({"单位":"万元"})==(10_000,"CNY")
