@@ -9,6 +9,7 @@ from trading_tool.long_term_value import (
     TuShareProvider,
     _latest_tushare_annual,
     build_long_term_metrics,
+    classify_fcf_trend,
     compute_cagr,
     forecast_fcf_per_share_cagr,
     historical_fcf_per_share_cagr,
@@ -374,3 +375,43 @@ def test_metrics_flag_partial_history_when_required_fields_are_missing():
         source="fixture", revenue=None,
     )
     assert build_long_term_metrics([complete, incomplete])["data_quality"] == "partial_history"
+
+
+@pytest.mark.parametrize("previous,latest,expected", [
+    (-100, -60, "negative_narrowing"),
+    (-60, -100, "negative_widening"),
+    (-100, 20, "turned_positive"),
+    (20, -10, "turned_negative"),
+    (100, 140, "positive_improving"),
+    (140, 100, "positive_declining"),
+])
+def test_classify_fcf_trend_handles_negative_and_sign_changes(previous, latest, expected):
+    rows = [_annual(2024, previous, 0, 10), _annual(2025, latest, 0, 10)]
+    result = classify_fcf_trend(rows)
+    assert result["status"] == expected
+    assert result["latest_fcf"] == latest
+    assert result["previous_fcf"] == previous
+
+
+def test_classify_fcf_trend_requires_two_consecutive_complete_years():
+    rows = [_annual(2023, -100, 0, 10), _annual(2025, -60, 0, 10)]
+    assert classify_fcf_trend(rows)["status"] == "missing_data"
+    rows = [_annual(2024, 100, None, 10), _annual(2025, -60, 0, 10)]
+    assert classify_fcf_trend(rows)["status"] == "missing_data"
+
+
+def test_historical_cagr_rejects_window_with_intermediate_negative_fcf():
+    records = [_annual(y, 100, 0, 10) for y in range(2020, 2026)]
+    records[1] = _annual(2021, -50, 0, 10)
+    result = historical_fcf_per_share_cagr(records)
+    assert result["value"] is None
+    assert result["status"] == "not_applicable"
+    assert "2021" in result["reason"]
+
+
+def test_historical_cagr_rejects_missing_intermediate_fcf():
+    records = [_annual(y, 100, 0, 10) for y in range(2020, 2026)]
+    records[2] = _annual(2022, 100, None, 10)
+    result = historical_fcf_per_share_cagr(records)
+    assert result["value"] is None
+    assert result["status"] == "missing_data"
