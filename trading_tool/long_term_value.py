@@ -388,6 +388,26 @@ def validate_forecast_quality(records: Sequence[AnnualFinancial],
             cautions.append("每股数据使用估算股数，结果可能偏差")
             checks.append("估算股数年份：" + ", ".join(map(str, relevant_proxy)))
 
+    # EPS-derived share counts can jump when historical EPS is not restated
+    # consistently after bonus issues, capital-reserve conversions or placements.
+    # Do not treat such a discontinuity as a sustainable dilution/growth rate.
+    proxy_rows = [row for row in ordered
+                  if row.share_count_basis == "diluted_eps_derived_proxy"
+                  and row.diluted_shares is not None and row.diluted_shares > 0]
+    proxy_rows.sort(key=lambda row: row.fiscal_year)
+    share_jumps = [
+        (previous.fiscal_year, current.fiscal_year,
+         current.diluted_shares / previous.diluted_shares - 1)
+        for previous, current in zip(proxy_rows, proxy_rows[1:])
+        if current.fiscal_year == previous.fiscal_year + 1
+        and abs(current.diluted_shares / previous.diluted_shares - 1) >= 0.20
+    ]
+    if share_jumps:
+        cautions.append("估算股数存在年度大幅跳变，可能受送转股、增发或数据口径变化影响")
+        checks.append("股数跳变：" + "；".join(
+            f"{start}-{end} 年 {change:+.1%}" for start, end, change in share_jumps
+        ))
+
     trend = classify_fcf_trend(ordered)
     if value > 0.15:
         cautions.append("增长预测较高，需要确认收入增长和现金流利润率能否持续")
