@@ -504,3 +504,48 @@ def test_risk_adjusted_return_rejects_non_finite_scenario_inputs():
 )
 def test_announcement_dates_normalize_to_iso(raw, expected):
     assert normalize_announcement_date(raw) == expected
+
+
+
+def test_forecast_validation_flags_large_jump_in_proxy_share_count():
+    from trading_tool.long_term_value import validate_forecast_quality
+
+    records = [
+        AnnualFinancial(
+            ticker="300750.SZ", fiscal_year=2021, cfo=100, capex=20,
+            diluted_shares=2_300, currency="CNY", amount_unit="CNY",
+            share_count_basis="diluted_eps_derived_proxy", source="test",
+            revenue=500,
+        ),
+        AnnualFinancial(
+            ticker="300750.SZ", fiscal_year=2022, cfo=200, capex=40,
+            diluted_shares=4_300, currency="CNY", amount_unit="CNY",
+            share_count_basis="diluted_eps_derived_proxy", source="test",
+            revenue=1_000,
+        ),
+    ]
+    result = validate_forecast_quality(records, {"value": 0.10})
+    assert result["status"] == "caution"
+    assert any("股数存在年度大幅跳变" in item for item in result["checks"] + [result["interpretation"]])
+    assert any("2021-2022 年 +87.0%" in item for item in result["checks"])
+
+
+def test_forecast_validation_does_not_flag_small_proxy_share_changes():
+    from trading_tool.long_term_value import validate_forecast_quality
+
+    records = [
+        AnnualFinancial(
+            ticker="TEST", fiscal_year=2021, cfo=100, capex=20,
+            diluted_shares=2_300, currency="CNY", amount_unit="CNY",
+            share_count_basis="diluted_eps_derived_proxy", source="test",
+            revenue=500,
+        ),
+        AnnualFinancial(
+            ticker="TEST", fiscal_year=2022, cfo=100, capex=20,
+            diluted_shares=2_350, currency="CNY", amount_unit="CNY",
+            share_count_basis="diluted_eps_derived_proxy", source="test",
+            revenue=520,
+        ),
+    ]
+    result = validate_forecast_quality(records, {"value": 0.10})
+    assert not any("股数跳变" in item for item in result["checks"])
