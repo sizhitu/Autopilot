@@ -2757,6 +2757,66 @@ async def get_history(user: dict = Depends(auth.get_current_user),
             outcome=f"error_{type(exc).__name__}",
         )
         raise
+    # Recalculate archived Fibonacci forward returns against the latest cached daily bars.
+    # Historical snapshots are immutable records; without this step old "pending" events
+    # remain pending forever even after five or more subsequent trading sessions exist.
+    if symbol:
+        try:
+            import cache as _cache
+            daily_rows = _cache.get_daily_cache(str(symbol).strip().upper()) or []
+            bars = []
+            for bar in daily_rows:
+                if not isinstance(bar, dict):
+                    continue
+                raw_date = bar.get("trade_date") or bar.get("date")
+                try:
+                    close = float(bar.get("close"))
+                except (TypeError, ValueError):
+                    continue
+                parsed_date = pd.to_datetime(raw_date, errors="coerce")
+                if pd.isna(parsed_date) or not np.isfinite(close):
+                    continue
+                bars.append((parsed_date.strftime("%Y-%m-%d"), close))
+            bars.sort(key=lambda item: item[0])
+            date_positions = {date: idx for idx, (date, _) in enumerate(bars)}
+            closes = [close for _, close in bars]
+            if len(bars) >= 6:
+                for row in rows:
+                    payload = row.get("result_json") if isinstance(row, dict) else None
+                    if isinstance(payload, str):
+                        try:
+                            payload = json.loads(payload)
+                        except (TypeError, ValueError):
+                            continue
+                    if not isinstance(payload, dict):
+                        continue
+                    data = payload.get("data")
+                    if not isinstance(data, dict):
+                        continue
+                    events = data.get("fib_signal_history")
+                    if not isinstance(events, list):
+                        continue
+                    for event in events:
+                        if not isinstance(event, dict):
+                            continue
+                        event_date = str(event.get("signal_date") or "")[:10]
+                        position = date_positions.get(event_date)
+                        future_position = position + 5 if position is not None else len(closes)
+                        if (position is None or future_position >= len(closes)
+                                or closes[position] <= 0):
+                            continue
+                        forward_return = (closes[future_position] / closes[position] - 1.0) * 100.0
+                        side = event.get("side")
+                        event["forward_5d_status"] = "matured"
+                        event["forward_5d_return_pct"] = round(float(forward_return), 4)
+                        event["forward_5d_win"] = (
+                            forward_return > 0 if side == "bullish"
+                            else forward_return < 0 if side == "bearish"
+                            else None
+                        )
+                    row["result_json"] = payload
+        except Exception as exc:
+            logging.warning("history Fibonacci return refresh skipped: %s", type(exc).__name__)
     _log_api_stage("history", "analysis_history_read", _history_read_started, rows=len(rows))
     return {"success": True, "items": rows, "count": len(rows)}
 
