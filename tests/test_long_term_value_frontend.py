@@ -1,38 +1,8 @@
 from pathlib import Path
 
 
-def test_long_term_value_panel_is_loaded_outside_quote_request_path():
+def test_unsupported_long_term_value_panel_is_not_shown_or_requested():
     html = Path("frontend/index.html").read_text(encoding="utf-8")
-    assert 'id="longTermValueCard"' in html
-    assert 'id="ltvForecastValue"' in html
-    assert 'id="ltvRiskValue"' in html
-    assert 'id="ltvRiskDetails"' in html
-    assert 'id="ltvRiskBreakdown"' in html
-    assert "近两年现金流：" in html
-    assert 'id="ltvDataQuality"' not in html
-    assert "字段完整度：" not in html
-    assert "过去5年每股自由现金流复合年增长率：" in html
-    assert "未来5年每股 FCF CAGR" in html
-    assert "loadLongTermValue(symbol, json.meta && json.meta.last_close, !!json.stale);" in html
-    assert "api('/api/long-term-value/'" in html
-    assert "长期价值数据独立读取，不等待其返回" in html
-
-
-def test_risk_breakdown_is_compact_and_shows_scenarios():
-    html = Path("frontend/index.html").read_text(encoding="utf-8")
-    assert "annualized_return" in html
-    assert "退出估值依据：(1 + 永续增长率) ÷ (股权回报要求 - 永续增长率)" in html
-    assert "DCF隐含退出倍数（非历史回测）" in html
-    assert "0.5 × 下行偏差" not in html
-    assert "该惩罚系数为简化启发式" not in html
-    assert "风险调整方式：" not in html
-
-
-def test_long_term_value_metrics_use_distinct_semantic_colors():
-    html = Path("frontend/index.html").read_text(encoding="utf-8")
-    assert ".ltv-growth-positive { color: #34B887; }" in html
-    assert ".ltv-return-positive { color: #65A9E8; }" in html
-    assert ".ltv-negative { color: #E07A72; }" in html
-    assert 'class="ltv-metric-value ltv-neutral"' in html
-    assert "_setLtvMetricTone(forecastValueEl, forecast, 'value', 'ltv-growth-positive');" in html
-    assert "_setLtvMetricTone(riskValueEl, risk, 'risk_adjusted_annual_return', 'ltv-return-positive');" in html
+    assert 'id="longTermValueCard"' not in html
+    assert "loadLongTermValue" not in html
+    assert "/api/long-term-value/" not in html
