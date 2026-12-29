@@ -6438,7 +6438,7 @@ async function loadFibSignalHistory() {
   try {
     const symbol = encodeURIComponent(currentSymbol);
     // 保持原有轻量读取上限：同一次请求同时供历史强信号与分析快照复用。
-    let response = await _fetchFibHistoryWithRetry('/api/history?symbol=' + symbol + '&limit=100');
+    let response = await _fetchFibHistoryWithRetry('/api/history?symbol=' + symbol + '&limit=30');
     if (requestSeq !== _fibHistoryRequestSeq || requestSymbol !== String(currentSymbol)) return;
     let items = Array.isArray(response.items) ? response.items : [];
     let events = [];
@@ -6504,7 +6504,7 @@ async function loadFibSignalHistory() {
     // 只要最近快照中出现任何旧格式记录，就扩大查询补齐更早的旧记录。
     // 混合新旧格式时也必须扩展，否则第6条以前的legacy事件会被漏掉。
     if (legacyRecords.length > 0) {
-      response = await _fetchFibHistoryWithRetry('/api/history?symbol=' + symbol + '&limit=100');
+      response = await _fetchFibHistoryWithRetry('/api/history?symbol=' + symbol + '&limit=30');
       if (requestSeq !== _fibHistoryRequestSeq || requestSymbol !== String(currentSymbol)) return;
       items = Array.isArray(response.items) ? response.items : [];
       // 扩展结果可能同时包含新旧格式；统一收集并按事件键去重。
