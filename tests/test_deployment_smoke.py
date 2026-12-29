@@ -76,9 +76,7 @@ def test_frontend_is_reachable_and_points_to_expected_api():
     assert "autopilot-598c.onrender.com" in html, "前端页面未发现预期 Render API 地址"
     assert "probeBackendAlive" in html, "前端缺少后端健康探测函数"
     assert "getBackend" in html, "前端缺少后端地址选择函数"
-    assert 'id="longTermValueCard"' in html, "线上前端未包含长期价值卡片"
-    assert "loadLongTermValue" in html, "线上前端未包含长期价值数据加载函数"
-    assert "/api/long-term-value/" in html, "线上前端未连接长期价值 API"
+    assert 'id="longTermValueCard"' not in html, "不应展示缺乏可靠数据源的长期价值卡片"
 
 
 
