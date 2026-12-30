@@ -2427,16 +2427,10 @@ class DataFetcher:
                         continue
                     row = result[0] or {}
                     fd = row.get("financialData") or {}
-                    for key in ("targetMeanPrice", "targetMedianPrice", "targetHighPrice"):
-                        v = self._parse_yahoo_price_field(fd.get(key))
-                        if v is not None:
-                            return v
-                    # defaultKeyStatistics 偶发字段
-                    dks = row.get("defaultKeyStatistics") or {}
-                    for key in ("targetMeanPrice", "targetMedianPrice"):
-                        v = self._parse_yahoo_price_field(dks.get(key))
-                        if v is not None:
-                            return v
+                    # 看板定义的是分析师均值；不把中位数/最高目标价混作均值。
+                    v = self._parse_yahoo_price_field(fd.get("targetMeanPrice"))
+                    if v is not None:
+                        return v
                 except Exception:
                     continue
         return None
@@ -2581,12 +2575,9 @@ class DataFetcher:
                 return None
             data = (r.json() or {}).get("data") or {}
             overview = data.get("consensusOverview") or {}
+            # 只接受当前 consensusOverview.priceTarget。
+            # historicalConsensus 是历史序列，不能在当前共识缺失时冒充最新目标价。
             pt = overview.get("priceTarget")
-            if pt is None:
-                # 历史共识最新点
-                hist = data.get("historicalConsensus") or []
-                if hist:
-                    pt = (hist[-1].get("y") if isinstance(hist[-1], dict) else None)
             if pt is None:
                 return None
             v = float(pt)
@@ -2804,8 +2795,8 @@ class DataFetcher:
 
         """
         指数：不计算参考价（返回 None）。
-        个股：分析师目标价均值（多条时去最高/最低再平均）；无覆盖时用上市首日价兜底。
-        基金/ETF：最新 NAV/IOPV；仍无则用上市首日价兜底。
+        个股：只返回当前分析师目标均价；无可靠覆盖时返回 None，不使用上市首日价冒充目标价。
+        基金/ETF：最新 NAV/IOPV；无 NAV 时仍允许上市首日价兜底。
         成功缓存 6h；失败短缓存 20min。
         """
         global _ANALYST_CACHE
@@ -2846,9 +2837,8 @@ class DataFetcher:
                     ("15", "16", "18", "50", "51", "52", "56", "58")
                 ):
                     mean = self.fetch_fund_nav(sym)
-                # 新上市/无覆盖：上市首日收盘价（如 SPCX）
-                if mean is None:
-                    mean = self.fetch_listing_price(sym)
+                # 个股没有可靠的当前分析师目标价时返回 None。
+                # 禁止用上市首日收盘价填充 analyst_target，避免被误读为分析师参考价。
         except Exception:
             mean = None
 
