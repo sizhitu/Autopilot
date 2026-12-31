@@ -100,7 +100,7 @@ class AnalystTargetQualityTests(unittest.TestCase):
         fetcher.session.get.side_effect = data_fetcher.requests.exceptions.Timeout()
         data_fetcher._NASDAQ_COOLDOWN_UNTIL = 0
         self.assertIsNone(fetcher._fetch_nasdaq_target_mean("OUST"))
-        self.assertGreater(data_fetcher._NASDAQ_COOLDOWN_UNTIL, data_fetcher.time.time())
+        self.assertGreaterEqual(data_fetcher._NASDAQ_COOLDOWN_UNTIL, data_fetcher.time.time() + data_fetcher._NASDAQ_COOLDOWN_SEC - 1)
         fetcher.session.get.reset_mock()
         self.assertIsNone(fetcher._fetch_nasdaq_target_mean("FLY"))
         fetcher.session.get.assert_not_called()
