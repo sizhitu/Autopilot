@@ -2845,6 +2845,63 @@ class DataFetcher:
             return None
         return None
 
+    def fetch_convertible_bond_reference(self, symbol: str):
+        """免费东财可转债行情：以转股价值为锚，叠加保守的中性溢价假设。
+        仅在可转债代码命中且转股价值有效时返回；不回退到股票分析师目标价。
+        """
+        code = str(symbol or "").strip()
+        if not (code.isdigit() and len(code) == 6 and
+                code.startswith(("110", "111", "113", "118", "123", "125", "126", "127", "128"))):
+            return None
+        cache_key = "CB_REF:" + code
+        now = time.time()
+        hit = _ANALYST_CACHE.get(cache_key)
+        if hit and now - hit[0] < 15 * 60:
+            return hit[1]
+        quote_columns = (
+            "f2~01~CONVERT_STOCK_CODE~CONVERT_STOCK_PRICE,"
+            "f235~10~SECURITY_CODE~TRANSFER_PRICE,"
+            "f236~10~SECURITY_CODE~TRANSFER_VALUE,"
+            "f2~10~SECURITY_CODE~CURRENT_BOND_PRICE,"
+            "f237~10~SECURITY_CODE~TRANSFER_PREMIUM_RATIO,"
+            "f239~10~SECURITY_CODE~RESALE_TRIG_PRICE,"
+            "f240~10~SECURITY_CODE~REDEEM_TRIG_PRICE"
+        )
+        try:
+            response = self.session.get(
+                "https://datacenter-web.eastmoney.com/api/data/v1/get",
+                params={
+                    "reportName": "RPT_BOND_CB_LIST",
+                    "columns": "ALL",
+                    "quoteColumns": quote_columns,
+                    "quoteType": "0",
+                    "source": "WEB",
+                    "client": "WEB",
+                    "filter": f'(SECURITY_CODE="{code}")',
+                    "pageSize": "1",
+                    "pageNumber": "1",
+                },
+                timeout=5,
+                headers={"Referer": "https://data.eastmoney.com/kzz/default.html"},
+            )
+            response.raise_for_status()
+            payload = response.json()
+            rows = ((payload.get("result") or {}).get("data")) or []
+            if not rows:
+                return None
+            row = rows[0]
+            conversion_value = float(row.get("TRANSFER_VALUE") or 0)
+            conversion_price = float(row.get("TRANSFER_PRICE") or 0)
+            if conversion_value <= 0 or conversion_price <= 0:
+                return None
+            # 中性估值暂取 1.6% 转股溢价；合理区间按 0%–3.3% 展示口径定义。
+            # 这是透明的估值假设，不是行情源直接给出的目标价。
+            target = round(conversion_value * 1.016, 2)
+            _ANALYST_CACHE[cache_key] = (now, target)
+            return target
+        except Exception:
+            return None
+
     def fetch_analyst_mean_target(self, symbol: str):
 
         """
