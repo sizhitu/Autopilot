@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Non-blocking connectivity probe for the two approved analyst-target sources.
+
+This runs in GitHub Actions to distinguish provider-wide failures from Render
+network/egress-specific failures. It never prints cookie or crumb values.
+"""
+import re
+import time
+import requests
+from html.parser import HTMLParser
+
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+      "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+
+
+class ConsentParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.fields = {}
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() == "input":
+            fields = dict(attrs)
+            if fields.get("name") in ("csrfToken", "sessionId"):
+                self.fields[fields["name"]] = fields.get("value", "")
+
+
+def probe(label, fn):
+    started = time.perf_counter()
+    try:
+        result = fn()
+        print(f"{label}: {result} elapsed_ms={(time.perf_counter()-started)*1000:.0f}")
+    except Exception as exc:
+        print(f"{label}: error={type(exc).__name__} elapsed_ms={(time.perf_counter()-started)*1000:.0f}")
+
+
+def main():
+    # Nasdaq endpoint
+    def nasdaq():
+        session = requests.Session()
+        response = session.get(
+            "https://api.nasdaq.com/api/analyst/ASTS/targetprice",
+            headers={
+                "User-Agent": UA,
+                "Accept": "application/json, text/plain, */*",
+                "Origin": "https://www.nasdaq.com",
+                "Referer": "https://www.nasdaq.com/market-activity/stocks/asts/analyst-target-price",
+            },
+            timeout=(3.05, 12),
+        )
+        target = None
+        if response.status_code == 200:
+            data = (response.json() or {}).get("data") or {}
+            target = ((data.get("consensusOverview") or {}).get("priceTarget"))
+        return f"status={response.status_code} has_consensus_target={target is not None}"
+    probe("nasdaq_api", nasdaq)
+
+    # Yahoo Basic cookie + query1 crumb + quoteSummary
+    basic_session = requests.Session()
+    basic_headers = {"User-Agent": UA, "Accept": "application/json, text/plain, */*"}
+    def yahoo_basic():
+        bootstrap = basic_session.get("https://fc.yahoo.com", headers=basic_headers,
+                                      timeout=(3.05, 8), allow_redirects=True)
+        crumb = basic_session.get("https://query1.finance.yahoo.com/v1/test/getcrumb",
+                                  headers=basic_headers, timeout=(3.05, 8))
+        valid = crumb.status_code == 200 and bool(crumb.text.strip()) and "<html" not in crumb.text.lower()
+        summary_status = None
+        has_target = False
+        if valid:
+            summary = basic_session.get(
+                "https://query1.finance.yahoo.com/v10/finance/quoteSummary/ASTS",
+                params={"modules": "financialData", "crumb": crumb.text.strip()},
+                headers=basic_headers, timeout=(3.05, 10),
+            )
+            summary_status = summary.status_code
+            if summary.status_code == 200:
+                result = ((summary.json().get("quoteSummary") or {}).get("result") or [])
+                has_target = bool(result and (result[0].get("financialData") or {}).get("targetMeanPrice"))
+        return (f"bootstrap={bootstrap.status_code} cookie_count={len(basic_session.cookies)} "
+                f"crumb={crumb.status_code} crumb_valid={valid} "
+                f"summary={summary_status} has_target={has_target}")
+    probe("yahoo_basic", yahoo_basic)
+
+    # Yahoo CSRF consent fallback
+    csrf_session = requests.Session()
+    html_headers = {"User-Agent": UA, "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+    def yahoo_csrf():
+        consent = csrf_session.get("https://guce.yahoo.com/consent", headers=html_headers,
+                                   timeout=(3.05, 10), allow_redirects=True)
+        parser = ConsentParser()
+        parser.feed(consent.text or "")
+        token = parser.fields.get("csrfToken")
+        sid = parser.fields.get("sessionId")
+        if consent.status_code != 200 or not token or not sid:
+            return f"consent={consent.status_code} token_present={bool(token)} session_present={bool(sid)}"
+        data = {"agree": ["agree", "agree"], "consentUUID": "default",
+                "sessionId": sid, "csrfToken": token,
+                "originalDoneUrl": "https://finance.yahoo.com/", "namespace": "yahoo"}
+        posted = csrf_session.post("https://consent.yahoo.com/v2/collectConsent",
+                                   params={"sessionId": sid}, data=data,
+                                   headers={**html_headers, "Referer": consent.url},
+                                   timeout=(3.05, 10), allow_redirects=True)
+        copied = csrf_session.get("https://guce.yahoo.com/copyConsent", params=data,
+                                  headers=html_headers, timeout=(3.05, 10),
+                                  allow_redirects=True)
+        crumb = csrf_session.get("https://query2.finance.yahoo.com/v1/test/getcrumb",
+                                 headers=basic_headers, timeout=(3.05, 8),
+                                 allow_redirects=True)
+        valid = crumb.status_code == 200 and bool(crumb.text.strip()) and "<html" not in crumb.text.lower()
+        summary_status = None
+        has_target = False
+        if valid:
+            summary = csrf_session.get(
+                "https://query2.finance.yahoo.com/v10/finance/quoteSummary/ASTS",
+                params={"modules": "financialData", "crumb": crumb.text.strip()},
+                headers=basic_headers, timeout=(3.05, 10),
+            )
+            summary_status = summary.status_code
+            if summary.status_code == 200:
+                result = ((summary.json().get("quoteSummary") or {}).get("result") or [])
+                has_target = bool(result and (result[0].get("financialData") or {}).get("targetMeanPrice"))
+        return (f"consent={consent.status_code} post={posted.status_code} copy={copied.status_code} "
+                f"crumb={crumb.status_code} crumb_valid={valid} "
+                f"summary={summary_status} has_target={has_target}")
+    probe("yahoo_csrf", yahoo_csrf)
+
+
+if __name__ == "__main__":
+    main()
