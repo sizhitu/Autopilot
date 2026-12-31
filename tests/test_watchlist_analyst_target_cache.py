@@ -12,7 +12,7 @@ class CachedAnalystTargetRefreshTests(unittest.TestCase):
             refreshed = watchlist._refresh_cached_analyst_target(row, "600519")
         self.assertEqual(refreshed["analyst_target"], 125.0)
         self.assertEqual(refreshed["analyst_upside_pct"], 25.0)
-        self.assertEqual(refreshed["analyst_target_version"], 2)
+        self.assertEqual(refreshed["analyst_target_version"], 3)
         put.assert_called_once()
 
     def test_force_refresh_bypasses_row_level_target_ttl(self):
@@ -37,6 +37,22 @@ class CachedAnalystTargetRefreshTests(unittest.TestCase):
         self.assertIsNone(refreshed["analyst_target"])
         self.assertIsNone(refreshed["analyst_upside_pct"])
         self.assertEqual(refreshed["analyst_target_version"], 2)
+
+    def test_convertible_bond_uses_its_own_reference_model(self):
+        with patch.object(watchlist.fetcher, "fetch_convertible_bond_reference", return_value=118.02) as cb, \
+             patch.object(watchlist.fetcher, "fetch_analyst_mean_target") as stock:
+            target = watchlist._fetch_reference_target("113056")
+        self.assertEqual(target, 118.02)
+        cb.assert_called_once_with("113056")
+        stock.assert_not_called()
+
+    def test_equity_still_uses_analyst_target(self):
+        with patch.object(watchlist.fetcher, "fetch_analyst_mean_target", return_value=125) as stock, \
+             patch.object(watchlist.fetcher, "fetch_convertible_bond_reference") as cb:
+            target = watchlist._fetch_reference_target("600519")
+        self.assertEqual(target, 125)
+        stock.assert_called_once_with("600519")
+        cb.assert_not_called()
 
 
 if __name__ == "__main__":
