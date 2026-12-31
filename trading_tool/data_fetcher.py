@@ -2414,14 +2414,16 @@ class DataFetcher:
                     self.session, "yahoo_target_cookie",
                     "https://fc.yahoo.com",
                     headers=headers,
-                    timeout=3,
+                    timeout=(3.05, 8),
                     allow_redirects=True,
                 )
+                # fc.yahoo.com 即使返回 404，也不单凭状态码判定 Cookie 初始化失败；
+                # 后续由 Crumb 响应验证整条认证链路。
                 crumb_response = _timed_data_request(
                     self.session, "yahoo_target_crumb",
                     "https://query1.finance.yahoo.com/v1/test/getcrumb",
                     headers=headers,
-                    timeout=3,
+                    timeout=(3.05, 10),
                 )
                 if crumb_response.status_code != 200:
                     if crumb_response.status_code in (401, 403, 429):
@@ -2436,10 +2438,10 @@ class DataFetcher:
 
             r = _timed_data_request(
                 self.session, "yahoo_target_request",
-                "https://query2.finance.yahoo.com/v10/finance/quoteSummary/" + ysym,
+                "https://query1.finance.yahoo.com/v10/finance/quoteSummary/" + ysym,
                 params={"modules": "financialData", "crumb": crumb},
                 headers=headers,
-                timeout=4,
+                timeout=(3.05, 10),
             )
             if r.status_code in (401, 403, 429):
                 _trigger_yahoo_cooldown()
@@ -2558,7 +2560,7 @@ class DataFetcher:
                     "Origin": "https://www.nasdaq.com",
                     "Referer": f"https://www.nasdaq.com/market-activity/stocks/{sym.lower()}/analyst-target-price",
                 },
-                timeout=3,
+                timeout=(3.05, 10),
             )
             if r.status_code in (403, 429, 500, 502, 503, 504):
                 _NASDAQ_COOLDOWN_UNTIL = time.time() + _NASDAQ_COOLDOWN_SEC
@@ -2574,7 +2576,9 @@ class DataFetcher:
             v = float(pt)
             return v if np.isfinite(v) and v > 0 else None
         except requests.exceptions.Timeout:
-            _NASDAQ_COOLDOWN_UNTIL = time.time() + _NASDAQ_COOLDOWN_SEC
+            # 单次慢响应不应让所有美股代码整整 10 分钟失去 Nasdaq；
+            # 短暂冷却可避免请求风暴，同时允许稍后自动恢复。
+            _NASDAQ_COOLDOWN_UNTIL = time.time() + 90
             return None
         except Exception:
             return None
