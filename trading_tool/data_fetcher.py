@@ -2614,7 +2614,7 @@ class DataFetcher:
                     "Origin": "https://www.nasdaq.com",
                     "Referer": f"https://www.nasdaq.com/market-activity/stocks/{sym.lower()}/analyst-target-price",
                 },
-                timeout=(3.05, 10),
+                timeout=(3.05, 5),
             )
             if r.status_code in (403, 429, 500, 502, 503, 504):
                 _NASDAQ_COOLDOWN_UNTIL = time.time() + _NASDAQ_COOLDOWN_SEC
@@ -2632,7 +2632,9 @@ class DataFetcher:
         except requests.exceptions.Timeout:
             # 单次慢响应不应让所有美股代码整整 10 分钟失去 Nasdaq；
             # 短暂冷却可避免请求风暴，同时允许稍后自动恢复。
-            _NASDAQ_COOLDOWN_UNTIL = time.time() + 90
+            # A full read timeout indicates the endpoint is not reachable from
+            # this egress path; use Yahoo fallback and avoid repeating a slow probe.
+            _NASDAQ_COOLDOWN_UNTIL = time.time() + _NASDAQ_COOLDOWN_SEC
             return None
         except Exception:
             return None
