@@ -15,10 +15,26 @@ import time
 import random
 import os
 import contextvars
+from html.parser import HTMLParser
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import pandas as pd
 import numpy as np
+
+
+class _YahooConsentInputParser(HTMLParser):
+    """Extract Yahoo consent form hidden fields without an extra dependency."""
+    def __init__(self):
+        super().__init__()
+        self.fields = {}
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() != "input":
+            return
+        values = dict(attrs)
+        name = values.get("name")
+        if name in ("csrfToken", "sessionId"):
+            self.fields[name] = values.get("value", "")
 
 
 # ================================================================
@@ -2397,63 +2413,101 @@ class DataFetcher:
             return None
 
     def _fetch_yahoo_target_mean(self, ysym: str):
-        """Yahoo 当前分析师目标均价；使用与 Cookie 匹配的 Crumb，失败快速熔断。"""
+        """Yahoo analyst target mean; fall back from basic auth to Yahoo's CSRF consent flow."""
         if _yahoo_in_cooldown():
             return None
-        headers = {
-            "User-Agent": self.session.headers.get("User-Agent", "Mozilla/5.0"),
-            "Accept": "application/json",
-        }
+        ua = self.session.headers.get("User-Agent", "Mozilla/5.0")
+        headers = {"User-Agent": ua, "Accept": "application/json, text/plain, */*"}
+        crumb = getattr(self, "_yahoo_crumb", None)
+        strategy = getattr(self, "_yahoo_auth_strategy", "basic")
+        crumb_ts = getattr(self, "_yahoo_crumb_ts", 0)
         try:
-            # Yahoo quoteSummary 已要求 cookie + crumb。每个 DataFetcher session
-            # 缓存一份 crumb，避免每只股票都重复握手。
-            crumb = getattr(self, "_yahoo_crumb", None)
-            crumb_ts = getattr(self, "_yahoo_crumb_ts", 0)
             if not crumb or time.time() - crumb_ts >= 30 * 60:
-                _timed_data_request(
-                    self.session, "yahoo_target_cookie",
-                    "https://fc.yahoo.com",
-                    headers=headers,
-                    timeout=(3.05, 8),
-                    allow_redirects=True,
-                )
-                # fc.yahoo.com 即使返回 404，也不单凭状态码判定 Cookie 初始化失败；
-                # 后续由 Crumb 响应验证整条认证链路。
-                crumb_response = _timed_data_request(
-                    self.session, "yahoo_target_crumb",
-                    "https://query1.finance.yahoo.com/v1/test/getcrumb",
-                    headers=headers,
-                    timeout=(3.05, 10),
-                )
-                if crumb_response.status_code != 200:
-                    if crumb_response.status_code in (401, 403, 429):
+                crumb = None
+                # Basic strategy: fc.yahoo.com often returns 404 but sets the A3 cookie.
+                try:
+                    _timed_data_request(self.session, "yahoo_target_cookie", "https://fc.yahoo.com",
+                        headers=headers, timeout=(3.05, 8), allow_redirects=True)
+                    basic = _timed_data_request(self.session, "yahoo_target_crumb",
+                        "https://query1.finance.yahoo.com/v1/test/getcrumb",
+                        headers=headers, timeout=(3.05, 8), allow_redirects=True)
+                    if basic.status_code == 200:
+                        candidate = (basic.text or "").strip()
+                        if candidate and "<html" not in candidate.lower() and len(candidate) <= 256:
+                            crumb, strategy = candidate, "basic"
+                except requests.RequestException:
+                    pass
+
+                # CSRF strategy: complete Yahoo's consent form, then use query2's crumb.
+                if not crumb:
+                    consent_headers = {"User-Agent": ua,
+                        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+                    consent = _timed_data_request(self.session, "yahoo_target_consent",
+                        "https://guce.yahoo.com/consent", headers=consent_headers,
+                        timeout=(3.05, 10), allow_redirects=True)
+                    if consent.status_code != 200:
+                        if consent.status_code in (401, 403, 429):
+                            _trigger_yahoo_cooldown()
+                        return None
+                    parser = _YahooConsentInputParser()
+                    parser.feed(consent.text or "")
+                    csrf_token = parser.fields.get("csrfToken")
+                    session_id = parser.fields.get("sessionId")
+                    if not csrf_token or not session_id:
                         _trigger_yahoo_cooldown()
-                    return None
-                crumb = (crumb_response.text or "").strip()
-                if not crumb or "<html" in crumb.lower() or len(crumb) > 256:
-                    _trigger_yahoo_cooldown()
-                    return None
+                        return None
+                    consent_data = {"agree": ["agree", "agree"], "consentUUID": "default",
+                        "sessionId": session_id, "csrfToken": csrf_token,
+                        "originalDoneUrl": "https://finance.yahoo.com/", "namespace": "yahoo"}
+                    post_started = time.perf_counter()
+                    try:
+                        posted = self.session.post("https://consent.yahoo.com/v2/collectConsent",
+                            params={"sessionId": session_id}, data=consent_data,
+                            headers={**consent_headers, "Referer": consent.url},
+                            timeout=(3.05, 10), allow_redirects=True)
+                        _log_data_stage("yahoo_target_consent_post", post_started,
+                            outcome="ok" if posted.status_code < 400 else f"http_{posted.status_code}")
+                        if posted.status_code >= 400:
+                            _trigger_yahoo_cooldown()
+                            return None
+                    except Exception as exc:
+                        _log_data_stage("yahoo_target_consent_post", post_started,
+                            outcome=f"error_{type(exc).__name__}")
+                        return None
+                    _timed_data_request(self.session, "yahoo_target_consent_copy",
+                        "https://guce.yahoo.com/copyConsent", params=consent_data,
+                        headers=consent_headers, timeout=(3.05, 10), allow_redirects=True)
+                    csrf = _timed_data_request(self.session, "yahoo_target_crumb_csrf",
+                        "https://query2.finance.yahoo.com/v1/test/getcrumb",
+                        headers=headers, timeout=(3.05, 8), allow_redirects=True)
+                    if csrf.status_code != 200:
+                        if csrf.status_code in (401, 403, 429):
+                            _trigger_yahoo_cooldown()
+                        return None
+                    candidate = (csrf.text or "").strip()
+                    if not candidate or "<html" in candidate.lower() or len(candidate) > 256:
+                        _trigger_yahoo_cooldown()
+                        return None
+                    crumb, strategy = candidate, "csrf"
                 self._yahoo_crumb = crumb
                 self._yahoo_crumb_ts = time.time()
+                self._yahoo_auth_strategy = strategy
 
-            r = _timed_data_request(
-                self.session, "yahoo_target_request",
-                "https://query1.finance.yahoo.com/v10/finance/quoteSummary/" + ysym,
-                params={"modules": "financialData", "crumb": crumb},
-                headers=headers,
-                timeout=(3.05, 10),
-            )
-            if r.status_code in (401, 403, 429):
+            domain = "query2.finance.yahoo.com" if strategy == "csrf" else "query1.finance.yahoo.com"
+            response = _timed_data_request(self.session, "yahoo_target_request",
+                f"https://{domain}/v10/finance/quoteSummary/{ysym}",
+                params={"modules": "financialData", "crumb": crumb}, headers=headers,
+                timeout=(3.05, 10), allow_redirects=True)
+            if response.status_code in (401, 403, 406, 429):
                 _trigger_yahoo_cooldown()
                 return None
-            if r.status_code != 200:
+            if response.status_code != 200:
                 return None
-            payload = r.json() or {}
+            payload = response.json() or {}
             result = (payload.get("quoteSummary") or {}).get("result")
             if not result:
                 return None
             fd = (result[0] or {}).get("financialData") or {}
-            # 只接受明确的 targetMeanPrice，不混用中位数/最高目标价。
             return self._parse_yahoo_price_field(fd.get("targetMeanPrice"))
         except Exception:
             return None
