@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-import watchlist
+from trading_tool import watchlist
 
 
 class CachedAnalystTargetRefreshTests(unittest.TestCase):
