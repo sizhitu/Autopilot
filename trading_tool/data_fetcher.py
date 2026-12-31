@@ -2894,8 +2894,7 @@ class DataFetcher:
             conversion_price = float(row.get("TRANSFER_PRICE") or 0)
             if conversion_value <= 0 or conversion_price <= 0:
                 return None
-            # 中性估值暂取 1.6% 转股溢价；合理区间按 0%–3.3% 展示口径定义。
-            # 这是透明的估值假设，不是行情源直接给出的目标价。
+            # 中性估值暂取 1.6% 转股溢价，属于透明的策略假设而非行情源目标价；后续可用历史溢价分位校准。
             target = round(conversion_value * 1.016, 2)
             _ANALYST_CACHE[cache_key] = (now, target)
             return target
