@@ -2403,13 +2403,15 @@ class DataFetcher:
             crumb = getattr(self, "_yahoo_crumb", None)
             crumb_ts = getattr(self, "_yahoo_crumb_ts", 0)
             if not crumb or time.time() - crumb_ts >= 30 * 60:
-                self.session.get(
+                _timed_data_request(
+                    self.session, "yahoo_target_cookie",
                     "https://fc.yahoo.com",
                     headers=headers,
                     timeout=3,
                     allow_redirects=True,
                 )
-                crumb_response = self.session.get(
+                crumb_response = _timed_data_request(
+                    self.session, "yahoo_target_crumb",
                     "https://query1.finance.yahoo.com/v1/test/getcrumb",
                     headers=headers,
                     timeout=3,
@@ -2425,7 +2427,8 @@ class DataFetcher:
                 self._yahoo_crumb = crumb
                 self._yahoo_crumb_ts = time.time()
 
-            r = self.session.get(
+            r = _timed_data_request(
+                self.session, "yahoo_target_request",
                 "https://query2.finance.yahoo.com/v10/finance/quoteSummary/" + ysym,
                 params={"modules": "financialData", "crumb": crumb},
                 headers=headers,
@@ -2539,7 +2542,8 @@ class DataFetcher:
             sym = symbol.strip().upper().replace('.', '-')
             if not sym or sym.startswith('^'):
                 return None
-            r = self.session.get(
+            r = _timed_data_request(
+                self.session, "nasdaq_target_request",
                 f"https://api.nasdaq.com/api/analyst/{sym}/targetprice",
                 headers={
                     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
