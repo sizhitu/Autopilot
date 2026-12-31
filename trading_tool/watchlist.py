@@ -1980,7 +1980,7 @@ _ANALYST_TARGET_REFRESH_TTL = 6 * 3600
 _ANALYST_TARGET_RETRY_TTL = 20 * 60
 
 
-def _refresh_cached_analyst_target(row: dict, code: str) -> dict:
+def _refresh_cached_analyst_target(row: dict, code: str, force: bool = False) -> dict:
     """只刷新旧状态行的参考价，避免旧持久化缓存继续展示历史错误口径。"""
     if not isinstance(row, dict):
         return row
@@ -1991,7 +1991,7 @@ def _refresh_cached_analyst_target(row: dict, code: str) -> dict:
     except (TypeError, ValueError):
         version, checked_at = 0, 0
     ttl = _ANALYST_TARGET_REFRESH_TTL if row.get("analyst_target") is not None else _ANALYST_TARGET_RETRY_TTL
-    if version >= _ANALYST_TARGET_CACHE_VERSION and now - checked_at < ttl:
+    if not force and version >= _ANALYST_TARGET_CACHE_VERSION and now - checked_at < ttl:
         return row
 
     try:
@@ -2020,7 +2020,8 @@ def _refresh_cached_analyst_target(row: dict, code: str) -> dict:
     return row
 
 
-def _status_dict_cached(code: str, name: str, days: int = 1250, force_live: bool = False) -> dict:
+def _status_dict_cached(code: str, name: str, days: int = 1250, force_live: bool = False,
+                        force_analyst_target: bool = False) -> dict:
     k = str(code).strip().upper()
     hit = _STATUS_CACHE.get(k)
     if not force_live and not (hit and isinstance(hit.get("data"), dict)):
@@ -2038,7 +2039,7 @@ def _status_dict_cached(code: str, name: str, days: int = 1250, force_live: bool
         # 已是收盘后的最新交易日才直接返回。盘中同日快照在 force 时必须重拉。
         if _bar_date_str(cached_row) and _row_is_official_close(cached_row, k):
             cached_row["data_source"] = "status_cache_fresh"
-            cached_row = _refresh_cached_analyst_target(cached_row, k)
+            cached_row = _refresh_cached_analyst_target(cached_row, k, force=force_analyst_target)
             try:
                 import cache as _cache
                 if cached_row.get("bar_date") and not cached_row.get("error"):
@@ -2748,7 +2749,8 @@ def _row_usable(s: dict) -> bool:
 
 
 def _compute_watchlist(items: list = None, user_id: int = None, key=None,
-                       bust_status_cache: bool = False) -> dict:
+                       bust_status_cache: bool = False,
+                       bust_analyst_target_cache: bool = False) -> dict:
     """并行计算看板；刷新时以旧行为底图逐只替换，并控制内存。"""
     _refresh_started = time.perf_counter()
     _worker_timings = []
@@ -2758,6 +2760,14 @@ def _compute_watchlist(items: list = None, user_id: int = None, key=None,
         items = resolve_watchlist_items(user_id)
     total = len(items)
     name_of = {str(c): (n or c) for c, n in items}
+
+    if bust_analyst_target_cache:
+        try:
+            from data_fetcher import invalidate_analyst_target_cache
+            for c, _ in items:
+                invalidate_analyst_target_cache(c)
+        except Exception:
+            logger.exception("[watchlist] 分析师目标价缓存清理失败")
 
     def _sort_key(x):
         return (0 if (x.get('market') or '美股') == '美股' else 1, str(x.get('code') or ''))
@@ -2880,7 +2890,8 @@ def _compute_watchlist(items: list = None, user_id: int = None, key=None,
                     and _row_is_official_close(prev, cu)
                 ):
                     _STATUS_CACHE[cu] = {"ts": time.time(), "data": dict(prev)}
-                return _status_dict_cached(code, name, 300, force_live=fl)
+                return _status_dict_cached(code, name, 300, force_live=fl,
+                                           force_analyst_target=bust_analyst_target_cache)
             finally:
                 _elapsed_ms = (time.perf_counter() - _worker_started) * 1000
                 _queue_wait_ms = max(0.0, (_worker_started - _workers_submitted_at) * 1000)
@@ -3018,12 +3029,14 @@ def _compute_watchlist(items: list = None, user_id: int = None, key=None,
     return final
 
 
-def _background_refresh(key, items, user_id, bust_status_cache: bool = False):
+def _background_refresh(key, items, user_id, bust_status_cache: bool = False,
+                        bust_analyst_target_cache: bool = False):
     """后台刷新某个看板缓存；任务级异常必须显式暴露，不能伪装成全部成功。"""
     refresh_exception = None
     try:
         _compute_watchlist(items=items, user_id=user_id, key=key,
-                           bust_status_cache=bust_status_cache)
+                           bust_status_cache=bust_status_cache,
+                           bust_analyst_target_cache=bust_analyst_target_cache)
     except Exception as exc:
         refresh_exception = exc
         logger.exception(
@@ -3146,6 +3159,8 @@ def get_watchlist_status(user_id=None, force: bool = False, is_admin: bool = Fal
     force_streak = _note_force_streak(key, bool(force))
     # 连续手动刷新 ≥2 次：对仍非最新日期的代码强制清缓存
     hard = bool(hard) or (bool(force) and force_streak >= 2)
+    # 连续第二次手动刷新（或显式 hard）同时穿透分析师目标价的独立缓存。
+    bust_analyst_target_cache = bool(hard)
     hard_purged = []
     # 同一看板已有后台刷新时，复用该任务；不能再次逐只清 K 线/远端持久化缓存。
     # 否则重复点击会在计算过程中删除正在更新的状态，并额外串行等待 Supabase。
@@ -3300,7 +3315,8 @@ def get_watchlist_status(user_id=None, force: bool = False, is_admin: bool = Fal
                         if ent:
                             ent.pop('retry_after', None)
                             ent.pop('refresh_deferred', None)
-                        _background_refresh(key, items, user_id, bool(force or hard))
+                        _background_refresh(key, items, user_id, bool(force or hard),
+                                           bust_analyst_target_cache=bust_analyst_target_cache)
                     finally:
                         try:
                             _BG_SEM.release()
@@ -3389,7 +3405,8 @@ def get_watchlist_status(user_id=None, force: bool = False, is_admin: bool = Fal
                     if ent:
                         ent.pop('retry_after', None)
                         ent.pop('refresh_deferred', None)
-                    _background_refresh(key, items, user_id, force)
+                    _background_refresh(key, items, user_id, force,
+                                       bust_analyst_target_cache=bust_analyst_target_cache)
                 finally:
                     try:
                         _BG_SEM.release()
