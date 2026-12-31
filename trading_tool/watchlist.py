@@ -1554,7 +1554,7 @@ def get_stock_status(code: str, name: str, days: int = 1250) -> StockStatus:
 
         # 参考价（个股：去极值分析师均价；基金/ETF：NAV）+ 相对现价涨幅空间
         try:
-            tgt = fetcher.fetch_analyst_mean_target(code)
+            tgt = _fetch_reference_target(code)
             if tgt and last_close and last_close > 0:
                 status.analyst_target = round(float(tgt), 2)
                 status.analyst_upside_pct = round((float(tgt) / float(last_close) - 1.0) * 100.0, 2)
@@ -1975,9 +1975,19 @@ def _row_is_date_fresh(row: dict, code: str = "") -> bool:
     return True
 
 
-_ANALYST_TARGET_CACHE_VERSION = 2
+_ANALYST_TARGET_CACHE_VERSION = 3
 _ANALYST_TARGET_REFRESH_TTL = 6 * 3600
 _ANALYST_TARGET_RETRY_TTL = 20 * 60
+
+
+def _fetch_reference_target(code: str):
+    """股票/ETF沿用原口径；可转债使用独立的转股价值估值。"""
+    raw = str(code or "").strip()
+    if raw.isdigit() and len(raw) == 6 and raw.startswith(
+        ("110", "111", "113", "118", "123", "125", "126", "127", "128")
+    ):
+        return fetcher.fetch_convertible_bond_reference(raw)
+    return fetcher.fetch_analyst_mean_target(raw)
 
 
 def _refresh_cached_analyst_target(row: dict, code: str, force: bool = False) -> dict:
@@ -1995,7 +2005,7 @@ def _refresh_cached_analyst_target(row: dict, code: str, force: bool = False) ->
         return row
 
     try:
-        target = fetcher.fetch_analyst_mean_target(code)
+        target = _fetch_reference_target(code)
         price_text = str(row.get("price") or "").replace(",", "").replace("$", "").strip()
         try:
             last_close = float(price_text)
