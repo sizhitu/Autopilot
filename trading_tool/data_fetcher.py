@@ -28,7 +28,9 @@ import numpy as np
 #  这是“系统性”处理，不需要为每只股票单独写逻辑。
 # ================================================================
 _YAHOO_COOLDOWN_UNTIL = 0.0
-_YAHOO_COOLDOWN_SEC = 120  # 冷却时长（秒），每次命中 429 均顺延
+_YAHOO_COOLDOWN_SEC = 900  # 认证失败/限流后冷却15分钟，避免逐标的重复撞接口
+_NASDAQ_COOLDOWN_UNTIL = 0.0
+_NASDAQ_COOLDOWN_SEC = 600  # Nasdaq 连续超时后冷却10分钟
 
 # 分析师目标价缓存：symbol -> (unix_ts, mean_target|None)
 _ANALYST_CACHE = {}
@@ -853,8 +855,8 @@ class DataFetcher:
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
                           '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
             'Accept': 'application/json, text/plain, */*',
-            # 携带 consent cookie，规避 Yahoo 因未同意隐私政策而返回的 429
-            'Cookie': 'A1=d=v=2&l9=449117&l1d=731550;',
+            # Yahoo cookie 由 session 在运行时协商；不要硬编码静态 Cookie，
+            # 否则会覆盖 requests.Session 的动态 cookie jar，导致 crumb 不匹配。
         })
 
     def _is_cn_stock(self, symbol: str) -> bool:
@@ -2388,55 +2390,61 @@ class DataFetcher:
             return None
 
     def _fetch_yahoo_target_mean(self, ysym: str):
-        """Yahoo 目标均价：多域名 + 多 module 兜底。"""
+        """Yahoo 当前分析师目标均价；使用与 Cookie 匹配的 Crumb，失败快速熔断。"""
         if _yahoo_in_cooldown():
             return None
-        domains = [
-            "query2.finance.yahoo.com",
-            "query1.finance.yahoo.com",
-        ]
-        module_sets = [
-            "financialData",
-            "financialData,defaultKeyStatistics",
-            "upgradeDowngradeHistory,financialData",
-        ]
         headers = {
-            "User-Agent": _rotate_ua() if "_rotate_ua" in dir() else self.session.headers.get("User-Agent", "Mozilla/5.0"),
+            "User-Agent": self.session.headers.get("User-Agent", "Mozilla/5.0"),
             "Accept": "application/json",
         }
         try:
-            headers["User-Agent"] = _rotate_ua()
-        except Exception:
-            pass
-
-        for domain in domains:
-            for modules in module_sets:
-                try:
-                    r = self.session.get(
-                        f"https://{domain}/v10/finance/quoteSummary/{ysym}",
-                        params={"modules": modules, "corsDomain": "finance.yahoo.com"},
-                        headers=headers,
-                        timeout=12,
-                    )
-                    if r.status_code == 429:
+            # Yahoo quoteSummary 已要求 cookie + crumb。每个 DataFetcher session
+            # 缓存一份 crumb，避免每只股票都重复握手。
+            crumb = getattr(self, "_yahoo_crumb", None)
+            crumb_ts = getattr(self, "_yahoo_crumb_ts", 0)
+            if not crumb or time.time() - crumb_ts >= 30 * 60:
+                self.session.get(
+                    "https://fc.yahoo.com",
+                    headers=headers,
+                    timeout=3,
+                    allow_redirects=True,
+                )
+                crumb_response = self.session.get(
+                    "https://query1.finance.yahoo.com/v1/test/getcrumb",
+                    headers=headers,
+                    timeout=3,
+                )
+                if crumb_response.status_code != 200:
+                    if crumb_response.status_code in (401, 403, 429):
                         _trigger_yahoo_cooldown()
-                        return None
-                    if r.status_code != 200:
-                        continue
-                    payload = r.json()
-                    result = (payload.get("quoteSummary") or {}).get("result")
-                    if not result:
-                        # 有的错误写在 quoteSummary.error
-                        continue
-                    row = result[0] or {}
-                    fd = row.get("financialData") or {}
-                    # 看板定义的是分析师均值；不把中位数/最高目标价混作均值。
-                    v = self._parse_yahoo_price_field(fd.get("targetMeanPrice"))
-                    if v is not None:
-                        return v
-                except Exception:
-                    continue
-        return None
+                    return None
+                crumb = (crumb_response.text or "").strip()
+                if not crumb or "<html" in crumb.lower() or len(crumb) > 256:
+                    _trigger_yahoo_cooldown()
+                    return None
+                self._yahoo_crumb = crumb
+                self._yahoo_crumb_ts = time.time()
+
+            r = self.session.get(
+                "https://query2.finance.yahoo.com/v10/finance/quoteSummary/" + ysym,
+                params={"modules": "financialData", "crumb": crumb},
+                headers=headers,
+                timeout=4,
+            )
+            if r.status_code in (401, 403, 429):
+                _trigger_yahoo_cooldown()
+                return None
+            if r.status_code != 200:
+                return None
+            payload = r.json() or {}
+            result = (payload.get("quoteSummary") or {}).get("result")
+            if not result:
+                return None
+            fd = (result[0] or {}).get("financialData") or {}
+            # 只接受明确的 targetMeanPrice，不混用中位数/最高目标价。
+            return self._parse_yahoo_price_field(fd.get("targetMeanPrice"))
+        except Exception:
+            return None
 
     def _fetch_em_target_mean(self, symbol: str):
         """按近90天研报计算A股机构去重目标价均值；字段/机构/日期不完整时不猜值。"""
@@ -2523,7 +2531,10 @@ class DataFetcher:
             return None
 
     def _fetch_nasdaq_target_mean(self, symbol: str):
-        """Nasdaq 分析师一致目标价（美股较稳）。"""
+        """Nasdaq 当前分析师一致目标价；上游不可达时快速熔断。"""
+        global _NASDAQ_COOLDOWN_UNTIL
+        if time.time() < _NASDAQ_COOLDOWN_UNTIL:
+            return None
         try:
             sym = symbol.strip().upper().replace('.', '-')
             if not sym or sym.startswith('^'):
@@ -2536,19 +2547,24 @@ class DataFetcher:
                     "Origin": "https://www.nasdaq.com",
                     "Referer": f"https://www.nasdaq.com/market-activity/stocks/{sym.lower()}/analyst-target-price",
                 },
-                timeout=12,
+                timeout=3,
             )
+            if r.status_code in (403, 429, 500, 502, 503, 504):
+                _NASDAQ_COOLDOWN_UNTIL = time.time() + _NASDAQ_COOLDOWN_SEC
+                return None
             if r.status_code != 200:
                 return None
             data = (r.json() or {}).get("data") or {}
             overview = data.get("consensusOverview") or {}
-            # 只接受当前 consensusOverview.priceTarget。
-            # historicalConsensus 是历史序列，不能在当前共识缺失时冒充最新目标价。
+            # 只接受当前 consensusOverview.priceTarget；不回退历史序列。
             pt = overview.get("priceTarget")
             if pt is None:
                 return None
             v = float(pt)
-            return v if v > 0 else None
+            return v if np.isfinite(v) and v > 0 else None
+        except requests.exceptions.Timeout:
+            _NASDAQ_COOLDOWN_UNTIL = time.time() + _NASDAQ_COOLDOWN_SEC
+            return None
         except Exception:
             return None
 
