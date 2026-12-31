@@ -5,8 +5,11 @@ This runs in GitHub Actions to distinguish provider-wide failures from Render
 network/egress-specific failures. It never prints cookie or crumb values.
 """
 import re
+import sys
 import time
+from pathlib import Path
 import requests
+import httpx
 from html.parser import HTMLParser
 
 
@@ -69,6 +72,20 @@ def main():
                                  ("consensusoverview", "pricetarget", "analyst-target-price"))
         return f"status={response.status_code} bytes={len(body)} target_markers={has_target_markers}"
     probe("nasdaq_analyst_page", nasdaq_page)
+
+    def nasdaq_http2():
+        with httpx.Client(http2=True, follow_redirects=True, timeout=httpx.Timeout(12.0, connect=3.05)) as client:
+            response = client.get(
+                "https://api.nasdaq.com/api/analyst/ASTS/targetprice",
+                headers={"User-Agent": UA, "Accept": "application/json, text/plain, */*",
+                         "Origin": "https://www.nasdaq.com",
+                         "Referer": "https://www.nasdaq.com/market-activity/stocks/asts/analyst-target-price"},
+            )
+        target = None
+        if response.status_code == 200:
+            target = (((response.json().get("data") or {}).get("consensusOverview") or {}).get("priceTarget"))
+        return f"status={response.status_code} http_version={response.http_version} has_target={target is not None}"
+    probe("nasdaq_http2", nasdaq_http2)
 
     # Yahoo Basic cookie + query1 crumb + quoteSummary
     basic_session = requests.Session()
@@ -170,6 +187,20 @@ def main():
                     rows.append(f"{symbol}:target={target if target is not None else 'missing'}")
         return f"status={response.status_code} computing={payload.get('computing')} stock_count={len(stocks)} " + " ".join(rows)
     probe("render_live_watchlist_refresh", render_watchlist)
+
+    # Run the production DataFetcher path against the five user-priority tickers
+    # from the GitHub runner. This complements the real Render watchlist check.
+    def production_fetcher_five():
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "trading_tool"))
+        from data_fetcher import DataFetcher, invalidate_analyst_target_cache
+        fetcher = DataFetcher()
+        rows = []
+        for symbol in ("ASTS", "PLTR", "OUST", "FLY", "HIMS"):
+            invalidate_analyst_target_cache(symbol)
+            value = fetcher.fetch_analyst_mean_target(symbol)
+            rows.append(f"{symbol}={value if value is not None else 'missing'}")
+        return " ".join(rows)
+    probe("production_fetcher_priority_five", production_fetcher_five)
 
 
 if __name__ == "__main__":
