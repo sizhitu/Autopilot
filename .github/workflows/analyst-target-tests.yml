@@ -9,11 +9,13 @@ on:
       - "trading_tool/watchlist.py"
       - "tests/test_analyst_target_quality.py"
       - "tests/test_watchlist_analyst_target_cache.py"
+      - "scripts/probe_analyst_sources.py"
       - ".github/workflows/analyst-target-tests.yml"
   pull_request:
     paths:
       - "trading_tool/data_fetcher.py"
       - "tests/test_analyst_target_quality.py"
+      - "scripts/probe_analyst_sources.py"
       - ".github/workflows/analyst-target-tests.yml"
   workflow_dispatch:
 
