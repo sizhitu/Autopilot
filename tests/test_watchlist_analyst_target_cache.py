@@ -36,7 +36,7 @@ class CachedAnalystTargetRefreshTests(unittest.TestCase):
             refreshed = watchlist._refresh_cached_analyst_target(row, "600519")
         self.assertIsNone(refreshed["analyst_target"])
         self.assertIsNone(refreshed["analyst_upside_pct"])
-        self.assertEqual(refreshed["analyst_target_version"], 2)
+        self.assertEqual(refreshed["analyst_target_version"], 3)
 
     def test_convertible_bond_uses_its_own_reference_model(self):
         with patch.object(watchlist.fetcher, "fetch_convertible_bond_reference", return_value=118.02) as cb, \
