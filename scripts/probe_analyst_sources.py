@@ -43,7 +43,7 @@ def main():
     def nasdaq():
         session = requests.Session()
         response = session.get(
-            "https://api.nasdaq.com/api/analyst/ASTS/targetprice",
+            "https://api.nasdaq.com/api/analyst/asts/targetprice",
             headers={
                 "User-Agent": UA,
                 "Accept": "application/json, text/plain, */*",
