@@ -3157,9 +3157,9 @@ def get_watchlist_status(user_id=None, force: bool = False, is_admin: bool = Fal
     now = time.time()
     cache = _CACHES.get(key)
     force_streak = _note_force_streak(key, bool(force))
-    # 连续手动刷新 ≥2 次：对仍非最新日期的代码强制清缓存
-    hard = bool(hard) or (bool(force) and force_streak >= 2)
-    # 连续第二次手动刷新（或显式 hard）同时穿透分析师目标价的独立缓存。
+    # 连续手动刷新 ≥3 次：对仍非最新日期的代码强制清缓存
+    hard = bool(hard) or (bool(force) and force_streak >= 3)
+    # 连续第三次手动刷新（或显式 hard）同时穿透分析师目标价的独立缓存。
     bust_analyst_target_cache = bool(hard)
     hard_purged = []
     # 同一看板已有后台刷新时，复用该任务；不能再次逐只清 K 线/远端持久化缓存。
