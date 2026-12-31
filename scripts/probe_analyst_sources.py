@@ -125,6 +125,26 @@ def main():
                 f"summary={summary_status} has_target={has_target}")
     probe("yahoo_csrf", yahoo_csrf)
 
+    # Trigger one real, unauthenticated default-watchlist refresh on Render.
+    # This exercises the deployed code and records source-stage logs there.
+    def render_watchlist():
+        response = requests.get(
+            "https://autopilot-598c.onrender.com/api/watchlist",
+            params={"refresh": "true", "hard": "true"},
+            headers={"User-Agent": UA, "Accept": "application/json"},
+            timeout=(5, 90),
+        )
+        payload = response.json() if response.status_code == 200 else {}
+        stocks = payload.get("stocks") or []
+        rows = []
+        for row in stocks:
+            if isinstance(row, dict):
+                symbol = row.get("code") or row.get("symbol")
+                if symbol in ("TSLA", "NVDA", "SPCX"):
+                    rows.append(f"{symbol}:target_present={row.get('analyst_target') is not None}")
+        return f"status={response.status_code} stock_count={len(stocks)} " + " ".join(rows)
+    probe("render_live_watchlist_refresh", render_watchlist)
+
 
 if __name__ == "__main__":
     main()
