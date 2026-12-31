@@ -35,6 +35,13 @@ _NASDAQ_COOLDOWN_SEC = 600  # Nasdaq 连续超时后冷却10分钟
 # 分析师目标价缓存：symbol -> (unix_ts, mean_target|None)
 _ANALYST_CACHE = {}
 _ANALYST_CACHE_TTL = 6 * 3600  # 6 小时
+
+
+def invalidate_analyst_target_cache(symbol: str) -> None:
+    """清除单只股票的分析师目标价进程缓存，供连续手动刷新穿透 TTL。"""
+    key = str(symbol or "").strip().upper()
+    if key:
+        _ANALYST_CACHE.pop(key, None)
 _FUND_NAV_CACHE = {}
 _FUND_NAV_CACHE_TTL = 2 * 3600  # 净值缓存 2 小时
 
