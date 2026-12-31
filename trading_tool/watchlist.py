@@ -96,6 +96,11 @@ WATCHLIST_USER_DEFAULT = {
     'TSLA': '特斯拉',
     'SPCX': 'SpaceX',
     'NVDA': '英伟达',
+    'ASTS': 'AST SpaceMobile',
+    'PLTR': 'Palantir',
+    'OUST': 'Ouster',
+    'FLY': 'Firefly Aerospace',
+    'HIMS': 'Hims & Hers',
     'WTI': '原油WTI',
 }
 
