@@ -869,16 +869,19 @@ class DataFetcher:
         return False
 
     def _normalize_cn_symbol(self, symbol: str) -> str:
-        """标准化A股代码为新浪格式"""
+        """标准化A股代码为新浪格式，显式识别沪深北市场。"""
         s = symbol.strip().lower()
-        # 先匹配已知指数数字代码（如 000001→sh000001, 399300→sz399300）
         if s in self.CN_INDEX_CODES:
             return self.CN_INDEX_CODES[s]
+        # 已带市场前缀时保留，避免北交所代码被改写成深市。
+        if len(s) == 8 and s[:2] in ("sh", "sz", "bj") and s[2:].isdigit():
+            return s
         if s.isdigit() and len(s) == 6:
-            if s.startswith(('60', '68', '11', '51', '50')):
-                return f'sh{s}'
-            else:
-                return f'sz{s}'
+            if s.startswith(("4", "8", "92")):
+                return f"bj{s}"
+            if s.startswith(("60", "68", "11", "51", "50", "52", "56", "58")):
+                return f"sh{s}"
+            return f"sz{s}"
         return s
 
     def _is_us_index(self, symbol: str) -> bool:
@@ -2436,122 +2439,86 @@ class DataFetcher:
         return None
 
     def _fetch_em_target_mean(self, symbol: str):
-        """东方财富一致预期目标价（A股），多报表名兜底。"""
+        """按近90天研报计算A股机构去重目标价均值；字段/机构/日期不完整时不猜值。"""
         try:
-            s = symbol.strip()
-            code = s
-            if not s.isdigit():
-                ns = self._normalize_cn_symbol(s)
-                code = ns[2:] if len(ns) > 2 and ns[:2] in ("sh", "sz", "bj") else ns
-            if not (str(code).isdigit() and len(str(code)) == 6):
+            raw = (symbol or "").strip()
+            if not raw:
                 return None
-            code = str(code)
-            url = "https://datacenter-web.eastmoney.com/api/data/v1/get"
-            report_names = [
-                "RPT_WEB_RESPREDICT",
-                "RPT_RES_ORGTARGETPRICE",
-                "RPT_ORG_TARGETPRICE",
-            ]
-            col_candidates = [
-                "ALL",
-                "SECURITY_CODE,DEC_AIMPRICEMAX,DEC_AIMPRICEMIN,RATING_ORG_NUM",
-                "SECURITY_CODE,TARGET_PRICE_AVG,RATING_ORG_NUM",
-            ]
-            headers = {
-                "Referer": "https://data.eastmoney.com/",
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            }
-            for report in report_names:
-                for columns in col_candidates:
-                    try:
-                        r = self.session.get(
-                            url,
-                            params={
-                                "reportName": report,
-                                "columns": columns,
-                                "filter": f'(SECURITY_CODE="{code}")',
-                                "pageNumber": "1",
-                                "pageSize": "5",
-                                "source": "WEB",
-                                "client": "WEB",
-                            },
-                            headers=headers,
-                            timeout=12,
-                        )
-                        if r.status_code != 200:
-                            continue
-                        js = r.json()
-                        data = (js.get("result") or {}).get("data") or []
-                        if not data:
-                            continue
-                        row = data[0]
-                        # 东财一致预期：仅有高低价时取中值（仅 2 点无法再去极值）
-                        mx, mn = row.get("DEC_AIMPRICEMAX"), row.get("DEC_AIMPRICEMIN")
-                        try:
-                            if mx is not None and mn is not None:
-                                v = (float(mx) + float(mn)) / 2.0
-                                if v > 0:
-                                    return v
-                        except Exception:
-                            pass
-                        for k in (
-                            "TARGET_PRICE_AVG",
-                            "AVG_TARGET_PRICE",
-                            "TARGET_PRICE",
-                            "PRICE_AVG",
-                            "AVGPRICE",
-                            "DEC_AIMPRICEMAX",
-                            "DEC_AIMPRICEMIN",
-                        ):
-                            if row.get(k) is None:
-                                continue
-                            try:
-                                v = float(row[k])
-                                if v > 0:
-                                    return v
-                            except Exception:
-                                continue
-                    except Exception:
+            normalized = self._normalize_cn_symbol(raw) if not raw.isdigit() else raw
+            code = normalized[2:] if normalized[:2] in ("sh", "sz", "bj") else normalized
+            if not (code.isdigit() and len(code) == 6):
+                return None
+
+            # reportapi 返回逐篇研报；只使用明确的单篇目标价 indvObjectivePrice。
+            # 不再把目标价区间上下限、含义不明的字段或 F10 混合字段当作机构均价。
+            today = datetime.now().date()
+            begin = (today - timedelta(days=90)).strftime("%Y-%m-%d")
+            end = today.strftime("%Y-%m-%d")
+            response = self.session.get(
+                "https://reportapi.eastmoney.com/report/list",
+                params={
+                    "industry": "*",
+                    "rating": "",
+                    "pageSize": "100",
+                    "beginTime": begin,
+                    "endTime": end,
+                    "pageNo": "1",
+                    "qType": "0",
+                    "code": code,
+                    "orgCode": "",
+                    "author": "",
+                },
+                headers={
+                    "Referer": "https://data.eastmoney.com/",
+                    "User-Agent": _rotate_ua(),
+                    "Accept": "application/json, text/plain, */*",
+                },
+                timeout=10,
+            )
+            if response.status_code != 200:
+                return None
+            payload = response.json() or {}
+            rows = payload.get("data") or []
+            if not isinstance(rows, list):
+                return None
+
+            # 同一研究机构只保留最近一篇含有效目标价的研报，避免重复报告放大权重。
+            latest_by_org = {}
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                org = str(row.get("orgSName") or "").strip()
+                published = pd.to_datetime(row.get("publishDate"), errors="coerce")
+                if not org or pd.isna(published):
+                    continue
+                report_day = published.date()
+                if report_day > today or (today - report_day).days > 90:
+                    continue
+
+                raw_price = row.get("indvObjectivePrice")
+                if raw_price is None:
+                    continue
+                try:
+                    # 只接受单一数值；拒绝“12-15”等区间、评级文本和其他混合字符串。
+                    text_price = str(raw_price).replace(",", "").replace("¥", "").replace("￥", "").strip()
+                    if not re.fullmatch(r"\d+(?:\.\d+)?", text_price):
                         continue
-            # F10 研报页接口兜底
-            try:
-                ns = self._normalize_cn_symbol(symbol)
-                em_code = ("SH" + ns[2:]) if ns.startswith("sh") else ("SZ" + ns[2:]) if ns.startswith("sz") else None
-                if em_code:
-                    r2 = self.session.get(
-                        "https://emweb.securities.eastmoney.com/PC_HSF10/ResearchReport/PageAjax",
-                        params={"code": em_code},
-                        headers=headers,
-                        timeout=12,
-                    )
-                    if r2.status_code == 200:
-                        js2 = r2.json()
-                        # 常见字段：yjyg / zxzb 等，尽量解析均价
-                        for block_name in ("yjyg", "zxzb", "jgyc", "data"):
-                            block = js2.get(block_name)
-                            if not block:
-                                continue
-                            rows = block if isinstance(block, list) else [block]
-                            vals = []
-                            for it in rows[:20]:
-                                if not isinstance(it, dict):
-                                    continue
-                                for k, v in it.items():
-                                    kl = str(k).lower()
-                                    if "target" in kl or "mbj" in kl or "目标" in str(k):
-                                        try:
-                                            fv = float(v)
-                                            if fv > 0:
-                                                vals.append(fv)
-                                        except Exception:
-                                            pass
-                            if vals:
-                                tm = _trimmed_mean(vals)
-                                if tm is not None:
-                                    return tm
-            except Exception:
-                pass
-            return None
+                    price = float(text_price)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if not np.isfinite(price) or price <= 0:
+                    continue
+
+                org_key = re.sub(r"\s+", "", org).casefold()
+                previous = latest_by_org.get(org_key)
+                if previous is None or report_day > previous[0]:
+                    latest_by_org[org_key] = (report_day, price)
+
+            # 至少两家独立机构才称为“机构均值”；单家研报不冒充一致预期。
+            prices = [item[1] for item in latest_by_org.values()]
+            if len(prices) < 2:
+                return None
+            return _trimmed_mean(prices)
         except Exception:
             return None
 
