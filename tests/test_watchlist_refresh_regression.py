@@ -499,7 +499,7 @@ def test_manual_refresh_reuses_fresh_official_status_without_persisted_read():
     seed = body.index('bust_status_cache and not fl and prev')
     official_close = body.index("_row_is_official_close(prev, cu)", seed)
     cache_seed = body.index('_STATUS_CACHE[cu] = {"ts": time.time(), "data": dict(prev)}', seed)
-    cached_lookup = body.index("return _status_dict_cached(code, name, 300, force_live=fl)", cache_seed)
+    cached_lookup = body.index("return _status_dict_cached(code, name, 300, force_live=fl,", cache_seed)
 
     # Only complete, official-close rows that passed the existing stale check are seeded.
     assert seed < official_close < cache_seed < cached_lookup
