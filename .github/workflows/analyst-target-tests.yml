@@ -31,3 +31,5 @@ jobs:
           pip install pytest requests pandas numpy
       - name: Run analyst target quality tests
         run: python -m pytest -q tests/test_analyst_target_quality.py tests/test_watchlist_analyst_target_cache.py
+      - name: Probe live free analyst target sources (diagnostic only)
+        run: python scripts/probe_analyst_sources.py
