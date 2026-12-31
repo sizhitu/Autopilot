@@ -15,6 +15,20 @@ class CachedAnalystTargetRefreshTests(unittest.TestCase):
         self.assertEqual(refreshed["analyst_target_version"], 2)
         put.assert_called_once()
 
+    def test_force_refresh_bypasses_row_level_target_ttl(self):
+        import time
+        row = {
+            "code": "ASTS", "price": 50, "analyst_target": 60,
+            "analyst_upside_pct": 20, "analyst_target_version": 2,
+            "analyst_target_checked_at": time.time(),
+        }
+        with patch.object(watchlist.fetcher, "fetch_analyst_mean_target", return_value=75) as fetch:
+            with patch.object(watchlist, "_status_cache_put"):
+                refreshed = watchlist._refresh_cached_analyst_target(row, "ASTS", force=True)
+        fetch.assert_called_once_with("ASTS")
+        self.assertEqual(refreshed["analyst_target"], 75.0)
+        self.assertEqual(refreshed["analyst_upside_pct"], 50.0)
+
     def test_missing_target_is_cleared_not_kept_as_stale_value(self):
         row = {"code": "600519", "price": 100, "analyst_target": 180, "analyst_upside_pct": 80}
         with patch.object(watchlist.fetcher, "fetch_analyst_mean_target", return_value=None), \
