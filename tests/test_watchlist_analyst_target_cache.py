@@ -1,0 +1,29 @@
+import unittest
+from unittest.mock import patch
+
+import watchlist
+
+
+class CachedAnalystTargetRefreshTests(unittest.TestCase):
+    def test_legacy_cached_target_is_replaced_and_upside_recalculated(self):
+        row = {"code": "600519", "price": 100, "analyst_target": 80, "analyst_upside_pct": -20}
+        with patch.object(watchlist.fetcher, "fetch_analyst_mean_target", return_value=125), \
+             patch.object(watchlist, "_status_cache_put") as put:
+            refreshed = watchlist._refresh_cached_analyst_target(row, "600519")
+        self.assertEqual(refreshed["analyst_target"], 125.0)
+        self.assertEqual(refreshed["analyst_upside_pct"], 25.0)
+        self.assertEqual(refreshed["analyst_target_version"], 2)
+        put.assert_called_once()
+
+    def test_missing_target_is_cleared_not_kept_as_stale_value(self):
+        row = {"code": "600519", "price": 100, "analyst_target": 180, "analyst_upside_pct": 80}
+        with patch.object(watchlist.fetcher, "fetch_analyst_mean_target", return_value=None), \
+             patch.object(watchlist, "_status_cache_put"):
+            refreshed = watchlist._refresh_cached_analyst_target(row, "600519")
+        self.assertIsNone(refreshed["analyst_target"])
+        self.assertIsNone(refreshed["analyst_upside_pct"])
+        self.assertEqual(refreshed["analyst_target_version"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

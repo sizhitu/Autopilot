@@ -1618,6 +1618,8 @@ def _status_to_dict(st: StockStatus) -> dict:
         'valuation_detail': st.valuation_detail,
         'analyst_target': st.analyst_target,
         'analyst_upside_pct': st.analyst_upside_pct,
+        'analyst_target_version': _ANALYST_TARGET_CACHE_VERSION,
+        'analyst_target_checked_at': time.time(),
         'crowding_pct': getattr(st, 'crowding_pct', None),
         'crowding_level': getattr(st, 'crowding_level', '') or '',
         'crowding_speed': getattr(st, 'crowding_speed', '') or '',
@@ -1973,6 +1975,51 @@ def _row_is_date_fresh(row: dict, code: str = "") -> bool:
     return True
 
 
+_ANALYST_TARGET_CACHE_VERSION = 2
+_ANALYST_TARGET_REFRESH_TTL = 6 * 3600
+_ANALYST_TARGET_RETRY_TTL = 20 * 60
+
+
+def _refresh_cached_analyst_target(row: dict, code: str) -> dict:
+    """只刷新旧状态行的参考价，避免旧持久化缓存继续展示历史错误口径。"""
+    if not isinstance(row, dict):
+        return row
+    now = time.time()
+    try:
+        version = int(row.get("analyst_target_version") or 0)
+        checked_at = float(row.get("analyst_target_checked_at") or 0)
+    except (TypeError, ValueError):
+        version, checked_at = 0, 0
+    ttl = _ANALYST_TARGET_REFRESH_TTL if row.get("analyst_target") is not None else _ANALYST_TARGET_RETRY_TTL
+    if version >= _ANALYST_TARGET_CACHE_VERSION and now - checked_at < ttl:
+        return row
+
+    try:
+        target = fetcher.fetch_analyst_mean_target(code)
+        price_text = str(row.get("price") or "").replace(",", "").replace("$", "").strip()
+        try:
+            last_close = float(price_text)
+        except (TypeError, ValueError, OverflowError):
+            last_close = None
+        if target is not None and last_close is not None and last_close > 0:
+            row["analyst_target"] = round(float(target), 2)
+            row["analyst_upside_pct"] = round((float(target) / last_close - 1.0) * 100.0, 2)
+        else:
+            row["analyst_target"] = None
+            row["analyst_upside_pct"] = None
+    except Exception:
+        row["analyst_target"] = None
+        row["analyst_upside_pct"] = None
+
+    row["analyst_target_version"] = _ANALYST_TARGET_CACHE_VERSION
+    row["analyst_target_checked_at"] = now
+    try:
+        _status_cache_put(str(code).strip().upper(), row)
+    except Exception:
+        pass
+    return row
+
+
 def _status_dict_cached(code: str, name: str, days: int = 1250, force_live: bool = False) -> dict:
     k = str(code).strip().upper()
     hit = _STATUS_CACHE.get(k)
@@ -1991,6 +2038,7 @@ def _status_dict_cached(code: str, name: str, days: int = 1250, force_live: bool
         # 已是收盘后的最新交易日才直接返回。盘中同日快照在 force 时必须重拉。
         if _bar_date_str(cached_row) and _row_is_official_close(cached_row, k):
             cached_row["data_source"] = "status_cache_fresh"
+            cached_row = _refresh_cached_analyst_target(cached_row, k)
             try:
                 import cache as _cache
                 if cached_row.get("bar_date") and not cached_row.get("error"):
@@ -2009,6 +2057,7 @@ def _status_dict_cached(code: str, name: str, days: int = 1250, force_live: bool
             return cached_row
         if (not force_live) and _bar_date_str(cached_row) and _row_is_date_fresh(cached_row, k):
             cached_row["data_source"] = "status_cache_fresh"
+            cached_row = _refresh_cached_analyst_target(cached_row, k)
             return cached_row
         if (not force_live) and (now - hit["ts"]) < _STATUS_TTL:
             cached_row["data_source"] = "status_cache"
