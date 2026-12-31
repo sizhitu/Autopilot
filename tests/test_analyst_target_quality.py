@@ -64,6 +64,28 @@ class AnalystTargetQualityTests(unittest.TestCase):
         self.assertEqual(fetcher.session.get.call_count, 3)
         self.assertEqual(fetcher.session.get.call_args.kwargs["params"]["crumb"], "valid-crumb")
 
+    def test_yahoo_falls_back_to_csrf_consent_after_basic_406(self):
+        fetcher = DataFetcher.__new__(DataFetcher)
+        fetcher.session = Mock()
+        fetcher.session.headers = {"User-Agent": "test-agent"}
+        bootstrap = Mock(status_code=404)
+        basic_crumb = Mock(status_code=406, text="blocked")
+        consent = Mock(status_code=200, url="https://guce.yahoo.com/consent",
+            text='<form><input name="csrfToken" value="token-1"><input name="sessionId" value="session-1"></form>')
+        copied = Mock(status_code=200)
+        csrf_crumb = Mock(status_code=200, text="csrf-valid")
+        target = Mock(status_code=200)
+        target.json.return_value = {"quoteSummary": {"result": [{"financialData": {"targetMeanPrice": {"raw": 88.8}}}]}}
+        fetcher.session.get.side_effect = [bootstrap, basic_crumb, consent, copied, csrf_crumb, target]
+        fetcher.session.post.return_value = Mock(status_code=200)
+        data_fetcher._clear_yahoo_cooldown()
+        self.assertEqual(fetcher._fetch_yahoo_target_mean("PLTR"), 88.8)
+        self.assertEqual(fetcher._yahoo_auth_strategy, "csrf")
+        self.assertEqual(fetcher.session.get.call_count, 6)
+        self.assertEqual(fetcher.session.post.call_count, 1)
+        self.assertIn("query2.finance.yahoo.com/v10/finance/quoteSummary/PLTR",
+            fetcher.session.get.call_args.args[0])
+
     def test_yahoo_auth_failure_enters_cooldown(self):
         fetcher = DataFetcher.__new__(DataFetcher)
         fetcher.session = Mock()
