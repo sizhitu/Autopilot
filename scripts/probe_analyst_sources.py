@@ -56,6 +56,20 @@ def main():
         return f"status={response.status_code} has_consensus_target={target is not None}"
     probe("nasdaq_api", nasdaq)
 
+    # Same publisher, alternate public analyst-research page host.
+    def nasdaq_page():
+        response = requests.get(
+            "https://www.nasdaq.com/market-activity/stocks/asts/analyst-research",
+            headers={"User-Agent": UA, "Accept": "text/html,application/xhtml+xml,*/*",
+                     "Referer": "https://www.nasdaq.com/"},
+            timeout=(3.05, 12),
+        )
+        body = response.text or ""
+        has_target_markers = any(token in body.lower() for token in
+                                 ("consensusoverview", "pricetarget", "analyst-target-price"))
+        return f"status={response.status_code} bytes={len(body)} target_markers={has_target_markers}"
+    probe("nasdaq_analyst_page", nasdaq_page)
+
     # Yahoo Basic cookie + query1 crumb + quoteSummary
     basic_session = requests.Session()
     basic_headers = {"User-Agent": UA, "Accept": "application/json, text/plain, */*"}
@@ -135,14 +149,26 @@ def main():
             timeout=(5, 90),
         )
         payload = response.json() if response.status_code == 200 else {}
+        # The API uses stale-while-revalidate: poll until the background refresh finishes.
+        deadline = time.time() + 55
+        while payload.get("computing") and time.time() < deadline:
+            time.sleep(3)
+            poll = requests.get(
+                "https://autopilot-598c.onrender.com/api/watchlist",
+                headers={"User-Agent": UA, "Accept": "application/json"},
+                timeout=(5, 20),
+            )
+            if poll.status_code == 200:
+                payload = poll.json()
         stocks = payload.get("stocks") or []
         rows = []
         for row in stocks:
             if isinstance(row, dict):
                 symbol = row.get("code") or row.get("symbol")
                 if symbol in ("TSLA", "NVDA", "SPCX"):
-                    rows.append(f"{symbol}:target_present={row.get('analyst_target') is not None}")
-        return f"status={response.status_code} stock_count={len(stocks)} " + " ".join(rows)
+                    target = row.get("analyst_target")
+                    rows.append(f"{symbol}:target={target if target is not None else 'missing'}")
+        return f"status={response.status_code} computing={payload.get('computing')} stock_count={len(stocks)} " + " ".join(rows)
     probe("render_live_watchlist_refresh", render_watchlist)
 
 
