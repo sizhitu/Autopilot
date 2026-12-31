@@ -182,7 +182,7 @@ def main():
         for row in stocks:
             if isinstance(row, dict):
                 symbol = row.get("code") or row.get("symbol")
-                if symbol in ("TSLA", "NVDA", "SPCX"):
+                if symbol in ("ASTS", "PLTR", "OUST", "FLY", "HIMS", "TSLA", "NVDA", "SPCX"):
                     target = row.get("analyst_target")
                     rows.append(f"{symbol}:target={target if target is not None else 'missing'}")
         return f"status={response.status_code} computing={payload.get('computing')} stock_count={len(stocks)} " + " ".join(rows)
