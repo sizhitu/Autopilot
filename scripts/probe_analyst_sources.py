@@ -185,7 +185,7 @@ def main():
                 if symbol in ("ASTS", "PLTR", "OUST", "FLY", "HIMS", "TSLA", "NVDA", "SPCX"):
                     target = row.get("analyst_target")
                     rows.append(f"{symbol}:target={target if target is not None else 'missing'}")
-        return f"status={response.status_code} computing={payload.get('computing')} stock_count={len(stocks)} " + " ".join(rows)
+        return f"post_deploy status={response.status_code} computing={payload.get('computing')} stock_count={len(stocks)} " + " ".join(rows)
     probe("render_live_watchlist_refresh", render_watchlist)
 
     # Run the production DataFetcher path against the five user-priority tickers
